@@ -40,7 +40,6 @@
         "forge_agent_jobs",
         "forge_agent_events",
         "forge_external_delivery",
-        "forge_jenkins_events",
         "forge_coding_usage_refresh"
       ],
       "op": [
@@ -68,10 +67,6 @@
         "ide_run_update",
         "ide_run_delete",
         "ide_message_insert",
-        "ide_tool_call_insert",
-        "ide_tool_call_update",
-        "ide_tool_call_update_by_run",
-        "ide_tool_result_insert",
         "ide_run_event_insert",
         "ide_workspace_tab_insert",
         "ide_workspace_tab_update",
@@ -80,14 +75,6 @@
         "ide_workspace_history_update",
         "ide_chat_insert",
         "ide_chat_update",
-        "mail_thread_insert",
-        "mail_thread_update",
-        "mail_message_insert",
-        "jenkins_event_insert",
-        "jenkins_event_delivery_insert",
-        "jenkins_event_delivery_update",
-        "jenkins_observation_insert",
-        "inference_result_delete",
         "ext_workflow_insert",
         "ext_workflow_update",
         "ext_task_insert",
@@ -102,10 +89,7 @@
         "workflow_action_lease",
         "ide_run_admit",
         "ide_run_claim_next",
-        "ide_tool_started",
-        "ide_tool_finished",
         "ide_interrupt_conversation_runs",
-        "ide_tool_calls_mark_outcome_unknown",
         "ide_run_cancel",
         "workflow_retry_allowance_amend"
       ],
@@ -124,18 +108,11 @@
         "coding_events_after",
         "deadline_retry_actions",
         "deadline_retry_count",
-        "gpu_ready_models",
-        "gpu_worker_ready",
         "hosted_observations_for_tasks",
         "ide_chat_source",
         "ide_chats_visible",
         "ide_tabs_beyond_offset",
-        "inference_ready_runs",
-        "jenkins_events_for_family",
-        "jenkins_next_sequence",
         "linked_family_tasks",
-        "mail_page",
-        "mail_thread_messages",
         "max_infrastructure_retries",
         "max_review_no",
         "merge_commit_by_project",
@@ -163,8 +140,6 @@
         "run_messages_with_source_prompt",
         "run_queue_totals",
         "sibling_failure",
-        "stage_log_rows",
-        "stage_results_for_correlations",
         "stale_distributed_runs",
         "sweep_escalated_reviews",
         "sweep_handoff_reviews",
@@ -197,8 +172,7 @@
         "forge_coding_jobs",
         "forge_agent_jobs",
         "forge_agent_events",
-        "forge_agent_results",
-        "forge_jenkins_events"
+        "forge_agent_results"
       ]
     },
     "gpu": {
@@ -822,12 +796,6 @@
       "title",
       "created_at"
     ],
-    "forge_agent.gpu_worker_readiness": [
-      "worker_name",
-      "model_id",
-      "ready",
-      "seen_at"
-    ],
     "forge_agent.ide_chats": [
       "owner_id",
       "id",
@@ -857,149 +825,6 @@
       "snapshot",
       "touched_at",
       "chat_history_enabled"
-    ],
-    "forge_agent.inference_results": [
-      "run_id",
-      "attempt_token",
-      "outcome",
-      "accepted_at"
-    ],
-    "forge_agent.jenkins_event_deliveries": [
-      "delivery_row_id",
-      "event_id",
-      "owner_id",
-      "project_alias",
-      "event_sequence",
-      "consumer_name",
-      "status",
-      "attempt_count",
-      "max_attempts",
-      "worker_id",
-      "lease_token",
-      "lease_expires_at",
-      "next_attempt_at",
-      "last_error",
-      "receipt_digest",
-      "consumed_at",
-      "created_at",
-      "updated_at"
-    ],
-    "forge_agent.jenkins_events": [
-      "event_id",
-      "owner_id",
-      "project_alias",
-      "sequence",
-      "jenkins_instance",
-      "job_name",
-      "delivery_id",
-      "event_kind",
-      "build_number",
-      "queue_id",
-      "commit_sha",
-      "branch",
-      "build_result",
-      "stage_name",
-      "stage_status",
-      "duration_ms",
-      "build_url",
-      "summary",
-      "correlation_id",
-      "occurred_at",
-      "received_at",
-      "payload_sha256",
-      "actor",
-      "backfilled",
-      "reconciled",
-      "completion_time_estimated",
-      "started_at",
-      "action_id",
-      "branch_scope"
-    ],
-    "forge_agent.jenkins_observations": [
-      "owner_id",
-      "project_alias",
-      "jenkins_instance",
-      "job_name",
-      "observation_key",
-      "build_number",
-      "queue_id",
-      "last_event_id",
-      "last_event_sequence",
-      "last_event_kind",
-      "commit_sha",
-      "branch",
-      "build_result",
-      "stage_name",
-      "stage_status",
-      "duration_ms",
-      "build_url",
-      "summary",
-      "occurred_at",
-      "updated_at"
-    ],
-    "forge_agent.jenkins_stage_log_chunks": [
-      "owner_id",
-      "project_alias",
-      "action_id",
-      "stage_index",
-      "chunk_index",
-      "chunk_bytes",
-      "byte_offset",
-      "byte_len",
-      "chunk_sha256",
-      "created_at"
-    ],
-    "forge_agent.jenkins_stage_results": [
-      "owner_id",
-      "project_alias",
-      "action_id",
-      "stage_index",
-      "correlation_id",
-      "task_id",
-      "job_name",
-      "build_number",
-      "commit_sha",
-      "branch_name",
-      "branch_scope",
-      "pipeline_scope",
-      "logical_stage_id",
-      "phase_id",
-      "phase_kind",
-      "label",
-      "status",
-      "returncode",
-      "duration_ms",
-      "tests_passed",
-      "tests_failed",
-      "tests_skipped",
-      "test_summary",
-      "error_excerpt",
-      "log_sha256",
-      "log_byte_count",
-      "log_chunk_count",
-      "receipt_sha256",
-      "created_at"
-    ],
-    "forge_agent.mail_messages": [
-      "owner_id",
-      "thread_id",
-      "sequence",
-      "run_id",
-      "role",
-      "content"
-    ],
-    "forge_agent.mail_threads": [
-      "owner_id",
-      "id",
-      "subject",
-      "revision",
-      "profile_id",
-      "context_remaining_tokens",
-      "updated_at",
-      "archived_at",
-      "latest_run_id",
-      "archive_reason",
-      "archive_base_revision"
     ],
     "forge_agent.messages": [
       "conversation_id",
@@ -1039,24 +864,6 @@
       "mail_owner_id",
       "mail_thread_id",
       "mail_source_run_id"
-    ],
-    "forge_agent.tool_calls": [
-      "run_id",
-      "call_id",
-      "tool_name",
-      "arguments",
-      "status",
-      "created_at"
-    ],
-    "forge_agent.tool_results": [
-      "run_id",
-      "call_id",
-      "outcome",
-      "exit_code",
-      "stdout",
-      "stderr",
-      "output_truncated",
-      "recorded_at"
     ],
     "forge_external_agent.artifacts": [
       "assignment_id",
@@ -3437,176 +3244,6 @@
       ],
       true
     ],
-    "ide_tool_call_insert": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "call_id",
-          "text",
-          true
-        ],
-        [
-          "tool_name",
-          "text",
-          true
-        ],
-        [
-          "arguments",
-          "jsonb",
-          true
-        ],
-        [
-          "status",
-          "text",
-          false
-        ]
-      ],
-      true
-    ],
-    "ide_tool_call_update": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "call_id",
-          "text",
-          true
-        ],
-        [
-          "status",
-          "text",
-          true
-        ]
-      ],
-      true
-    ],
-    "ide_tool_call_update_by_run": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "status",
-          "text",
-          true
-        ],
-        [
-          "require_status",
-          "text",
-          false
-        ]
-      ],
-      true
-    ],
-    "ide_tool_calls_mark_outcome_unknown": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ]
-      ],
-      true
-    ],
-    "ide_tool_finished": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "call_id",
-          "text",
-          true
-        ],
-        [
-          "tool_name",
-          "text",
-          true
-        ],
-        [
-          "result",
-          "jsonb",
-          true
-        ]
-      ],
-      true
-    ],
-    "ide_tool_result_insert": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "call_id",
-          "text",
-          true
-        ],
-        [
-          "outcome",
-          "text",
-          true
-        ],
-        [
-          "exit_code",
-          "integer",
-          false
-        ],
-        [
-          "stdout",
-          "text",
-          false
-        ],
-        [
-          "stderr",
-          "text",
-          false
-        ],
-        [
-          "output_truncated",
-          "boolean",
-          false
-        ]
-      ],
-      true
-    ],
-    "ide_tool_started": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "call_id",
-          "text",
-          true
-        ],
-        [
-          "tool_name",
-          "text",
-          true
-        ],
-        [
-          "arguments",
-          "jsonb",
-          true
-        ]
-      ],
-      true
-    ],
     "ide_workspace_history_insert": [
       [
         [
@@ -3756,471 +3393,6 @@
         ],
         [
           "clear_snapshot",
-          "boolean",
-          false
-        ]
-      ],
-      true
-    ],
-    "inference_result_delete": [
-      [
-        [
-          "run_id",
-          "uuid",
-          true
-        ]
-      ],
-      true
-    ],
-    "jenkins_event_delivery_insert": [
-      [
-        [
-          "event_id",
-          "uuid",
-          true
-        ],
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ],
-        [
-          "event_sequence",
-          "bigint",
-          true
-        ],
-        [
-          "consumer_name",
-          "text",
-          true
-        ],
-        [
-          "status",
-          "text",
-          false
-        ],
-        [
-          "max_attempts",
-          "integer",
-          false
-        ]
-      ],
-      true
-    ],
-    "jenkins_event_delivery_update": [
-      [
-        [
-          "delivery_row_id",
-          "uuid",
-          true
-        ],
-        [
-          "status",
-          "text",
-          false
-        ],
-        [
-          "worker_id",
-          "text",
-          false
-        ],
-        [
-          "clear_worker_id",
-          "boolean",
-          false
-        ],
-        [
-          "lease_token",
-          "uuid",
-          false
-        ],
-        [
-          "clear_lease_token",
-          "boolean",
-          false
-        ],
-        [
-          "lease_expires_at",
-          "text",
-          false
-        ],
-        [
-          "clear_lease_expires_at",
-          "boolean",
-          false
-        ],
-        [
-          "lease_expires_in_secs",
-          "integer",
-          false
-        ],
-        [
-          "next_attempt_delay_secs",
-          "integer",
-          false
-        ],
-        [
-          "last_error",
-          "text",
-          false
-        ],
-        [
-          "default_last_error",
-          "text",
-          false
-        ],
-        [
-          "receipt_digest",
-          "text",
-          false
-        ],
-        [
-          "increment_attempt_count",
-          "boolean",
-          false
-        ],
-        [
-          "set_consumed_at_now",
-          "boolean",
-          false
-        ]
-      ],
-      true
-    ],
-    "jenkins_event_insert": [
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ],
-        [
-          "sequence",
-          "bigint",
-          true
-        ],
-        [
-          "jenkins_instance",
-          "text",
-          true
-        ],
-        [
-          "job_name",
-          "text",
-          true
-        ],
-        [
-          "delivery_id",
-          "text",
-          true
-        ],
-        [
-          "event_kind",
-          "text",
-          true
-        ],
-        [
-          "build_number",
-          "integer",
-          false
-        ],
-        [
-          "queue_id",
-          "bigint",
-          false
-        ],
-        [
-          "commit_sha",
-          "text",
-          false
-        ],
-        [
-          "branch",
-          "text",
-          false
-        ],
-        [
-          "build_result",
-          "text",
-          false
-        ],
-        [
-          "stage_name",
-          "text",
-          false
-        ],
-        [
-          "stage_status",
-          "text",
-          false
-        ],
-        [
-          "duration_ms",
-          "integer",
-          false
-        ],
-        [
-          "build_url",
-          "text",
-          false
-        ],
-        [
-          "summary",
-          "text",
-          true
-        ],
-        [
-          "correlation_id",
-          "text",
-          false
-        ],
-        [
-          "occurred_at",
-          "text",
-          true
-        ],
-        [
-          "payload_sha256",
-          "text",
-          true
-        ],
-        [
-          "actor",
-          "text",
-          false
-        ],
-        [
-          "backfilled",
-          "boolean",
-          false
-        ],
-        [
-          "reconciled",
-          "boolean",
-          false
-        ],
-        [
-          "completion_time_estimated",
-          "boolean",
-          false
-        ],
-        [
-          "started_at",
-          "text",
-          false
-        ]
-      ],
-      true
-    ],
-    "jenkins_observation_insert": [
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ],
-        [
-          "jenkins_instance",
-          "text",
-          true
-        ],
-        [
-          "job_name",
-          "text",
-          true
-        ],
-        [
-          "observation_key",
-          "text",
-          true
-        ],
-        [
-          "build_number",
-          "integer",
-          false
-        ],
-        [
-          "queue_id",
-          "bigint",
-          false
-        ],
-        [
-          "last_event_id",
-          "uuid",
-          true
-        ],
-        [
-          "last_event_sequence",
-          "bigint",
-          true
-        ],
-        [
-          "last_event_kind",
-          "text",
-          true
-        ],
-        [
-          "commit_sha",
-          "text",
-          false
-        ],
-        [
-          "branch",
-          "text",
-          false
-        ],
-        [
-          "build_result",
-          "text",
-          false
-        ],
-        [
-          "stage_name",
-          "text",
-          false
-        ],
-        [
-          "stage_status",
-          "text",
-          false
-        ],
-        [
-          "duration_ms",
-          "integer",
-          false
-        ],
-        [
-          "build_url",
-          "text",
-          false
-        ],
-        [
-          "summary",
-          "text",
-          true
-        ],
-        [
-          "occurred_at",
-          "text",
-          true
-        ]
-      ],
-      true
-    ],
-    "mail_message_insert": [
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "thread_id",
-          "uuid",
-          true
-        ],
-        [
-          "run_id",
-          "uuid",
-          true
-        ],
-        [
-          "role",
-          "text",
-          true
-        ],
-        [
-          "content",
-          "text",
-          true
-        ]
-      ],
-      true
-    ],
-    "mail_thread_insert": [
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "id",
-          "uuid",
-          true
-        ],
-        [
-          "subject",
-          "text",
-          true
-        ],
-        [
-          "profile_id",
-          "text",
-          true
-        ],
-        [
-          "context_remaining_tokens",
-          "integer",
-          true
-        ]
-      ],
-      true
-    ],
-    "mail_thread_update": [
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "id",
-          "uuid",
-          true
-        ],
-        [
-          "latest_run_id",
-          "uuid",
-          false
-        ],
-        [
-          "context_remaining_tokens",
-          "integer",
-          false
-        ],
-        [
-          "archive",
-          "boolean",
-          false
-        ],
-        [
-          "archive_base_revision",
-          "bigint",
-          false
-        ],
-        [
-          "manual_archive",
-          "boolean",
-          false
-        ],
-        [
-          "require_not_manually_archived",
           "boolean",
           false
         ]
@@ -5606,8 +4778,7 @@
     "forge_coding_jobs",
     "forge_coding_usage_refresh",
     "forge_external_agent_jobs",
-    "forge_external_delivery",
-    "forge_jenkins_events"
+    "forge_external_delivery"
   ],
   "provenance": {
     "column_schema_revision": "a624465eea9d93bf7e221e1dbcf5a187b908fa33 (canonical54 plus additive verifier56; no55)",
@@ -5885,26 +5056,6 @@
         ]
       ]
     ],
-    "gpu_ready_models": [
-      "SELECT DISTINCT model_id FROM forge_agent.gpu_worker_readiness WHERE model_id = ANY(%(model_ids)s) AND ready AND seen_at > clock_timestamp() - interval '30 seconds'",
-      [
-        [
-          "model_ids",
-          "text[]",
-          true
-        ]
-      ]
-    ],
-    "gpu_worker_ready": [
-      "SELECT EXISTS (SELECT 1 FROM forge_agent.gpu_worker_readiness WHERE model_id = %(model_id)s AND ready AND seen_at > clock_timestamp() - interval '30 seconds') AS worker_ready",
-      [
-        [
-          "model_id",
-          "text",
-          true
-        ]
-      ]
-    ],
     "hosted_observations_for_tasks": [
       "SELECT h.candidate_commit, h.checks FROM forge_agent.coding_hosted_checks h JOIN forge_agent.coding_publications p ON p.publication_id = h.publication_id WHERE h.owner_id = %(owner_id)s AND h.project_alias = %(project_alias)s AND p.task_id = ANY(%(task_ids)s::uuid[]) ORDER BY h.observed_at ASC, h.observation_id ASC LIMIT 32",
       [
@@ -5990,71 +5141,6 @@
         ]
       ]
     ],
-    "inference_ready_runs": [
-      "SELECT result.run_id FROM forge_agent.inference_results result JOIN forge_agent.runs r ON r.id = result.run_id JOIN forge_agent.conversations c ON c.id = r.conversation_id WHERE c.owner_id = %(owner_id)s AND r.distributed AND r.status = 'result_ready' ORDER BY (r.mail_thread_id IS NOT NULL), result.accepted_at, result.run_id LIMIT %(limit)s",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "limit",
-          "integer",
-          true
-        ]
-      ]
-    ],
-    "jenkins_events_for_family": [
-      "SELECT event_kind, job_name, build_number, queue_id, commit_sha, branch, build_result, stage_name, stage_status, occurred_at, sequence, correlation_id, action_id, branch_scope FROM forge_agent.jenkins_events WHERE owner_id = %(owner_id)s AND project_alias = %(project_alias)s AND (correlation_id = ANY(%(correlation_ids)s) OR commit_sha = ANY(%(commit_shas)s) OR (%(main_action)s IS NOT NULL AND action_id = %(main_action)s AND commit_sha = %(main_commit)s AND branch_scope = 'main')) ORDER BY sequence ASC LIMIT 512",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ],
-        [
-          "correlation_ids",
-          "text[]",
-          true
-        ],
-        [
-          "commit_shas",
-          "text[]",
-          true
-        ],
-        [
-          "main_action",
-          "uuid",
-          false
-        ],
-        [
-          "main_commit",
-          "text",
-          false
-        ]
-      ]
-    ],
-    "jenkins_next_sequence": [
-      "SELECT coalesce(max(sequence), 0) + 1 AS next_seq FROM forge_agent.jenkins_events WHERE owner_id = %(owner_id)s AND project_alias = %(project_alias)s",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ]
-      ]
-    ],
     "linked_family_tasks": [
       "SELECT id, correlation_id FROM forge_agent.coding_tasks WHERE owner_id = %(owner_id)s AND project_alias = %(project_alias)s AND (correlation_id = %(correlation_id)s OR workflow_id = %(workflow_id)s OR id = %(root_id)s OR repair_root_task_id = %(root_id)s) LIMIT 64",
       [
@@ -6080,46 +5166,6 @@
         ],
         [
           "root_id",
-          "uuid",
-          true
-        ]
-      ]
-    ],
-    "mail_page": [
-      "WITH page AS (SELECT sequence, role, content, run_id FROM forge_agent.mail_messages WHERE (owner_id, thread_id) = (%(owner_id)s, %(thread_id)s) AND sequence > %(sequence)s ORDER BY sequence LIMIT %(limit)s) SELECT p.sequence, p.role, p.content, CASE WHEN p.role = 'user' THEN (SELECT r.created_at FROM forge_agent.runs r WHERE (r.mail_owner_id, r.mail_thread_id, r.id) = (%(owner_id)s, %(thread_id)s, p.run_id)) ELSE (SELECT e.recorded_at FROM forge_agent.runs r JOIN forge_agent.run_events e ON e.run_id = r.id AND e.event_type = 'completed' WHERE (r.mail_owner_id, r.mail_thread_id) = (%(owner_id)s, %(thread_id)s) AND (r.id = p.run_id OR r.mail_source_run_id = p.run_id) ORDER BY e.recorded_at DESC, r.id DESC, e.sequence DESC LIMIT 1) END AS created_at, CASE WHEN p.role = 'assistant' THEN (SELECT 'length' FROM forge_agent.runs r JOIN forge_agent.run_events e ON e.run_id = r.id AND e.event_type = 'completed' WHERE (r.mail_owner_id, r.mail_thread_id) = (%(owner_id)s, %(thread_id)s) AND (r.id = p.run_id OR r.mail_source_run_id = p.run_id) AND e.data->>'finish_reason' = 'length' LIMIT 1) END AS finish_reason FROM page p ORDER BY p.sequence",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "thread_id",
-          "uuid",
-          true
-        ],
-        [
-          "sequence",
-          "integer",
-          true
-        ],
-        [
-          "limit",
-          "integer",
-          true
-        ]
-      ]
-    ],
-    "mail_thread_messages": [
-      "SELECT m.role, m.content FROM forge_agent.mail_messages m WHERE (m.owner_id, m.thread_id) = (%(owner_id)s, %(thread_id)s) AND EXISTS (SELECT 1 FROM forge_agent.mail_messages reply WHERE reply.run_id = m.run_id AND reply.role = 'assistant') ORDER BY m.sequence",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "thread_id",
           "uuid",
           true
         ]
@@ -6687,76 +5733,6 @@
           "task_id",
           "uuid",
           true
-        ]
-      ]
-    ],
-    "stage_log_rows": [
-      "SELECT stage_index, phase_id, logical_stage_id, label, status, returncode, tests_passed, tests_failed, tests_skipped, test_summary, error_excerpt, log_sha256, log_byte_count, log_chunk_count FROM forge_agent.jenkins_stage_results WHERE owner_id = %(owner_id)s AND project_alias = %(project_alias)s AND action_id = %(action_id)s AND (correlation_id = ANY(%(correlation_ids)s::uuid[]) OR (action_id = %(main_action)s AND commit_sha = %(main_commit)s AND branch_scope = 'main' AND pipeline_scope = 'main')) AND (logical_stage_id = %(stage_id)s OR phase_id = %(stage_id)s) ORDER BY stage_index ASC",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ],
-        [
-          "action_id",
-          "uuid",
-          true
-        ],
-        [
-          "correlation_ids",
-          "uuid[]",
-          true
-        ],
-        [
-          "stage_id",
-          "text",
-          true
-        ],
-        [
-          "main_action",
-          "uuid",
-          false
-        ],
-        [
-          "main_commit",
-          "text",
-          false
-        ]
-      ]
-    ],
-    "stage_results_for_correlations": [
-      "SELECT action_id, stage_index, correlation_id, task_id, job_name, build_number, commit_sha, branch_name, branch_scope, pipeline_scope, logical_stage_id, phase_id, phase_kind, label, status, returncode, duration_ms, tests_passed, tests_failed, tests_skipped, test_summary, error_excerpt, log_sha256, log_byte_count, log_chunk_count, created_at FROM forge_agent.jenkins_stage_results WHERE owner_id = %(owner_id)s AND project_alias = %(project_alias)s AND (correlation_id = ANY(%(correlation_ids)s::uuid[]) OR (action_id = %(main_action)s AND commit_sha = %(main_commit)s AND branch_scope = 'main' AND pipeline_scope = 'main')) ORDER BY created_at ASC, action_id ASC, stage_index ASC LIMIT 512",
-      [
-        [
-          "owner_id",
-          "text",
-          true
-        ],
-        [
-          "project_alias",
-          "text",
-          true
-        ],
-        [
-          "correlation_ids",
-          "uuid[]",
-          true
-        ],
-        [
-          "main_action",
-          "uuid",
-          false
-        ],
-        [
-          "main_commit",
-          "text",
-          false
         ]
       ]
     ],
@@ -7675,21 +6651,6 @@
         "owner"
       ]
     ],
-    "forge_agent.gpu_worker_readiness": [
-      [
-        "worker_name",
-        "model_id"
-      ],
-      "seen_at",
-      [
-        "role",
-        "worker_name",
-        [
-          "coordinator",
-          "operator"
-        ]
-      ]
-    ],
     "forge_agent.ide_chats": [
       [
         "owner_id",
@@ -7719,109 +6680,6 @@
         "snapshot"
       ],
       "touched_at",
-      [
-        "owner"
-      ]
-    ],
-    "forge_agent.inference_results": [
-      [
-        "run_id",
-        "attempt_token"
-      ],
-      "accepted_at",
-      [
-        "join",
-        "JOIN forge_agent.runs r ON r.id = t.run_id JOIN forge_agent.conversations c ON c.id = r.conversation_id",
-        "c.owner_id"
-      ]
-    ],
-    "forge_agent.jenkins_event_deliveries": [
-      [
-        "delivery_row_id",
-        "event_id",
-        "status",
-        "consumer_name",
-        "owner_id"
-      ],
-      "created_at",
-      [
-        "join",
-        "JOIN forge_agent.jenkins_events je ON je.event_id = t.event_id",
-        "je.owner_id"
-      ]
-    ],
-    "forge_agent.jenkins_events": [
-      [
-        "event_id",
-        "owner_id",
-        "project_alias",
-        "job_name",
-        "jenkins_instance",
-        "delivery_id",
-        "commit_sha"
-      ],
-      "sequence",
-      [
-        "owner"
-      ]
-    ],
-    "forge_agent.jenkins_observations": [
-      [
-        "owner_id",
-        "project_alias",
-        "jenkins_instance",
-        "job_name",
-        "observation_key"
-      ],
-      "updated_at",
-      [
-        "owner"
-      ]
-    ],
-    "forge_agent.jenkins_stage_log_chunks": [
-      [
-        "owner_id",
-        "project_alias",
-        "action_id",
-        "stage_index",
-        "chunk_index"
-      ],
-      "chunk_index",
-      [
-        "owner"
-      ]
-    ],
-    "forge_agent.jenkins_stage_results": [
-      [
-        "owner_id",
-        "project_alias",
-        "action_id",
-        "stage_index",
-        "correlation_id"
-      ],
-      "created_at",
-      [
-        "owner"
-      ]
-    ],
-    "forge_agent.mail_messages": [
-      [
-        "owner_id",
-        "thread_id",
-        "sequence",
-        "run_id"
-      ],
-      "sequence",
-      [
-        "owner"
-      ]
-    ],
-    "forge_agent.mail_threads": [
-      [
-        "owner_id",
-        "id"
-      ],
-      "updated_at",
       [
         "owner"
       ]
@@ -7865,30 +6723,6 @@
       [
         "join",
         "JOIN forge_agent.conversations c ON c.id = t.conversation_id",
-        "c.owner_id"
-      ]
-    ],
-    "forge_agent.tool_calls": [
-      [
-        "run_id",
-        "call_id"
-      ],
-      "created_at",
-      [
-        "join",
-        "JOIN forge_agent.runs r ON r.id = t.run_id JOIN forge_agent.conversations c ON c.id = r.conversation_id",
-        "c.owner_id"
-      ]
-    ],
-    "forge_agent.tool_results": [
-      [
-        "run_id",
-        "call_id"
-      ],
-      "recorded_at",
-      [
-        "join",
-        "JOIN forge_agent.runs r ON r.id = t.run_id JOIN forge_agent.conversations c ON c.id = r.conversation_id",
         "c.owner_id"
       ]
     ],

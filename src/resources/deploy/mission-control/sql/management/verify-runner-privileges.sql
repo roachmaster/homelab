@@ -53,8 +53,6 @@ BEGIN
                ('conversations', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
                ('runs', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
                ('messages', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
-               ('tool_calls', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
-               ('tool_results', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
                ('run_events', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
                ('ide_workspace_tabs', ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE']),
                ('ide_workspace_history', ARRAY['SELECT', 'INSERT', 'UPDATE']),
@@ -84,10 +82,6 @@ BEGIN
                    WHEN cutover AND v.allowed <> ARRAY[]::text[] THEN ARRAY['SELECT'] ELSE v.allowed END AS allowed
              FROM (
         VALUES
-          ('mail_threads',            ARRAY['SELECT', 'INSERT', 'UPDATE']),
-          ('mail_messages',           ARRAY['SELECT', 'INSERT']),
-          ('inference_results',       ARRAY['SELECT', 'DELETE']),
-          ('gpu_worker_readiness',    ARRAY['SELECT']),
           ('coding_tasks',                    ARRAY['SELECT', 'INSERT', 'UPDATE']),
           ('coding_events',                   ARRAY['SELECT', 'INSERT']),
           ('coding_control_receipts',         ARRAY['SELECT', 'INSERT']),
@@ -126,42 +120,13 @@ BEGIN
 END;
 $verify$;
 
--- M27 is optional for a pre-upgrade backup check; exact privileges after admission.
-DO $jenkins_runtime$
-DECLARE spec record;privilege_name text;cutover boolean;
-BEGIN
- -- M41 revokes every direct forge_agent table write; the proxy is the
- -- only writer, so forge_agent keeps SELECT only from here on.
- -- Same canary as above: forge_agent cannot SELECT schema_migrations,
- -- so the stage signal is its own INSERT privilege on
- -- forge_external_workflow.workflows (outside this file's spec).
- SELECT NOT has_table_privilege(current_user, 'forge_external_workflow.workflows', 'INSERT') INTO cutover;
- IF to_regclass('forge_agent.jenkins_events') IS NULL THEN RETURN;END IF;
- FOR spec IN SELECT * FROM(VALUES
-  ('jenkins_events',ARRAY['SELECT','INSERT']),
-  ('jenkins_event_deliveries',ARRAY['SELECT','INSERT','UPDATE']),
-  ('jenkins_observations',ARRAY['SELECT','INSERT','UPDATE'])
- )x(name,allowed) LOOP
-  IF cutover THEN spec.allowed:=ARRAY['SELECT']; END IF;
-  FOREACH privilege_name IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'] LOOP
-   IF has_table_privilege(current_user,'forge_agent.'||spec.name,privilege_name) IS DISTINCT FROM(privilege_name=ANY(spec.allowed))
-    OR(privilege_name IN('SELECT','INSERT','UPDATE','REFERENCES') AND NOT privilege_name=ANY(spec.allowed)
-     AND has_any_column_privilege(current_user,'forge_agent.'||spec.name,privilege_name)) THEN
-    RAISE EXCEPTION 'Unexpected Jenkins runtime privilege: %',spec.name;END IF;
-  END LOOP;
- END LOOP;
-END;
-$jenkins_runtime$;
-
 -- M39 is optional for a pre-upgrade backup check; exact read-only privileges after admission.
 DO $cicd_branch_runtime$
 DECLARE spec record;privilege_name text;
 BEGIN
  IF to_regclass('forge_agent.agent_branch_state') IS NULL THEN RETURN;END IF;
  FOR spec IN SELECT * FROM(VALUES
-  ('agent_branch_state',ARRAY['SELECT']),
-  ('jenkins_stage_results',ARRAY['SELECT']),
-  ('jenkins_stage_log_chunks',ARRAY['SELECT'])
+  ('agent_branch_state',ARRAY['SELECT'])
  )x(name,allowed) LOOP
   FOREACH privilege_name IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER'] LOOP
    IF has_table_privilege(current_user,'forge_agent.'||spec.name,privilege_name) IS DISTINCT FROM(privilege_name=ANY(spec.allowed))

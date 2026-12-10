@@ -41,9 +41,9 @@ pub(super) const BODY: &[Node] = &[
                     element!(Dd; text("Tracks owner-level migration and history activation. Once activated, committed Chat messages belong in ide_chats; this legacy JSON row is not a second current transcript store.")),
                 ),
                 element!(Div;
-                    element!(Dt; text("Mail and inference")),
-                    element!(Dd; element!(Code; text("mail_threads · mail_messages · runs · run_events · inference_results"))),
-                    element!(Dd; text("Accepted Mail messages and replies, saved run input, replayable job events, and leased worker results remain durable independently of the browser tab.")),
+                    element!(Dt; text("Run history")),
+                    element!(Dd; element!(Code; text("runs · run_events"))),
+                    element!(Dd; text("Saved run input and replayable job events remain durable independently of the browser tab.")),
                 ),
             ),
             element!(P; text("Old save revisions cannot replace newer checkpoints. Chat tombstones and due retention policies are checked during save, restore, and completion, so delayed work cannot recreate removed Chat history.")),

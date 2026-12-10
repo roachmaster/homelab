@@ -6,17 +6,11 @@ use crate::boot::{
 };
 use crate::client::{HttpRequest, HttpResponse, TransportError};
 use crate::emitter::{DispatchConnection, JenkinsEmitterError};
-use crate::events::{
-    JenkinsDeliveryRecord, JenkinsEventEmit, JenkinsEventKind, JenkinsEventRecord,
-};
-use crate::store::{JenkinsListener, JenkinsStoreError, JenkinsStorePort};
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
-use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 pub const MEMORY_GROUP_ID: &str = "forge.jenkins.memory";
@@ -181,184 +175,25 @@ impl IoClient for MemoryJenkinsFs {
     }
 }
 
-/// In-memory `JenkinsListener` returning a scripted signal flag.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FakeListener {
-    pub signaled: bool,
-}
-
-impl JenkinsListener for FakeListener {
-    fn wait_for_signal(&mut self, _timeout_seconds: f64, _stop: Option<&AtomicBool>) -> bool {
-        self.signaled
-    }
-}
-
-/// In-memory `JenkinsStorePort` double recording emitted events and observations.
-#[derive(Clone, Debug)]
-pub struct FakeStore {
-    owner: String,
-    emitted: Arc<Mutex<Vec<Value>>>,
-}
-
-impl Default for FakeStore {
-    fn default() -> Self {
-        Self::new("leonardo")
-    }
-}
-
-impl FakeStore {
-    pub fn new(owner: impl Into<String>) -> Self {
-        Self {
-            owner: owner.into(),
-            emitted: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
-    pub fn emitted_count(&self) -> usize {
-        self.emitted.lock().unwrap_or_else(|p| p.into_inner()).len()
-    }
-}
-
-impl JenkinsStorePort for FakeStore {
-    fn owner(&self) -> &str {
-        &self.owner
-    }
-
-    fn emit(&mut self, event: &JenkinsEventEmit) -> Result<Value, JenkinsStoreError> {
-        let payload = event.semantic_payload();
-        self.emitted
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .push(payload.clone());
-        Ok(json!({ "accepted": true, "event": payload }))
-    }
-
-    fn list_events(
-        &mut self,
-        _project_alias: &str,
-        _after_sequence: i64,
-        _limit: i64,
-        _job_name: Option<&str>,
-        _event_kind: Option<JenkinsEventKind>,
-        _commit_sha: Option<&str>,
-    ) -> Result<Value, JenkinsStoreError> {
-        let events = self
-            .emitted
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        Ok(json!({ "events": events }))
-    }
-
-    fn get_event(
-        &mut self,
-        _project_alias: &str,
-        _event_id: &str,
-    ) -> Result<Value, JenkinsStoreError> {
-        Err(JenkinsStoreError::rejected(404, "not_found"))
-    }
-
-    fn list_deliveries(
-        &mut self,
-        _project_alias: &str,
-        _consumer_name: Option<&str>,
-        _status: Option<&str>,
-        _after_sequence: i64,
-        _after_consumer: Option<&str>,
-        _limit: i64,
-    ) -> Result<Value, JenkinsStoreError> {
-        Ok(json!({ "deliveries": [] }))
-    }
-
-    fn claim_next(
-        &mut self,
-        _consumer_names: &[String],
-        _worker_id: &str,
-        _lease_seconds: Option<i64>,
-    ) -> Result<Option<(JenkinsEventRecord, JenkinsDeliveryRecord)>, JenkinsStoreError> {
-        Ok(None)
-    }
-
-    fn renew_lease(
-        &mut self,
-        _delivery_row_id: &str,
-        _lease_token: &str,
-        _lease_seconds: Option<i64>,
-    ) -> Result<bool, JenkinsStoreError> {
-        Ok(true)
-    }
-
-    fn complete_delivery(
-        &mut self,
-        _delivery_row_id: &str,
-        _lease_token: &str,
-        _receipt_digest: &str,
-    ) -> Result<bool, JenkinsStoreError> {
-        Ok(true)
-    }
-
-    fn fail_delivery(
-        &mut self,
-        _delivery_row_id: &str,
-        _lease_token: &str,
-        _error_message: &str,
-        _retryable: bool,
-        _backoff_seconds: Option<i64>,
-        _max_backoff_seconds: Option<i64>,
-    ) -> Result<Option<String>, JenkinsStoreError> {
-        Ok(None)
-    }
-
-    fn upsert_observation(
-        &mut self,
-        _event: &JenkinsEventRecord,
-    ) -> Result<Value, JenkinsStoreError> {
-        Ok(json!({ "updated": true }))
-    }
-
-    fn get_observation(
-        &mut self,
-        _project_alias: &str,
-        _jenkins_instance: &str,
-        _job_name: &str,
-        _observation_key: &str,
-    ) -> Result<Option<Value>, JenkinsStoreError> {
-        Ok(None)
-    }
-
-    fn listen(&mut self) -> Result<Box<dyn JenkinsListener>, JenkinsStoreError> {
-        Ok(Box::new(FakeListener::default()))
-    }
-}
-
 /// Seed data for `forge-ci-common` in-memory store double.
 #[derive(Clone, Debug, Default)]
-pub struct MemorySeed {
-    pub store: FakeStore,
-}
+pub struct MemorySeed;
 
-#[derive(Clone, Debug)]
-pub struct MemoryStoreFactory {
-    store: FakeStore,
-}
+#[derive(Clone, Debug, Default)]
+pub struct MemoryStoreFactory;
 
-impl Factory<FakeStore> for MemoryStoreFactory {
+impl Factory<()> for MemoryStoreFactory {
     type Error = BootError;
 
-    fn create(&self) -> Result<FakeStore, Self::Error> {
-        Ok(self.store.clone())
+    fn create(&self) -> Result<(), Self::Error> {
+        Ok(())
     }
 }
 
 /// Stage the in-memory `forge.jenkins.store` replacement (`requires: &[]`).
-pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryStoreFactory>, BootError> {
-    PreparedGroup::new(
-        MEMORY_GROUP_ID,
-        &[STORE_BINDING],
-        &[],
-        MemoryStoreFactory { store: seed.store },
-    )
-    .map_err(BootError::Registration)
+pub fn register(_seed: MemorySeed) -> Result<PreparedGroup<MemoryStoreFactory>, BootError> {
+    PreparedGroup::new(MEMORY_GROUP_ID, &[STORE_BINDING], &[], MemoryStoreFactory)
+        .map_err(BootError::Registration)
 }
 
 #[cfg(test)]

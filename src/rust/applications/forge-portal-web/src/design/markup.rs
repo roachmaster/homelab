@@ -40,7 +40,6 @@ const DOCUMENT_ROUTES: &[&str] = &[
     "/design/previous-chats",
     "/design/chat-history",
     "/design/chat-dispatch",
-    "/design/mail",
     "/design/game-studio",
     "/design/game-physics",
     "/design/game-asset-pipeline",

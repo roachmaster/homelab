@@ -526,7 +526,7 @@ pub struct CorrelationParams {
     pub branch_state: Option<Value>,
     pub waiting_on_branch_owner: bool,
     pub stage_results: Vec<Value>,
-    pub jenkins_events: Vec<Value>,
+    pub lifecycle_events: Vec<Value>,
     pub hosted_observations: Vec<Value>,
     pub post_merge_runs: Vec<Value>,
     pub release_status: Option<String>,
@@ -536,7 +536,7 @@ pub struct CorrelationParams {
 /// Build the bounded correlation-scoped CI/CD projection across
 /// branch and main runs.
 pub fn project_correlation_cicd(params: CorrelationParams) -> Value {
-    let mut events_list = params.jenkins_events.clone();
+    let mut events_list = params.lifecycle_events.clone();
     events_list.sort_by_key(sequence_of);
     let mut events_by_action: Vec<(String, Vec<Value>)> = Vec::new();
     let mut events_by_build: Vec<((String, i64), Vec<Value>)> = Vec::new();

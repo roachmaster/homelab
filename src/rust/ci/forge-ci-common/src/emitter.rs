@@ -10,7 +10,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::events::{canonical_json_bytes, JenkinsEventEmit};
-use crate::store::JenkinsStoreError;
 
 pub const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "::1", "localhost"];
 pub const DISPATCH_PATH: &str = "/v1/dispatch";
@@ -54,43 +53,6 @@ pub fn request_id_valid(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b':' | b'-'))
-}
-
-/// The service surface the in-process emitter delegates to
-/// (JenkinsService.emit; the api module implements it in J3).
-pub trait JenkinsEmitService {
-    fn emit(&mut self, event: &JenkinsEventEmit) -> Result<Value, JenkinsStoreError>;
-}
-
-#[derive(Debug)]
-pub enum InProcessEmitError {
-    InvalidRequestId,
-    Service(JenkinsStoreError),
-}
-
-pub struct InProcessJenkinsEmitter<S: JenkinsEmitService> {
-    service: S,
-}
-
-impl<S: JenkinsEmitService> InProcessJenkinsEmitter<S> {
-    pub fn new(service: S) -> Self {
-        Self { service }
-    }
-
-    pub fn emit(
-        &mut self,
-        event: &JenkinsEventEmit,
-        request_id: Option<&str>,
-    ) -> Result<Value, InProcessEmitError> {
-        if let Some(request_id) = request_id {
-            if !request_id_valid(request_id) {
-                return Err(InProcessEmitError::InvalidRequestId);
-            }
-        }
-        self.service
-            .emit(event)
-            .map_err(InProcessEmitError::Service)
-    }
 }
 
 /// One synchronous HTTP POST against the runner's dispatch endpoint.

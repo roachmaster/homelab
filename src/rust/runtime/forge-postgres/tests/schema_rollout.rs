@@ -52,6 +52,60 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
         let row=peer.query_one("SELECT count(*),count(DISTINCT version),bool_or(version=55),max(version) FROM forge_agent.schema_migrations",&[]).await.unwrap();
         assert_eq!(row.get::<_,i64>(0),row.get::<_,i64>(1));
         assert!(!row.get::<_,bool>(2),"separately gated proxy cutover ran");
-        assert!(row.get::<_,i32>(3)>=67);
+        assert!(row.get::<_,i32>(3)>=82);
+    });
+}
+
+#[test]
+fn migration_0082_drops_stale_tables_from_scratch_and_idempotently() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let peer = rt.block_on(cluster.connect("postgres")).unwrap();
+    let (version_82, surviving_count): (bool, i64) = rt.block_on(async {
+        let row = peer
+            .query_one(
+                "SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version = 82 AND name = 'drop_stale_tables'), \
+                 (SELECT count(*) FROM information_schema.tables WHERE table_schema = 'forge_agent' AND table_type = 'BASE TABLE')",
+                &[],
+            )
+            .await
+            .unwrap();
+        (row.get(0), row.get(1))
+    });
+    assert!(version_82, "migration 0082 must be recorded");
+    assert_eq!(
+        surviving_count, 66,
+        "fresh full migration chain must leave the 66 surviving forge_agent base tables"
+    );
+
+    // Re-executing migration 0082 directly when the 11 tables and 3 FKs are
+    // already absent must succeed cleanly (IF EXISTS semantics) without altering
+    // the surviving table set.
+    let migration_sql =
+        std::fs::read_to_string(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(
+            "../../../resources/deploy/mission-control/sql/migrations/0082_drop_stale_tables.sql",
+        ))
+        .unwrap();
+    rt.block_on(async {
+        peer.batch_execute(&format!(
+            "BEGIN; SET LOCAL ROLE forge_agent_owner; {migration_sql} COMMIT;"
+        ))
+        .await
+        .unwrap();
+        let after_count: i64 = peer
+            .query_one(
+                "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'forge_agent' AND table_type = 'BASE TABLE'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(after_count, surviving_count);
     });
 }

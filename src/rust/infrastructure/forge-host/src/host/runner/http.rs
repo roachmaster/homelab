@@ -19,7 +19,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -34,9 +34,7 @@ const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 
 pub struct Services {
     pub workspace: forge_postgres::PgConfig,
-    pub inference_model: Option<String>,
     pub work: Option<Arc<WorkApiService>>,
-    pub jenkins: Option<Arc<Mutex<forge_ci_common::api::JenkinsService>>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
 }
 
@@ -102,7 +100,6 @@ fn dispatch_destination(headers: &Headers) -> Result<String, ()> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Api {
-    Jenkins,
     Work,
     Usage,
     History,
@@ -110,12 +107,7 @@ enum Api {
 
 fn select_api(headers: &Headers) -> Api {
     let destinations = header_values(headers, "Forge-Destination");
-    if destinations
-        .iter()
-        .any(|value| forge_ci_common::api::handles(value))
-    {
-        Api::Jenkins
-    } else if work_api::handles(headers) {
+    if work_api::handles(headers) {
         Api::Work
     } else if destinations
         .iter()
@@ -155,13 +147,6 @@ fn history_failed(correlation: Option<&str>, status: u16, code: &str) -> (u16, V
 fn failed(api: Api, correlation: Option<&str>, status: u16, code: &str) -> (u16, Value) {
     match api {
         Api::Work => work_api::failed(correlation, &WorkError::rejected(status, code.to_string())),
-        Api::Jenkins => forge_ci_common::api::failed(
-            correlation,
-            &forge_ci_common::store::JenkinsStoreError::Rejected {
-                status,
-                code: code.to_string(),
-            },
-        ),
         Api::Usage => forge_usage::api::failed(
             correlation,
             &forge_usage::store::RejectedError::new(status, code),
@@ -361,37 +346,6 @@ fn dispatch(
     };
     let correlation = correlation.as_str();
     match api {
-        Api::Jenkins => {
-            let destination = match dispatch_destination(headers) {
-                Ok(destination) => destination,
-                Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
-            };
-            let Some(route) = forge_ci_common::api::JenkinsDestination::parse(&destination) else {
-                return failed(api, Some(correlation), 404, "not_found");
-            };
-            if !body_headers_ok {
-                return failed(api, Some(correlation), 400, "invalid_request");
-            }
-            let body = match parse_body(raw_body, forge_ci_common::api::MAX_REQUEST_BYTES) {
-                Ok(body) => body,
-                Err(()) => return failed(api, Some(correlation), 400, "invalid_request"),
-            };
-            let command = match forge_ci_common::api::decode(route, &body) {
-                Ok(command) => command,
-                Err(error) => return forge_ci_common::api::failed(Some(correlation), &error),
-            };
-            let Some(service) = &services.jenkins else {
-                return failed(api, Some(correlation), 503, "unavailable");
-            };
-            let mut service = match service.lock() {
-                Ok(service) => service,
-                Err(_) => return failed(api, Some(correlation), 503, "unavailable"),
-            };
-            match forge_ci_common::api::dispatch(route, correlation, command, Some(&mut service)) {
-                Ok(response) => response,
-                Err(error) => forge_ci_common::api::failed(Some(correlation), &error),
-            }
-        }
         Api::Work => {
             let (route, versions) = match work_api::destination(headers) {
                 Ok(pair) => pair,
@@ -531,15 +485,6 @@ fn handle_connection(
         } else {
             respond(&mut stream, 503, &json!({"worker_ready": false}));
         }
-        return;
-    }
-    if let Some(result) = crate::runner_inference::route(services, &request) {
-        let (status, body) = match result {
-            Ok(pair) => pair,
-            Err(WorkError::Rejected { status, code }) => (status, json!({"error":code})),
-            Err(_) => (503, json!({"error":"database_unavailable"})),
-        };
-        respond(&mut stream, status, &body);
         return;
     }
     if request.method == "POST" && request.path == "/v1/workspace" {

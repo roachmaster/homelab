@@ -5,7 +5,6 @@
 pub mod memory;
 
 use super::DatabaseSessionFactory;
-use crate::ci_event_store::PgCiEventStore;
 use crate::config::PgConfig;
 use crate::dao::DatabaseSession;
 use crate::delivery_workers_adapter::PgDeliveryWorkers;
@@ -15,7 +14,6 @@ use crate::publication_store_adapter::PgPublicationStore;
 use crate::review_store::PgReviewStore;
 use crate::usage_store_adapter::PgUsageStore;
 use crate::work_store::ReviewPolicy;
-use forge_ci_common::config::JenkinsConfig;
 use forge_clients::boot::FACADE_BINDING;
 use forge_clients::git::GIT_BINDING as CLIENT_GIT_BINDING;
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
@@ -105,7 +103,6 @@ pub struct Config {
     pub max_pending: i64,
     pub repair_policy: ReviewPolicy,
     pub proof_root: PathBuf,
-    pub jenkins: Option<JenkinsConfig>,
     pub proxy: Option<ProxyConfig>,
 }
 
@@ -118,7 +115,6 @@ impl fmt::Debug for Config {
             .field("max_pending", &self.max_pending)
             .field("repair_policy", &self.repair_policy)
             .field("proof_root", &self.proof_root)
-            .field("jenkins", &self.jenkins.as_ref().map(|_| "<configured>"))
             .field("proxy", &self.proxy.as_ref().map(|_| "<configured>"))
             .finish()
     }
@@ -137,7 +133,6 @@ impl Config {
             max_pending: 64,
             repair_policy: ReviewPolicy::agent_defaults(),
             proof_root: PathBuf::from("/var/lib/forge/proofs"),
-            jenkins: None,
             proxy: None,
         }
     }
@@ -293,21 +288,6 @@ impl Factory<PgUsageStore> for UsageStoreFactory {
     }
 }
 
-/// Repeatable `Factory` for `PgCiEventStore`.
-#[derive(Clone, Debug)]
-pub struct CiEventStoreFactory {
-    jenkins: JenkinsConfig,
-    pg: PgConfig,
-}
-
-impl Factory<PgCiEventStore> for CiEventStoreFactory {
-    type Error = BootError;
-
-    fn create(&self) -> Result<PgCiEventStore, Self::Error> {
-        Ok(PgCiEventStore::new(self.jenkins.clone(), self.pg.clone()))
-    }
-}
-
 /// Repeatable `Factory` for `Proxy` returning `BootError`.
 #[derive(Clone)]
 pub struct ProxyBootFactory {
@@ -376,7 +356,6 @@ pub struct Factories {
     pub review_store: ReviewStoreFactory,
     pub gpu_store: GpuStoreFactory,
     pub usage_store: UsageStoreFactory,
-    pub jenkins_store: Option<CiEventStoreFactory>,
     pub proxy: Option<ProxyBootFactory>,
     pub fs: ProofFsFactory,
 }
@@ -409,10 +388,6 @@ fn register_with_requires(
     requires: &[&str],
 ) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
-    let jenkins_store = config.jenkins.map(|jenkins| CiEventStoreFactory {
-        jenkins,
-        pg: config.reconciler.clone(),
-    });
     let proxy = config.proxy.map(|cfg| ProxyBootFactory { config: cfg });
     PreparedGroup::new(
         GROUP_ID,
@@ -457,7 +432,6 @@ fn register_with_requires(
             usage_store: UsageStoreFactory {
                 config: config.reconciler,
             },
-            jenkins_store,
             proxy,
             fs: ProofFsFactory {
                 root: config.proof_root,

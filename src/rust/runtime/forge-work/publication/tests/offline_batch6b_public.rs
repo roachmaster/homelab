@@ -235,7 +235,7 @@ fn external_identity_prepare_validate_and_error_cases() {
 }
 
 #[test]
-fn publication_config_and_validation_cover_jenkins_events_agent_branches_and_load_config() {
+fn publication_config_and_validation_cover_agent_branches_and_load_config() {
     assert!(!default_checks().is_empty());
     assert!(identifier(&json!("bad/id")).is_err());
     assert!(absolute_path(&json!("relative")).is_err());
@@ -277,21 +277,6 @@ fn publication_config_and_validation_cover_jenkins_events_agent_branches_and_loa
         "checks": plan.checks,
         "required_hosted_checks": plan.required_hosted_checks(),
         "jenkins_delivery_config": temp.join("deliv.json"),
-        "jenkins_events": {
-            "config": temp.join("events.json"),
-            "instance": "mc-jenkins",
-            "database": {
-                "host": temp.join("pg"),
-                "port": 5432,
-                "name": "forge",
-                "user": "forge_pub",
-                "passfile": temp.join("pgpass"),
-                "proxy": {
-                    "url": "http://127.0.0.1:9999/sql",
-                    "token_file": temp.join("tok"),
-                }
-            }
-        },
         "branch_policy": forge_work::worker::agent_branch::PERSISTENT_BRANCH_POLICY,
         "agent_branches": {"homelab": {"codex": "forge/codex-1", "agy": "forge/agy-1"}},
         "merge_enabled": true,
@@ -300,7 +285,6 @@ fn publication_config_and_validation_cover_jenkins_events_agent_branches_and_loa
     std::fs::write(&pub_path, serde_json::to_vec(&valid_pub).unwrap()).unwrap();
     parse_config(&valid_pub, &worker_cfg, None).unwrap();
     let cfg = load_config(&pub_path).unwrap();
-    assert!(cfg.jenkins_events.is_some());
     assert!(validate_publication_factory_config(&cfg).is_ok());
 
     let mut bad_pub = valid_pub.clone();

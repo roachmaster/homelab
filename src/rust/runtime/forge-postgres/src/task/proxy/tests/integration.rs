@@ -95,7 +95,7 @@ fn closed_catalog_owner_scope_defaults_and_redaction() {
     let p = f.ready();
     let c = p.authenticate(&format!("{:064x}", 1)).unwrap();
     assert_eq!(catalog()["func_catalog"].as_object().unwrap().len(), 100);
-    assert_eq!(catalog()["read_queries"].as_object().unwrap().len(), 81);
+    assert_eq!(catalog()["read_queries"].as_object().unwrap().len(), 72);
     assert!(OperationPlan::prepare(
         c,
         "read.forge_agent.coding_tasks",
@@ -453,11 +453,7 @@ fn narrowed_permissions_reject_before_connection_and_role_inventory_stays_closed
         .collect();
     assert_eq!(
         unscoped,
-        std::collections::BTreeSet::from([
-            "author_handoff_available",
-            "gpu_ready_models",
-            "gpu_worker_ready"
-        ])
+        std::collections::BTreeSet::from(["author_handoff_available"])
     );
 }
 #[test]

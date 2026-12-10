@@ -8,12 +8,11 @@ This directory holds the SQL for the Forge agent database on Mission Control.
 | `apply.sql` | Apply registered migrations in order and record their versions. |
 | `migrations/` | Store numbered schema changes. |
 | `management/grant-runner.sql` | Grant the runner access to its scoped application tables and grant the GPU worker access to its function API. |
-| `management/verify.sql` | Check the expected schema, migration 0008 archive constraints, migration 0009 coding admission constraints/PUBLIC revocation, GPU worker privileges, and applied versions. |
-| `management/verify-runner-privileges.sql` | Check required legacy permissions and exact effective permissions on the scoped Mail, GPU, and coding-admission runtime tables (used by `setup-postgres.sh --check` and disposable database tests). |
+| `management/verify.sql` | Check the expected schema, migration 0009 coding admission constraints/PUBLIC revocation, GPU worker privileges, and applied versions. |
+| `management/verify-runner-privileges.sql` | Check required legacy permissions and exact effective permissions on the scoped coding-admission runtime tables (used by `setup-postgres.sh --check` and disposable database tests). |
 | `management/grant-muse-read-access.sql` | Explicitly grant the existing Muse account its reviewed read-only capability; never creates or changes the account. |
 | `management/verify-muse-read-access.sql` | Read-only exact optional Muse reader contract, included by schema verification. |
-| `management/verify-jenkins-events.sql` | Strict M27 Jenkins event, delivery and observation catalog/privilege verification. |
-| `management/run-status.sql` | Summarize run and tool states without printing prompts or tool output. |
+| `management/run-status.sql` | Summarize run states without printing prompts or output. |
 | `tests/schema.sql` | Exercise the schema with a disposable transcript inside a rolled-back transaction. |
 
 ## K3s schema rollout with Forge
@@ -62,8 +61,7 @@ Run `apply.sql` with the database role that owns the schema. It takes a transact
 
 The verification scripts are read-only checks; they do not repair grants or
 rewrite applied migrations. The runner check retains the existing legacy
-permission checks and enforces the intended permissions on `mail_threads`,
-`mail_messages`, `inference_results`, `gpu_worker_readiness`, `coding_tasks`,
+permission checks and enforces the intended permissions on `coding_tasks`,
 `coding_events`, and `coding_control_receipts`. Required access
 and unexpected effective access are checked separately for these scoped tables.
 
@@ -98,8 +96,7 @@ permissions; the deployment setup script is not the test harness.
 ## First schema
 
 - `conversations` identifies the owner and chat. `runs` records the selected model and job state. A request ID is unique within its conversation.
-- `messages` records transcript order and links every entry to a run in the same conversation. An assistant message can reference the original tool call. A tool message references its recorded result.
-- `tool_calls` and `tool_results` correlate a sandbox result to its original call. A call can record an unknown outcome after an interruption.
+- `messages` records transcript order and links every entry to a run in the same conversation.
 - `run_events` stores progress events in sequence for reconnects and replay in the IDE.
 
 The runner will claim tool calls, enforce sandbox limits, and decide how an interrupted run is shown. Database migrations manage schema versions. The service lifecycle script manages native services.
@@ -122,12 +119,6 @@ non-grantable `SELECT` on these thirteen coding tables:
 - `coding_reconciliation_receipts`, `coding_publications`, `coding_hosted_checks`
 - `coding_feedback`, `coding_reviews`, `coding_tasks`, `coding_attempts`
 - `coding_workflows`, `coding_workflow_reviews`, `coding_workflow_actions`
-
-Schema27 additionally admits read-only `jenkins_events`,
-`jenkins_event_deliveries` and `jenkins_observations`, as already authorized by
-the existing owner/schema future-table SELECT default. Pre-27 verification
-retains the original thirteen-table allowlist. No role, credential, HBA,
-membership or default-ACL change is needed to apply M27.
 
 The check rejects extra table or column grants, writes, grant options, API or
 function execution, ownership, elevated role flags, memberships and default

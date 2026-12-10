@@ -26,13 +26,6 @@ GRANT SELECT ON
     forge_agent.coding_workflow_actions,
     forge_agent.coding_attempts
 TO muse_events;
-DO $jenkins_reads$
-BEGIN
-    IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=27 AND name='jenkins_events') THEN
-        GRANT SELECT ON forge_agent.jenkins_events,forge_agent.jenkins_event_deliveries,forge_agent.jenkins_observations TO muse_events;
-    END IF;
-END;
-$jenkins_reads$;
 DO $post_merge_reads$
 BEGIN
     IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=28 AND name='post_merge_verification') THEN
@@ -50,7 +43,7 @@ $delivery_reads$;
 DO $cicd_branch_reads$
 BEGIN
  IF EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=41 AND name='agent_branch_and_cicd_stages') THEN
-  GRANT SELECT ON forge_agent.agent_branch_state,forge_agent.jenkins_stage_results,forge_agent.jenkins_stage_log_chunks TO muse_events;
+  GRANT SELECT ON forge_agent.agent_branch_state TO muse_events;
  END IF;
 END;
 $cicd_branch_reads$;

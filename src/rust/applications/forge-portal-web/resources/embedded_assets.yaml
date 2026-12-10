@@ -117,11 +117,6 @@ route_fn:
     - path: "/design/chat-dispatch-sequence.svg"
       content_type: "image/svg+xml"
       source: "../../design/chat-dispatch-sequence.svg"
-    - path: "/design/mail"
-      aliases: ["/design/mail/"]
-      content_type: "text/html; charset=utf-8"
-      out_dir: true
-      source: "/mail.html"
     - path: "/design/forge-ide-mail-wireframe.svg"
       content_type: "image/svg+xml"
       source: "../../design/forge-ide-mail-wireframe.svg"

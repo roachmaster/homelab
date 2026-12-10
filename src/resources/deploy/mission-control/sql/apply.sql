@@ -593,6 +593,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=81) A
 \ir migrations/0081_post_merge_root_trace.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(81,'post_merge_root_trace');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=82) AS apply_0082
+\gset
+\if :apply_0082
+\ir migrations/0082_drop_stale_tables.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(82,'drop_stale_tables');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

@@ -107,9 +107,7 @@ pub(super) fn connect(
 ) -> Connected {
     let services = Arc::new(Services {
         workspace: pg,
-        inference_model: None,
         work: Some(service),
-        jenkins: None,
         usage: None,
     });
     let token_hex = "a".repeat(64);

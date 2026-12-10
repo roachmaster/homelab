@@ -191,9 +191,7 @@ fn runner_http_serves_health_auth_failures_and_dispatch_over_loopback() {
             connect_timeout: Duration::from_secs(5),
             statement_timeout: Duration::from_secs(5),
         },
-        inference_model: None,
         work: None,
-        jenkins: None,
         usage: None,
     });
 

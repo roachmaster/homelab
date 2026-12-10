@@ -26,8 +26,4 @@ pub use strategies::work::work_catalog::{PgPolicyIdentity, PgWorkCatalog};
 
 pub use strategies::PgPostfixLedger;
 
-pub use strategies::{PgCiEventListener, PgCiEventStore};
-
 pub use strategies::DirectGpuStore;
-
-pub mod ci_event_store;

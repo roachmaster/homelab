@@ -20,7 +20,6 @@ mod history;
 mod home;
 mod implementation;
 mod landing;
-mod mail;
 mod page;
 pub mod playtest;
 #[cfg(feature = "playtest-mount")]

@@ -15,9 +15,7 @@ BEGIN
     END IF;
 
     FOREACH rel_name IN ARRAY ARRAY[
-        'agent_branch_state',
-        'jenkins_stage_results',
-        'jenkins_stage_log_chunks'
+        'agent_branch_state'
     ] LOOP
         relation := to_regclass('forge_agent.' || rel_name);
         IF relation IS NULL THEN
@@ -38,34 +36,6 @@ BEGIN
             END LOOP;
         END LOOP;
     END LOOP;
-
-    -- Verify additive columns and indexes on jenkins_events.
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_attribute a
-        WHERE a.attrelid = 'forge_agent.jenkins_events'::regclass
-          AND a.attname = 'action_id' AND a.atttypid = 'uuid'::regtype
-          AND NOT a.attnotnull AND NOT a.attisdropped
-    ) OR NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_attribute a
-        WHERE a.attrelid = 'forge_agent.jenkins_events'::regclass
-          AND a.attname = 'branch_scope' AND a.atttypid = 'text'::regtype
-          AND NOT a.attnotnull AND NOT a.attisdropped
-    ) THEN
-        RAISE EXCEPTION 'Missing M41 additive columns on forge_agent.jenkins_events';
-    END IF;
-
-    -- Verify immutability triggers on stage results and log chunks.
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_trigger t
-        WHERE t.tgrelid = 'forge_agent.jenkins_stage_results'::regclass
-          AND t.tgname = 'jenkins_stage_results_immutable' AND t.tgenabled = 'O'
-    ) OR NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_trigger t
-        WHERE t.tgrelid = 'forge_agent.jenkins_stage_log_chunks'::regclass
-          AND t.tgname = 'jenkins_stage_log_chunks_immutable' AND t.tgenabled = 'O'
-    ) THEN
-        RAISE EXCEPTION 'Missing or disabled M41 immutability triggers';
-    END IF;
 
     -- Verify scoped reconciler API functions and least-privilege EXECUTE grants.
     FOREACH fn_sig IN ARRAY ARRAY[
