@@ -41,6 +41,8 @@ mod rc_db_audit;
 #[cfg(any(test, feature = "test-doubles"))]
 pub mod rc_db_driver;
 #[cfg(any(test, feature = "test-doubles"))]
+pub mod rc_kernel_verifier;
+#[cfg(any(test, feature = "test-doubles"))]
 pub mod rc_memory_broker;
 #[cfg(all(any(test, feature = "test-doubles"), feature = "jetstream"))]
 pub mod rc_nats_harness;

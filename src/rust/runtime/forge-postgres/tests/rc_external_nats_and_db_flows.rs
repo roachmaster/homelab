@@ -1,16 +1,19 @@
 //! Release-Candidate external NATS 2.15.3 JetStream + PostgreSQL 16 closed-loop tests
-//! driven by `DbTestDriver`, `BrokerHarness`, and `LiveNatsConsumerHarness`.
+//! driven by `DbTestDriver`, `BrokerHarness`, `LiveNatsConsumerHarness`, and Slice 2B
+//! `PgKernelStore` / `PgKernelOutbox` dual-write parity verifiers.
 //!
-//! Exercises all four production broker/database loops against real sidecars:
-//! 1. DB `OutboxRelay` -> NATS `FORGE_TASKS` -> `LiveNatsConsumerHarness` (`WorkerDelivery` +
-//!    `claim_dispatch`) -> review/repair loop -> publication claim.
+//! Exercises all five production broker/database loops against real sidecars:
+//! 1. Dual DB `OutboxRelay` (`PgKernelOutbox` + `PgOutbox` `Nats-Msg-Id` deduplication) ->
+//!    NATS `FORGE_TASKS` -> `LiveNatsConsumerHarness` -> review/repair/approve -> publication.
 //! 2. Direct NATS payload injection (`broker.publish_direct`), `Nats-Msg-Id` deduplication,
-//!    `+WPI` (`InProgress`) + `-NAK` redelivery, mid-flight cancel, and `Resolved` ACK.
+//!    `+WPI` (`InProgress`) + `-NAK` redelivery, mid-flight cancel, and `Resolved` ACK parity.
 //! 3. Poison message `max_deliver` exhaustion -> NATS `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES`
 //!    -> `consume_advisory` -> `forge_agent.task_delivery_alerts` durable dead-letter row.
 //! 4. Post-merge DB trigger -> `FORGE_WORKSPACES` (`workspace-codex`, `workspace-grok`) DB
 //!    target observation, `FORGE_RELEASES` (`release-portal`, `release-pg-proxy`) fan-out with
 //!    `NakOnceThenAck` redelivery, and negative NATS server ACL rejection checks.
+//! 5. Slice 2B live NATS dual-relay `Nats-Msg-Id` deduplication, `PeerReview` `ReportHandoff` ->
+//!    `RetryInfrastructure` child spawn -> `ReportFindings` -> `Escalate` kernel lineage & SHA-256.
 
 #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use forge_clients::jetstream::{PublishRequest, TASK_STREAM};
@@ -24,6 +27,8 @@ use forge_postgres::boot::rc_db_driver::{DbTestDriver, RcSmokeTarget};
 use forge_postgres::boot::rc_nats_harness::{BrokerHarness, LiveNatsConsumerHarness, RcNatsConfig};
 #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use forge_work::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+use forge_work::kernel::{OrchestrationStatus, PUBLICATION_MERGE_QUEUE};
 #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
 use serde_json::json;
 #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
@@ -53,6 +58,8 @@ fn setup_live_rc_env(
     let suffix = &Uuid::new_v4().simple().to_string()[..8];
     let pg_target = pg_base.with_owner(format!("{}-{scope_tag}-{suffix}", pg_base.owner));
     let db = DbTestDriver::connect(pg_target).expect("connect DbTestDriver");
+    db.isolate_relay_owner()
+        .expect("isolate active relay owner");
     let broker =
         BrokerHarness::connect_and_configure(nats_cfg).expect("configure NATS JetStream topology");
     assert_eq!(broker.report.task_consumers, 5);
@@ -66,13 +73,18 @@ fn setup_live_rc_env(
         .expect("grant grok-primary");
     db.grant_worker("codex-primary", &["plan", "implement", "review"])
         .expect("grant codex-primary");
+    db.grant_worker("muse-primary", &["plan", "implement"])
+        .expect("grant muse-primary");
     db.advertise_worker(&worker_id, incarnation, "grok-primary", &base_rev)
         .expect("advertise grok-primary");
     db.advertise_worker(&worker_id, incarnation, "codex-primary", &base_rev)
         .expect("advertise codex-primary");
+    db.advertise_worker(&worker_id, incarnation, "muse-primary", &base_rev)
+        .expect("advertise muse-primary");
 
     let consumers = LiveNatsConsumerHarness::connect(&db, &broker, worker_id, incarnation)
-        .expect("connect LiveNatsConsumerHarness");
+        .expect("connect LiveNatsConsumerHarness")
+        .with_kernel_assertions(true);
     Some((db, broker, consumers, base_rev))
 }
 
@@ -92,13 +104,25 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
             true,
         )
         .expect("submit implement task");
-    assert_eq!(
-        db.pump_task_outbox(broker.publisher_adapter(), 16)
-            .expect("pump task outbox to live NATS"),
-        1
-    );
+    db.assert_dual_write_parity(task.task_id)
+        .expect("kernel parity after live Submit");
+
+    let dual_submit = db
+        .pump_dual_task_outbox(broker.publisher_adapter(), 16)
+        .expect("pump dual outbox to live NATS");
+    assert_eq!(dual_submit.kernel_published, 1);
+    assert_eq!(dual_submit.legacy_published, 1);
+    assert!(dual_submit.kernel_pruned >= 1);
+    assert!(dual_submit.legacy_pruned >= 1);
+
     let snap_published = db.inspect_task(task.task_id).unwrap();
     assert_eq!(snap_published.published_outbox_sequences.len(), 1);
+    assert_eq!(
+        db.inspect_kernel_lineage(task.task_id)
+            .unwrap()
+            .unpruned_kernel_outbox_rows,
+        0
+    );
 
     consumers.script_task(
         "grok-primary",
@@ -111,8 +135,18 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
     let step1 = consumers
         .step_task(&broker, "grok-primary")
         .expect("step live NATS task 1")
-        .expect("pulled task 1 from FORGE_TASKS");
+        .expect("pulled deduplicated task 1 from FORGE_TASKS");
     let review1_id = step1.review_id.expect("queued review 1");
+
+    // Confirm real NATS 2.15.3 deduplicated PgKernelOutbox + PgOutbox Submit onto 1 message.
+    consumers.script_task("grok-primary", TaskDirective::ExpectResolved);
+    assert!(
+        consumers
+            .step_task(&broker, "grok-primary")
+            .unwrap()
+            .is_none(),
+        "live NATS must deduplicate matching Nats-Msg-Id from PgKernelOutbox and PgOutbox"
+    );
 
     let finding = json!({
         "finding_id": "rc-nats-f1",
@@ -128,6 +162,8 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
     });
     let rev1 = consumers.step_review().unwrap().unwrap();
     assert_eq!(rev1.review_id, review1_id);
+    db.assert_dual_write_parity(task.task_id)
+        .expect("kernel parity after live review 1");
 
     let rev_before = db.inspect_task(task.task_id).unwrap().revision;
     let repair_task_id = db
@@ -140,12 +176,15 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
             finding,
         )
         .expect("schedule repair task");
+    db.assert_dual_write_parity(repair_task_id)
+        .expect("kernel parity after decide_review_repair");
 
-    assert_eq!(
-        db.pump_task_outbox(broker.publisher_adapter(), 16)
-            .expect("pump repair wakeup to live NATS"),
-        1
-    );
+    let dual_repair = db
+        .pump_dual_task_outbox(broker.publisher_adapter(), 16)
+        .expect("pump dual repair wakeup to live NATS");
+    assert_eq!(dual_repair.kernel_published, 1);
+    assert_eq!(dual_repair.legacy_published, 1);
+
     consumers.script_task(
         "grok-primary",
         TaskDirective::ClaimAndComplete {
@@ -160,6 +199,17 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
         .expect("pulled repair task from FORGE_TASKS");
     let attempt2 = step2.claim.unwrap();
     let review2_id = step2.review_id.unwrap();
+
+    // Finding 5 fix aligns repair kernel sub_event_id with legacy resumed event_id, so live NATS
+    // must deduplicate PgKernelOutbox + PgOutbox onto a single repair delivery.
+    consumers.script_task("grok-primary", TaskDirective::ExpectResolved);
+    assert!(
+        consumers
+            .step_task(&broker, "grok-primary")
+            .expect("verify deduplicated live repair wakeup")
+            .is_none(),
+        "live NATS must deduplicate matching repair Nats-Msg-Id from PgKernelOutbox and PgOutbox"
+    );
 
     consumers.script_review(ReviewDirective::ApproveClean {
         base_revision: base_rev,
@@ -177,6 +227,15 @@ fn rc_nats_01_outbox_to_nats_to_consumer_double_repair_approve_and_publication_r
         "rc-nats-approve-2",
     )
     .expect("approve repaired review");
+    let approved_kernel = db
+        .assert_dual_write_parity(repair_task_id)
+        .expect("kernel parity after live approve");
+    assert_eq!(approved_kernel.head.status, OrchestrationStatus::Queued);
+    assert_eq!(
+        approved_kernel.head.assigned_queue.as_deref(),
+        Some(PUBLICATION_MERGE_QUEUE)
+    );
+    assert_eq!(approved_kernel.children.len(), 2);
 
     let pub_job = consumers
         .claim_publication()
@@ -275,7 +334,10 @@ fn rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved
     consumers
         .settle_cancelled(&claimed)
         .expect("settle cancelled claim in DB");
-    assert_eq!(db.inspect_task(task.task_id).unwrap().status, "cancelled");
+    let cancelled = db
+        .assert_dual_write_parity(task.task_id)
+        .expect("kernel parity after live cancel");
+    assert_eq!(cancelled.head.status, OrchestrationStatus::Cancelled);
 
     broker
         .publish_event(&DeliveryEvent {
@@ -437,6 +499,107 @@ fn rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences_body()
         .expect("verify NATS role ACL fences");
 }
 
+#[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+fn rc_nats_05_dual_outbox_dedup_review_retry_and_escalation_kernel_lineage_roundtrip_body() {
+    let _serial = acquire_broker_lock();
+    let Some((db, broker, mut consumers, base_rev)) = setup_live_rc_env("flow5") else {
+        return;
+    };
+
+    let task = db
+        .submit_task(
+            "implement",
+            "muse-primary",
+            &base_rev,
+            "rc-nats-s2b-esc-1",
+            false,
+        )
+        .expect("submit implement task on muse-primary");
+    let relay_receipt = db
+        .pump_dual_task_outbox(broker.publisher_adapter(), 16)
+        .expect("pump dual outbox on muse-primary");
+    assert_eq!(relay_receipt.kernel_published, 1);
+    assert_eq!(relay_receipt.legacy_published, 1);
+    assert_eq!(relay_receipt.kernel_pruned, 1);
+    assert_eq!(relay_receipt.legacy_pruned, 1);
+
+    consumers.script_task(
+        "muse-primary",
+        TaskDirective::ClaimAndComplete {
+            result_text: "Live NATS muse candidate awaiting peer review".into(),
+            workspace_digest: "5".repeat(64),
+            queue_review: true,
+        },
+    );
+    let claimed_turn = consumers
+        .step_task(&broker, "muse-primary")
+        .expect("step muse-primary over live NATS")
+        .expect("pulled deduplicated muse-primary wakeup");
+    let rev1_id = claimed_turn.review_id.expect("queued PeerReview 1");
+
+    // Confirm zero duplicate messages remain on FORGE_TASKS.muse-primary.
+    consumers.script_task("muse-primary", TaskDirective::ExpectResolved);
+    assert!(consumers
+        .step_task(&broker, "muse-primary")
+        .unwrap()
+        .is_none());
+
+    consumers.script_review(ReviewDirective::ReportHandoff {
+        base_revision: base_rev.clone(),
+        candidate_commit: "a".repeat(40),
+        workspace_digest: "5".repeat(64),
+        summary: "Transient runner timeout during local review".into(),
+    });
+    let handoff = consumers.step_review().unwrap().unwrap();
+    assert_eq!(handoff.review_id, rev1_id);
+    assert_eq!(handoff.status, "handoff");
+
+    let rev_before_retry = db.inspect_task(task.task_id).unwrap().revision;
+    let rev2_id = db
+        .decide_review_retry_infra(
+            task.task_id,
+            rev_before_retry,
+            rev1_id,
+            "muse-primary",
+            "rc-nats-s2b-retry-1",
+        )
+        .expect("retry_infrastructure appends successor PeerReview");
+    assert_ne!(rev2_id, rev1_id);
+    let mid_lineage = db.assert_dual_write_parity(task.task_id).unwrap();
+    assert_eq!(mid_lineage.head.status, OrchestrationStatus::Blocked);
+    assert_eq!(mid_lineage.children.len(), 2);
+
+    consumers.script_review(ReviewDirective::ReportFindings {
+        base_revision: base_rev,
+        candidate_commit: "a".repeat(40),
+        workspace_digest: "5".repeat(64),
+        findings: vec![json!({
+            "finding_id": "rc-nats-esc-f1",
+            "category": "security",
+            "summary": "Escalate policy exception to human operator",
+            "status": "open"
+        })],
+    });
+    let rev2_done = consumers.step_review().unwrap().unwrap();
+    assert_eq!(rev2_done.review_id, rev2_id);
+
+    let rev_before_esc = db.inspect_task(task.task_id).unwrap().revision;
+    db.decide_review_escalate(
+        task.task_id,
+        rev_before_esc,
+        rev2_id,
+        "muse-primary",
+        "rc-nats-s2b-escalate-1",
+    )
+    .expect("escalate parent CodingTask");
+
+    let final_lineage = db.assert_dual_write_parity(task.task_id).unwrap();
+    assert_eq!(final_lineage.head.status, OrchestrationStatus::Escalated);
+    assert_eq!(final_lineage.children.len(), 2);
+    assert_eq!(final_lineage.verified_artifact_shas.len(), 3);
+    assert_eq!(final_lineage.unpruned_kernel_outbox_rows, 0);
+}
+
 #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
 fn skip_live_rc_nats_suite_without_features() {
     let smoke = std::env::var("FORGE_RC_SMOKE").unwrap_or_default();
@@ -485,6 +648,14 @@ fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_al
 fn rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences() {
     #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
     rc_nats_04_workspace_merge_wakeup_release_fanout_and_broker_acl_fences_body();
+    #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
+    skip_live_rc_nats_suite_without_features();
+}
+
+#[test]
+fn rc_nats_05_dual_outbox_dedup_review_retry_and_escalation_kernel_lineage_roundtrip() {
+    #[cfg(all(feature = "test-doubles", feature = "jetstream"))]
+    rc_nats_05_dual_outbox_dedup_review_retry_and_escalation_kernel_lineage_roundtrip_body();
     #[cfg(not(all(feature = "test-doubles", feature = "jetstream")))]
     skip_live_rc_nats_suite_without_features();
 }

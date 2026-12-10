@@ -1,5 +1,5 @@
-//! Release-Candidate external SQL catalog, ACL/RLS, and DB saga smoke tests driven by
-//! `DbTestDriver` and `ConsumerDoubleHarness` (`MemoryBrokerDouble`).
+//! Release-Candidate external SQL catalog, ACL/RLS, DB saga, and Slice 2B `PgKernelStore` /
+//! `PgKernelOutbox` dual-write parity tests driven by `DbTestDriver` and `ConsumerDoubleHarness`.
 
 #[cfg(feature = "test-doubles")]
 use forge_core::io_client::IoClient;
@@ -13,6 +13,8 @@ use forge_postgres::boot::rc_db_driver::{DbTestDriver, RcSmokeTarget};
 #[cfg(feature = "test-doubles")]
 use forge_work::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
 #[cfg(feature = "test-doubles")]
+use forge_work::kernel::{OrchestrationStatus, PUBLICATION_MERGE_QUEUE};
+#[cfg(feature = "test-doubles")]
 use serde_json::json;
 #[cfg(feature = "test-doubles")]
 use std::time::Duration;
@@ -24,6 +26,7 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     let suffix = &Uuid::new_v4().simple().to_string()[..8];
     let target = base_target.with_owner(format!("{}-db-{suffix}", base_target.owner));
     let driver = DbTestDriver::connect(target.clone()).expect("connect DbTestDriver");
+    driver.isolate_relay_owner().expect("isolate relay owner");
 
     let catalog = driver
         .verify_catalog_acls_and_rls()
@@ -43,8 +46,14 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         .grant_worker("codex-primary", &["review", "implement"])
         .expect("grant codex-primary");
     driver
+        .grant_worker("muse-primary", &["plan", "implement"])
+        .expect("grant muse-primary");
+    driver
         .advertise_worker(worker_id, incarnation, "grok-primary", &base_rev)
         .expect("advertise grok-primary");
+    driver
+        .advertise_worker(worker_id, incarnation, "muse-primary", &base_rev)
+        .expect("advertise muse-primary");
 
     let broker = MemoryBrokerDouble::new(
         2,
@@ -56,10 +65,12 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         broker.clone(),
         worker_id,
         incarnation,
-    );
+    )
+    .with_kernel_assertions(true);
 
-    // 1. Submit -> replay -> relay to MemoryBrokerDouble -> TaskConsumerDouble ->
-    //    ReviewConsumerDouble (finding) -> Repair -> TaskConsumerDouble -> Approve -> Publication.
+    // 1. Submit -> replay -> dual relay (PgKernelOutbox + PgOutbox Nats-Msg-Id dedup) ->
+    //    TaskConsumerDouble -> ReviewConsumerDouble (finding) -> Repair -> Approve -> Publication,
+    //    verifying PgKernelStore dual-write parity and artifact SHA-256 digests at every step.
     let task = driver
         .submit_task("implement", "grok-primary", &base_rev, "rc-db-idem-1", true)
         .expect("submit implement task");
@@ -71,8 +82,28 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     assert_eq!(replay.task_id, task.task_id);
     assert_eq!(replay.revision, 1);
 
-    assert_eq!(driver.pump_task_outbox(broker.clone(), 16).unwrap(), 1);
-    assert!(driver.prune_confirmed_task_outbox(16).unwrap() >= 1);
+    let admitted_lineage = driver
+        .assert_dual_write_parity(task.task_id)
+        .expect("dual-write parity on Submit");
+    assert_eq!(admitted_lineage.head.status, OrchestrationStatus::Queued);
+    assert_eq!(admitted_lineage.events.len(), 1);
+    assert_eq!(admitted_lineage.events[0].node_name, "coding.admitted");
+    assert_eq!(admitted_lineage.unpruned_kernel_outbox_rows, 1);
+
+    let submit_relay = driver
+        .pump_dual_task_outbox(broker.clone(), 16)
+        .expect("pump dual outbox on Submit");
+    assert_eq!(submit_relay.kernel_published, 1);
+    assert_eq!(submit_relay.legacy_published, 1);
+    assert!(submit_relay.kernel_pruned >= 1);
+    assert!(submit_relay.legacy_pruned >= 1);
+    assert_eq!(
+        driver
+            .inspect_kernel_lineage(task.task_id)
+            .unwrap()
+            .unpruned_kernel_outbox_rows,
+        0
+    );
 
     consumers.script_task(
         "grok-primary",
@@ -85,8 +116,11 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     let step1 = consumers
         .step_task("grok-primary")
         .expect("step_task 1")
-        .expect("pulled task 1");
+        .expect("pulled deduplicated task 1");
     let review1_id = step1.review_id.expect("queued review 1");
+    driver
+        .assert_dual_write_parity(task.task_id)
+        .expect("parity after worker publish 1");
 
     let finding = json!({
         "finding_id": "rc-db-finding-1",
@@ -105,6 +139,9 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         .expect("step_review 1")
         .expect("review 1 receipt");
     assert_eq!(rev1.review_id, review1_id);
+    driver
+        .assert_dual_write_parity(task.task_id)
+        .expect("parity after review 1 findings");
 
     let snap_before_repair = driver.inspect_task(task.task_id).unwrap();
     let repair_task_id = driver
@@ -117,8 +154,18 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
             finding,
         )
         .expect("schedule repair task");
+    let repair_queued = driver
+        .assert_dual_write_parity(repair_task_id)
+        .expect("parity after decide_review_repair");
+    assert_eq!(repair_queued.head.status, OrchestrationStatus::Queued);
+    assert_eq!(repair_queued.head.current_stage, "repair");
 
-    assert_eq!(driver.pump_task_outbox(broker.clone(), 16).unwrap(), 1);
+    let repair_relay = driver
+        .pump_dual_task_outbox(broker.clone(), 16)
+        .expect("pump dual outbox on Repair");
+    assert_eq!(repair_relay.kernel_published, 1);
+    assert_eq!(repair_relay.legacy_published, 1);
+
     consumers.script_task(
         "grok-primary",
         TaskDirective::ClaimAndComplete {
@@ -133,6 +180,17 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         .expect("pulled repair task");
     let attempt2 = step2.claim.expect("attempt 2 claim");
     let review2_id = step2.review_id.expect("queued review 2");
+
+    // Finding 5 fix aligns repair kernel sub_event_id with legacy resumed event_id, so
+    // MemoryBrokerDouble must deduplicate PgKernelOutbox + PgOutbox onto a single delivery.
+    consumers.script_task("grok-primary", TaskDirective::ExpectResolved);
+    assert!(
+        consumers
+            .step_task("grok-primary")
+            .expect("verify deduplicated repair wakeup")
+            .is_none(),
+        "MemoryBrokerDouble must deduplicate matching repair Nats-Msg-Id from PgKernelOutbox and PgOutbox"
+    );
 
     consumers.script_review(ReviewDirective::ApproveClean {
         base_revision: base_rev.clone(),
@@ -155,6 +213,16 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
             "rc-db-approve-2",
         )
         .expect("approve repair review");
+    let approved_lineage = driver
+        .assert_dual_write_parity(repair_task_id)
+        .expect("parity after decide_review_approve");
+    assert_eq!(approved_lineage.head.status, OrchestrationStatus::Queued);
+    assert_eq!(
+        approved_lineage.head.assigned_queue.as_deref(),
+        Some(PUBLICATION_MERGE_QUEUE)
+    );
+    assert_eq!(approved_lineage.children.len(), 2);
+    assert!(approved_lineage.verified_artifact_shas.len() >= 4);
 
     let pub_job = consumers
         .claim_publication()
@@ -166,11 +234,13 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         .expect("read repaired result");
     assert!(read_back.contains("resolving rc-db-finding-1"));
 
-    // 2. Mid-flight cancel + duplicate resolved delivery settlement.
+    // 2. Mid-flight cancel + duplicate resolved delivery settlement with kernel parity.
     let cancel_task = driver
         .submit_task("plan", "grok-primary", &base_rev, "rc-db-cancel-1", false)
         .expect("submit plan task");
-    assert_eq!(driver.pump_task_outbox(broker.clone(), 16).unwrap(), 1);
+    let cancel_relay = driver.pump_dual_task_outbox(broker.clone(), 16).unwrap();
+    assert_eq!(cancel_relay.kernel_published, 1);
+    assert_eq!(cancel_relay.legacy_published, 1);
     consumers.script_task("grok-primary", TaskDirective::ClaimOnly);
     let running = consumers
         .step_task("grok-primary")
@@ -192,12 +262,15 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     consumers
         .settle_cancelled(&running)
         .expect("settle cancelled claim");
+    let cancelled_lineage = driver
+        .assert_dual_write_parity(cancel_task.task_id)
+        .expect("parity after cancel settlement");
     assert_eq!(
-        driver.inspect_task(cancel_task.task_id).unwrap().status,
-        "cancelled"
+        cancelled_lineage.head.status,
+        OrchestrationStatus::Cancelled
     );
 
-    // Inject post-settlement duplicate wakeup and prove ExpectResolved ACKs with 0 new attempts.
+    // Inject post-settlement duplicate wakeup and prove ExpectResolved ACKs with 0 kernel drift.
     broker
         .execute(DeliveryEvent {
             schema_version: DELIVERY_SCHEMA_VERSION,
@@ -223,7 +296,8 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     let poison_task = driver
         .submit_task("plan", "grok-primary", &base_rev, "rc-db-poison-1", false)
         .expect("submit poison task");
-    assert_eq!(driver.pump_task_outbox(broker.clone(), 16).unwrap(), 1);
+    let poison_relay = driver.pump_dual_task_outbox(broker.clone(), 16).unwrap();
+    assert_eq!(poison_relay.kernel_published, 1);
     for _ in 0..2 {
         consumers.script_task(
             "grok-primary",
@@ -260,7 +334,75 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         assert!(consumers.step_workspace(agent).unwrap().is_some());
     }
 
-    // 5. Exercise `0083`/`0084` `PgKernelStore` ReleasePromotion FSM and outbox saga.
+    // 5. Slice 2B PeerReview handoff -> RetryInfrastructure child spawn -> Escalate lineage.
+    let esc_task = driver
+        .submit_task("implement", "muse-primary", &base_rev, "rc-db-esc-1", false)
+        .expect("submit muse-primary task");
+    driver.pump_dual_task_outbox(broker.clone(), 16).unwrap();
+    consumers.script_task(
+        "muse-primary",
+        TaskDirective::ClaimAndComplete {
+            result_text: "Muse implementation awaiting review".into(),
+            workspace_digest: "3".repeat(64),
+            queue_review: true,
+        },
+    );
+    let esc_step = consumers.step_task("muse-primary").unwrap().unwrap();
+    let esc_rev1 = esc_step.review_id.unwrap();
+
+    consumers.script_review(ReviewDirective::ReportHandoff {
+        base_revision: base_rev.clone(),
+        candidate_commit: "a".repeat(40),
+        workspace_digest: "3".repeat(64),
+        summary: "Transient runner flake during local review".into(),
+    });
+    let handoff_rec = consumers.step_review().unwrap().unwrap();
+    assert_eq!(handoff_rec.status, "handoff");
+
+    let rev_before_retry = driver.inspect_task(esc_task.task_id).unwrap().revision;
+    let esc_rev2 = driver
+        .decide_review_retry_infra(
+            esc_task.task_id,
+            rev_before_retry,
+            esc_rev1,
+            "muse-primary",
+            "rc-db-retry-infra-1",
+        )
+        .expect("retry_infrastructure spawns successor review");
+    assert_ne!(esc_rev2, esc_rev1);
+    let after_retry = driver.assert_dual_write_parity(esc_task.task_id).unwrap();
+    assert_eq!(after_retry.children.len(), 2);
+
+    consumers.script_review(ReviewDirective::ReportFindings {
+        base_revision: base_rev,
+        candidate_commit: "a".repeat(40),
+        workspace_digest: "3".repeat(64),
+        findings: vec![json!({
+            "finding_id": "rc-esc-f1",
+            "category": "architecture",
+            "summary": "Requires human architectural sign-off",
+            "status": "open"
+        })],
+    });
+    let second_rev = consumers.step_review().unwrap().unwrap();
+    assert_eq!(second_rev.review_id, esc_rev2);
+
+    let rev_before_esc = driver.inspect_task(esc_task.task_id).unwrap().revision;
+    driver
+        .decide_review_escalate(
+            esc_task.task_id,
+            rev_before_esc,
+            esc_rev2,
+            "muse-primary",
+            "rc-db-escalate-1",
+        )
+        .expect("escalate task after review 2");
+    let escalated = driver.assert_dual_write_parity(esc_task.task_id).unwrap();
+    assert_eq!(escalated.head.status, OrchestrationStatus::Escalated);
+    assert_eq!(escalated.children.len(), 2);
+    assert_eq!(escalated.verified_artifact_shas.len(), 3);
+
+    // 6. Exercise `0083`/`0084` `PgKernelStore` ReleasePromotion FSM and outbox saga.
     driver
         .run_kernel_release_promotion_saga()
         .expect("kernel ReleasePromotion saga");

@@ -3,11 +3,13 @@
 //!
 //! Acts as deterministic test doubles for downstream task workers (`CodingWorker`),
 //! independent peer reviewers, workspace merge-wakeup agents (`forge-workspace-control`),
-//! and release-ready subscribers while executing real PostgreSQL state transitions.
+//! and release-ready subscribers while executing real PostgreSQL state transitions and
+//! optional Slice 2B `PgKernelStore` dual-write step assertions.
 
 pub use crate::boot::rc_memory_broker::MemoryBrokerDouble;
 
 use crate::boot::rc_db_driver::RcSmokeTarget;
+use crate::boot::rc_kernel_verifier;
 use crate::boot::task_delivery::WorkerDelivery;
 use crate::boot::{register_workspace_store, DatabaseSessionFactory};
 use crate::io_client::task_notification::{DeliveryReply, TaskPull};
@@ -69,6 +71,12 @@ pub enum ReviewDirective {
         base_revision: String,
         candidate_commit: String,
         workspace_digest: String,
+    },
+    ReportHandoff {
+        base_revision: String,
+        candidate_commit: String,
+        workspace_digest: String,
+        summary: String,
     },
 }
 
@@ -250,7 +258,7 @@ pub(crate) fn execute_review_directive(
     target: &RcSmokeTarget,
     worker_id: &str,
     directive: ReviewDirective,
-) -> Result<Option<(ReviewStepReceipt, usize)>, String> {
+) -> Result<Option<(ReviewStepReceipt, Vec<Value>)>, String> {
     let reconciler_pg = target.role_config("forge_coding_reconciler");
     let pub_store = PgPublicationStore::new(reconciler_pg.clone());
     let rev_store = PgReviewStore::new(DatabaseSessionFactory::new(reconciler_pg));
@@ -275,46 +283,68 @@ pub(crate) fn execute_review_directive(
         return Err("review_renew returned false".into());
     }
 
-    let (base_rev, candidate, ws_digest, findings) = match directive {
+    let (disposition, base_rev, candidate, ws_digest, findings, summary) = match directive {
         ReviewDirective::ReportFindings {
             base_revision,
             candidate_commit,
             workspace_digest,
             findings,
-        } => (base_revision, candidate_commit, workspace_digest, findings),
+        } => (
+            "awaiting_review",
+            base_revision,
+            candidate_commit,
+            workspace_digest,
+            findings,
+            "ConsumerDoubleHarness review execution".to_string(),
+        ),
         ReviewDirective::ApproveClean {
             base_revision,
             candidate_commit,
             workspace_digest,
         } => (
+            "awaiting_review",
             base_revision,
             candidate_commit,
             workspace_digest,
             Vec::new(),
+            "ConsumerDoubleHarness clean approval".to_string(),
+        ),
+        ReviewDirective::ReportHandoff {
+            base_revision,
+            candidate_commit,
+            workspace_digest,
+            summary,
+        } => (
+            "handoff",
+            base_revision,
+            candidate_commit,
+            workspace_digest,
+            Vec::new(),
+            summary,
         ),
     };
-    let open_count = findings.len();
+    let checks_passed = disposition != "handoff";
     let receipt = rev_store
         .review_finish(
             &job,
             &json!({
-                "disposition": "awaiting_review",
+                "disposition": disposition,
                 "candidate_commit": candidate,
                 "gate_manifest_sha256": "e".repeat(64),
                 "findings": findings,
                 "verification": {
-                    "checks_passed": true,
+                    "checks_passed": checks_passed,
                     "cleanup_confirmed": true,
                     "integration_base": base_rev,
                     "candidate_workspace_digest": ws_digest,
                     "toolchain": "rust-1.97.1",
                     "checks": [{
                         "check_id": "rc-consumer-double",
-                        "status": "passed",
+                        "status": if checks_passed { "passed" } else { "failed" },
                         "head_sha": candidate
                     }]
                 },
-                "summary": "ConsumerDoubleHarness review execution"
+                "summary": summary
             }),
         )
         .map_err(|e| format!("review_finish: {}", e.message))?;
@@ -325,7 +355,7 @@ pub(crate) fn execute_review_directive(
             task_id,
             status,
         },
-        open_count,
+        findings,
     )))
 }
 
@@ -377,9 +407,7 @@ pub(crate) fn verify_workspace_target_in_db(
             }
             Ok(())
         }
-        other => Err(format!(
-            "unexpected workspace acquire response: {other:?}"
-        )),
+        other => Err(format!("unexpected workspace acquire response: {other:?}")),
     }
 }
 
@@ -389,6 +417,7 @@ pub struct ConsumerDoubleHarness {
     broker: MemoryBrokerDouble,
     worker_id: String,
     incarnation: Uuid,
+    kernel_assertions: bool,
     task_scripts: BTreeMap<String, VecDeque<TaskDirective>>,
     review_scripts: VecDeque<ReviewDirective>,
     broadcast_scripts: BTreeMap<(String, String), VecDeque<BroadcastDirective>>,
@@ -407,11 +436,18 @@ impl ConsumerDoubleHarness {
             broker,
             worker_id: worker_id.into(),
             incarnation,
+            kernel_assertions: false,
             task_scripts: BTreeMap::new(),
             review_scripts: VecDeque::new(),
             broadcast_scripts: BTreeMap::new(),
             transcript: Vec::new(),
         }
+    }
+
+    /// Enable automatic Slice 2B `PgKernelStore` state-machine assertions after each consumer step.
+    pub fn with_kernel_assertions(mut self, enabled: bool) -> Self {
+        self.kernel_assertions = enabled;
+        self
     }
 
     pub fn transcript(&self) -> &[ConsumerTranscriptEntry] {
@@ -515,6 +551,12 @@ impl ConsumerDoubleHarness {
                     .as_ref()
                     .ok_or_else(|| "DB-backed TaskDirective requires RcSmokeTarget".to_string())?
                     .clone();
+                let pre_fp =
+                    if self.kernel_assertions && matches!(other, TaskDirective::ExpectResolved) {
+                        Some(rc_kernel_verifier::tenant_kernel_fingerprint(&target)?)
+                    } else {
+                        None
+                    };
                 let sessions =
                     DatabaseSessionFactory::new(target.role_config("forge_coding_worker"));
                 let mut delivery =
@@ -526,7 +568,7 @@ impl ConsumerDoubleHarness {
                 else {
                     return Ok(None);
                 };
-                self.finish_db_task_directive(&target, profile, other, outcome)
+                self.finish_db_task_directive(&target, profile, other, outcome, pre_fp)
             }
         }
     }
@@ -537,6 +579,7 @@ impl ConsumerDoubleHarness {
         profile: &str,
         directive: TaskDirective,
         outcome: TaskDeliveryOutcome<forge_work::worker::lease::Lease>,
+        pre_fp: Option<(i64, i64, i64)>,
     ) -> Result<Option<TaskStepReceipt>, String> {
         let subject = format!("forge.tasks.dispatch.{profile}");
         match (directive, outcome) {
@@ -546,6 +589,14 @@ impl ConsumerDoubleHarness {
                     acknowledgment: Ok(()),
                 },
             ) => {
+                if let Some(before) = pre_fp {
+                    let after = rc_kernel_verifier::tenant_kernel_fingerprint(target)?;
+                    if before != after {
+                        return Err(format!(
+                            "ExpectResolved mutated kernel state: {before:?} -> {after:?}"
+                        ));
+                    }
+                }
                 let disp = TranscriptDisposition::ResolvedNoOp;
                 self.transcript.push(ConsumerTranscriptEntry {
                     consumer_group: TASK_STREAM.into(),
@@ -570,6 +621,9 @@ impl ConsumerDoubleHarness {
                 },
             ) => {
                 let claim = lease_to_claim(&lease).map_err(|e| e.to_string())?;
+                if self.kernel_assertions {
+                    rc_kernel_verifier::assert_claimed_lease(target, &claim)?;
+                }
                 let disp = TranscriptDisposition::ClaimedRunning {
                     attempt_id: claim.attempt_id,
                 };
@@ -600,6 +654,9 @@ impl ConsumerDoubleHarness {
                 },
             ) => {
                 let claim = lease_to_claim(&lease).map_err(|e| e.to_string())?;
+                if self.kernel_assertions {
+                    rc_kernel_verifier::assert_claimed_lease(target, &claim)?;
+                }
                 let (receipt_id, review_id) = execute_claimed_worker_turn(
                     target,
                     &claim,
@@ -607,6 +664,9 @@ impl ConsumerDoubleHarness {
                     &workspace_digest,
                     queue_review,
                 )?;
+                if self.kernel_assertions {
+                    rc_kernel_verifier::assert_worker_published(target, &claim, review_id)?;
+                }
                 let disp = TranscriptDisposition::ClaimedAndPublished {
                     attempt_id: claim.attempt_id,
                     reconciliation_receipt_id: receipt_id,
@@ -638,7 +698,11 @@ impl ConsumerDoubleHarness {
             .target
             .as_ref()
             .ok_or_else(|| "settle_cancelled requires RcSmokeTarget".to_string())?;
-        settle_cancelled_claim(target, claim)
+        settle_cancelled_claim(target, claim)?;
+        if self.kernel_assertions {
+            rc_kernel_verifier::assert_cancelled_settled(target, claim)?;
+        }
+        Ok(())
     }
 
     pub fn step_review(&mut self) -> Result<Option<ReviewStepReceipt>, String> {
@@ -651,11 +715,15 @@ impl ConsumerDoubleHarness {
             .review_scripts
             .pop_front()
             .ok_or_else(|| "no scripted ReviewDirective queued".to_string())?;
-        let Some((receipt, open_findings)) =
+        let Some((receipt, expected_findings)) =
             execute_review_directive(&target, "rc-double-reviewer", directive)?
         else {
             return Ok(None);
         };
+        if self.kernel_assertions {
+            rc_kernel_verifier::assert_review_finished(&target, &receipt, &expected_findings)?;
+        }
+        let open_findings = expected_findings.len();
         self.transcript.push(ConsumerTranscriptEntry {
             consumer_group: "FORGE_REVIEWS".into(),
             consumer_name: "rc-double-reviewer".into(),
@@ -759,11 +827,10 @@ mod tests {
     #[test]
     fn rc_target_and_memory_consumer_harness_operate_offline_with_dedup_nak_and_advisories() {
         assert_eq!(RcSmokeTarget::from_map(&BTreeMap::new()), Ok(None));
-        assert!(RcSmokeTarget::from_map(&BTreeMap::from([(
-            "FORGE_RC_SMOKE".into(),
-            "1".into()
-        )]))
-        .is_err());
+        assert!(
+            RcSmokeTarget::from_map(&BTreeMap::from([("FORGE_RC_SMOKE".into(), "1".into())]))
+                .is_err()
+        );
         assert!(RcSmokeTarget::from_map(&BTreeMap::from([
             ("FORGE_RC_SMOKE".into(), "1".into()),
             ("FORGE_RC_PG_HOST".into(), "127.0.0.1".into()),
@@ -776,7 +843,8 @@ mod tests {
             vec!["portal".into(), "pg-proxy".into()],
         );
         let mut harness =
-            ConsumerDoubleHarness::with_memory_broker(None, broker.clone(), "w-1", Uuid::new_v4());
+            ConsumerDoubleHarness::with_memory_broker(None, broker.clone(), "w-1", Uuid::new_v4())
+                .with_kernel_assertions(true);
 
         let ev_id = Uuid::new_v4();
         let task_id = Uuid::new_v4();
@@ -836,8 +904,14 @@ mod tests {
                 retry_after: Duration::from_millis(25),
             },
         );
-        assert_eq!(harness.step_release("portal").unwrap(), Some(rel_ev.clone()));
-        assert_eq!(harness.step_release("portal").unwrap(), Some(rel_ev.clone()));
+        assert_eq!(
+            harness.step_release("portal").unwrap(),
+            Some(rel_ev.clone())
+        );
+        assert_eq!(
+            harness.step_release("portal").unwrap(),
+            Some(rel_ev.clone())
+        );
         assert_eq!(harness.step_release("portal").unwrap(), None);
         assert_eq!(harness.step_release("pg-proxy").unwrap(), Some(rel_ev));
         assert_eq!(harness.transcript().len(), 5);

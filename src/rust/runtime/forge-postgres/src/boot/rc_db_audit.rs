@@ -5,6 +5,7 @@ use crate::boot::rc_db_driver::{
 };
 use crate::{PgKernelStore, PgSession};
 use forge_core::io_client::IoClient;
+use forge_work::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
 use forge_work::kernel::{
     ArtifactBlob, ClaimSpec, KernelError, KernelStoreRequest, KernelStoreResponse, LifecycleKind,
     NodeRole, OrchestrationStatus, OutboxWakeup, StartOrchestrationCommand, TransitionAction,
@@ -21,7 +22,10 @@ pub(crate) fn verify_catalog_acls_and_rls(
         PgSession::connect(target.role_config("postgres")).map_err(|e| e.to_string())?;
 
     let max_version: i32 = admin
-        .call_scalar("SELECT max(version) FROM forge_agent.schema_migrations", &[])
+        .call_scalar(
+            "SELECT max(version) FROM forge_agent.schema_migrations",
+            &[],
+        )
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "empty forge_agent.schema_migrations".to_string())?;
     if max_version < 83 {
@@ -171,6 +175,28 @@ pub(crate) fn verify_catalog_acls_and_rls(
     })
 }
 
+fn build_rc_release_promotion_wakeup(
+    event_id: Uuid,
+    corr_id: Uuid,
+) -> Result<OutboxWakeup, String> {
+    let delivery = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id,
+        kind: DeliveryKind::ReleaseReady {
+            version: format!("rc-smoke-{corr_id}"),
+            roles: vec!["portal".into()],
+        },
+    };
+    let payload: serde_json::Value =
+        serde_json::from_slice(&delivery.to_payload().map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    Ok(OutboxWakeup {
+        stream_name: delivery.stream().into(),
+        subject: delivery.subject(),
+        payload,
+    })
+}
+
 pub(crate) fn run_kernel_release_promotion_saga(target: &RcSmokeTarget) -> Result<(), String> {
     let store = PgKernelStore::new(
         target.role_config("forge_coding_worker"),
@@ -181,14 +207,16 @@ pub(crate) fn run_kernel_release_promotion_saga(target: &RcSmokeTarget) -> Resul
         VisibilityBoundary::Internal,
     );
     let corr_id = Uuid::new_v4();
+    let start_event_id = Uuid::new_v4();
     let t0 = 1_796_910_000_000i64;
+    let wakeup = build_rc_release_promotion_wakeup(start_event_id, corr_id)?;
 
     let KernelStoreResponse::Committed(started) = store
         .execute(KernelStoreRequest::Start {
             command: StartOrchestrationCommand {
                 correlation_id: corr_id,
                 parent_correlation_id: None,
-                sub_event_id: Uuid::new_v4(),
+                sub_event_id: start_event_id,
                 owner_id: target.owner.clone(),
                 project_alias: "homelab".into(),
                 lifecycle_kind: LifecycleKind::ReleasePromotion,
@@ -207,11 +235,7 @@ pub(crate) fn run_kernel_release_promotion_saga(target: &RcSmokeTarget) -> Resul
                 metadata: BTreeMap::from([("pipeline".into(), "rc".into())]),
             },
             artifact: None,
-            wakeup: Some(OutboxWakeup {
-                stream_name: "FORGE_TASKS".into(),
-                subject: "forge.rc.smoke".into(),
-                payload: json!({"correlation_id": corr_id.to_string()}),
-            }),
+            wakeup: Some(wakeup),
             now_unix_ms: t0,
         })
         .map_err(|e| e.to_string())?
@@ -325,7 +349,10 @@ pub(crate) fn run_kernel_release_promotion_saga(target: &RcSmokeTarget) -> Resul
         .map(|r| r.outbox_seq)
         .collect();
     if seqs.len() != 1 {
-        return Err(format!("expected 1 kernel outbox row, found {}", seqs.len()));
+        return Err(format!(
+            "expected 1 kernel outbox row, found {}",
+            seqs.len()
+        ));
     }
     relay_store
         .execute(KernelStoreRequest::ConfirmOutbox {
@@ -360,4 +387,20 @@ pub(crate) fn run_kernel_release_promotion_saga(target: &RcSmokeTarget) -> Resul
         return Err("kernel artifact content mismatch".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rc_release_promotion_wakeup_satisfies_finding8_outbox_validation() {
+        let corr_id = Uuid::new_v4();
+        let event_id = Uuid::new_v4();
+        let wakeup = build_rc_release_promotion_wakeup(event_id, corr_id).unwrap();
+        let decoded = forge_work::kernel::validate_outbox_delivery(event_id, &wakeup).unwrap();
+        assert_eq!(decoded.event_id, event_id);
+        assert_eq!(decoded.stream(), "FORGE_RELEASES");
+        assert_eq!(decoded.subject(), "forge.releases.ready");
+    }
 }

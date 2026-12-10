@@ -1,7 +1,6 @@
 //! Live NATS 2.15.3 JetStream broker driver (`BrokerHarness`) and consumer test-double
 //! adapter (`LiveNatsConsumerHarness`) for Release-Candidate external integration tests.
 
-use crate::boot::DatabaseSessionFactory;
 use crate::boot::jetstream_relay::Publisher;
 use crate::boot::jetstream_worker::WorkerDelivery;
 use crate::boot::rc_consumer_harness::{
@@ -10,6 +9,7 @@ use crate::boot::rc_consumer_harness::{
     ReviewStepReceipt, TaskDirective, TaskStepReceipt, TranscriptDisposition,
 };
 use crate::boot::rc_db_driver::{DbTestDriver, RcSmokeTarget};
+use crate::boot::{rc_kernel_verifier, DatabaseSessionFactory};
 use crate::io_client::task_notification::{DeliveryReply, TaskPull};
 use crate::publication_store_adapter::PgPublicationStore;
 use crate::worker_adapter::lease_to_claim;
@@ -252,6 +252,7 @@ pub struct LiveNatsConsumerHarness {
     release_sessions: BTreeMap<String, JetStreamSession>,
     worker_id: String,
     incarnation: Uuid,
+    kernel_assertions: bool,
     task_scripts: BTreeMap<String, VecDeque<TaskDirective>>,
     review_scripts: VecDeque<ReviewDirective>,
     broadcast_scripts: BTreeMap<(String, String), VecDeque<BroadcastDirective>>,
@@ -281,11 +282,18 @@ impl LiveNatsConsumerHarness {
             release_sessions,
             worker_id: worker_id.into(),
             incarnation,
+            kernel_assertions: false,
             task_scripts: BTreeMap::new(),
             review_scripts: VecDeque::new(),
             broadcast_scripts: BTreeMap::new(),
             transcript: Vec::new(),
         })
+    }
+
+    /// Enable automatic Slice 2B `PgKernelStore` state-machine assertions after each live step.
+    pub fn with_kernel_assertions(mut self, enabled: bool) -> Self {
+        self.kernel_assertions = enabled;
+        self
     }
 
     pub fn transcript(&self) -> &[ConsumerTranscriptEntry] {
@@ -330,12 +338,9 @@ impl LiveNatsConsumerHarness {
 
         match directive {
             TaskDirective::SendInProgressThenNak { retry_after } => {
-                let Some(msg) = TaskPull::pull(
-                    &self.worker_session,
-                    profile,
-                    Duration::from_millis(500),
-                )
-                .map_err(|e| e.to_string())?
+                let Some(msg) =
+                    TaskPull::pull(&self.worker_session, profile, Duration::from_millis(500))
+                        .map_err(|e| e.to_string())?
                 else {
                     return Ok(None);
                 };
@@ -362,12 +367,9 @@ impl LiveNatsConsumerHarness {
                 }))
             }
             TaskDirective::NakForPoisonExhaustion { retry_after } => {
-                let Some(msg) = TaskPull::pull(
-                    &self.worker_session,
-                    profile,
-                    Duration::from_millis(500),
-                )
-                .map_err(|e| e.to_string())?
+                let Some(msg) =
+                    TaskPull::pull(&self.worker_session, profile, Duration::from_millis(500))
+                        .map_err(|e| e.to_string())?
                 else {
                     return Ok(None);
                 };
@@ -392,6 +394,12 @@ impl LiveNatsConsumerHarness {
                 }))
             }
             other => {
+                let pre_fp =
+                    if self.kernel_assertions && matches!(other, TaskDirective::ExpectResolved) {
+                        Some(rc_kernel_verifier::tenant_kernel_fingerprint(&self.target)?)
+                    } else {
+                        None
+                    };
                 let sessions =
                     DatabaseSessionFactory::new(self.target.role_config("forge_coding_worker"));
                 let fresh_worker = broker.open_worker_session()?;
@@ -403,7 +411,7 @@ impl LiveNatsConsumerHarness {
                 else {
                     return Ok(None);
                 };
-                self.finish_live_task_directive(profile, other, outcome)
+                self.finish_live_task_directive(profile, other, outcome, pre_fp)
             }
         }
     }
@@ -413,6 +421,7 @@ impl LiveNatsConsumerHarness {
         profile: &str,
         directive: TaskDirective,
         outcome: TaskDeliveryOutcome<forge_work::worker::lease::Lease>,
+        pre_fp: Option<(i64, i64, i64)>,
     ) -> Result<Option<TaskStepReceipt>, String> {
         let subject = format!("forge.tasks.dispatch.{profile}");
         match (directive, outcome) {
@@ -422,6 +431,14 @@ impl LiveNatsConsumerHarness {
                     acknowledgment: Ok(()),
                 },
             ) => {
+                if let Some(before) = pre_fp {
+                    let after = rc_kernel_verifier::tenant_kernel_fingerprint(&self.target)?;
+                    if before != after {
+                        return Err(format!(
+                            "live ExpectResolved mutated kernel state: {before:?} -> {after:?}"
+                        ));
+                    }
+                }
                 let disp = TranscriptDisposition::ResolvedNoOp;
                 self.transcript.push(ConsumerTranscriptEntry {
                     consumer_group: TASK_STREAM.into(),
@@ -446,6 +463,9 @@ impl LiveNatsConsumerHarness {
                 },
             ) => {
                 let claim = lease_to_claim(&lease).map_err(|e| e.to_string())?;
+                if self.kernel_assertions {
+                    rc_kernel_verifier::assert_claimed_lease(&self.target, &claim)?;
+                }
                 let disp = TranscriptDisposition::ClaimedRunning {
                     attempt_id: claim.attempt_id,
                 };
@@ -476,6 +496,9 @@ impl LiveNatsConsumerHarness {
                 },
             ) => {
                 let claim = lease_to_claim(&lease).map_err(|e| e.to_string())?;
+                if self.kernel_assertions {
+                    rc_kernel_verifier::assert_claimed_lease(&self.target, &claim)?;
+                }
                 let (receipt_id, review_id) = execute_claimed_worker_turn(
                     &self.target,
                     &claim,
@@ -483,6 +506,9 @@ impl LiveNatsConsumerHarness {
                     &workspace_digest,
                     queue_review,
                 )?;
+                if self.kernel_assertions {
+                    rc_kernel_verifier::assert_worker_published(&self.target, &claim, review_id)?;
+                }
                 let disp = TranscriptDisposition::ClaimedAndPublished {
                     attempt_id: claim.attempt_id,
                     reconciliation_receipt_id: receipt_id,
@@ -510,7 +536,11 @@ impl LiveNatsConsumerHarness {
     }
 
     pub fn settle_cancelled(&self, claim: &Claim) -> Result<(), String> {
-        settle_cancelled_claim(&self.target, claim)
+        settle_cancelled_claim(&self.target, claim)?;
+        if self.kernel_assertions {
+            rc_kernel_verifier::assert_cancelled_settled(&self.target, claim)?;
+        }
+        Ok(())
     }
 
     pub fn step_review(&mut self) -> Result<Option<ReviewStepReceipt>, String> {
@@ -518,11 +548,15 @@ impl LiveNatsConsumerHarness {
             .review_scripts
             .pop_front()
             .ok_or_else(|| "no scripted ReviewDirective queued".to_string())?;
-        let Some((receipt, open_findings)) =
+        let Some((receipt, expected_findings)) =
             execute_review_directive(&self.target, "rc-nats-double-reviewer", directive)?
         else {
             return Ok(None);
         };
+        if self.kernel_assertions {
+            rc_kernel_verifier::assert_review_finished(&self.target, &receipt, &expected_findings)?;
+        }
+        let open_findings = expected_findings.len();
         self.transcript.push(ConsumerTranscriptEntry {
             consumer_group: "FORGE_REVIEWS".into(),
             consumer_name: "rc-nats-double-reviewer".into(),
