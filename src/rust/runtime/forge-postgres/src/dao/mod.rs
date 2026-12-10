@@ -34,6 +34,11 @@ pub use gpu_worker::GpuWorkerApi;
 
 pub mod branch;
 pub mod jetstream_outbox;
+pub(crate) mod kernel_dual_write;
+pub(crate) mod kernel_dual_write_worker;
+#[cfg(test)]
+mod kernel_dual_write_tests;
+pub mod kernel_outbox;
 pub mod kernel_store;
 pub(crate) mod kernel_store_rows;
 #[cfg(test)]

@@ -14,11 +14,25 @@ use tokio_postgres::types::{FromSqlOwned, ToSql};
 pub struct DatabaseSession {
     config: PgConfig,
     client: Box<dyn SessionClient>,
+    kernel_dual_write: bool,
 }
 
 impl DatabaseSession {
     pub(crate) fn new(config: PgConfig, client: Box<dyn SessionClient>) -> Self {
-        Self { config, client }
+        Self {
+            config,
+            client,
+            kernel_dual_write: false,
+        }
+    }
+
+    pub fn with_kernel_dual_write(mut self, enabled: bool) -> Self {
+        self.kernel_dual_write = enabled;
+        self
+    }
+
+    pub const fn is_kernel_dual_write(&self) -> bool {
+        self.kernel_dual_write
     }
 
     /// Opens a normally configured session through the boot factory.

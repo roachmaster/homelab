@@ -260,7 +260,14 @@ pub fn evaluate_transition(
     cmd: &TransitionCommand,
     now_unix_ms: i64,
 ) -> Result<(OrchestrationHead, SubEventRecord), KernelError> {
-    if head.status.is_terminal() {
+    let is_revival = matches!(cmd.action, TransitionAction::EnqueueStage { .. })
+        && matches!(
+            head.status,
+            OrchestrationStatus::Failed
+                | OrchestrationStatus::Cancelled
+                | OrchestrationStatus::Escalated
+        );
+    if head.status.is_terminal() && !is_revival {
         return Err(KernelError::Conflict(format!(
             "orchestration `{}` is already in terminal status `{}`",
             head.correlation_id,
@@ -298,6 +305,7 @@ pub fn evaluate_transition(
             next.lease_holder = None;
             next.lease_token = None;
             next.lease_expires_at_ms = None;
+            next.completed_at_ms = None;
             SubEventPayload::StageQueued {
                 stage: stage.clone(),
                 queue: queue.clone(),

@@ -4,6 +4,7 @@ use forge_clients::jetstream::{Credentials, JetStreamSession};
 use forge_postgres::{
     boot::jetstream_relay::{consume_advisory, Publisher},
     jetstream_outbox::{PgDeliveryAlerts, PgOutbox},
+    kernel_outbox::PgKernelOutbox,
     PgConfig,
 };
 use forge_work::event_delivery::{DeliveryError, OutboxRelay, RelayRetry};
@@ -74,6 +75,7 @@ fn run() -> Result<(), String> {
     )
     .map_err(|error| error.to_string())?;
     session.check_streams().map_err(|error| error.to_string())?;
+    let kernel_relay = OutboxRelay::new(PgKernelOutbox::new(pg.clone()), Publisher(&session));
     let relay = OutboxRelay::new(PgOutbox::new(pg.clone()), Publisher(&session));
     let alerts = PgDeliveryAlerts(PgOutbox::new(pg.clone()));
     let mut advisory_retry = RelayRetry::default();
@@ -87,7 +89,11 @@ fn run() -> Result<(), String> {
         let turn = session
             .check_connection()
             .map_err(|error| DeliveryError::Publisher(error.to_string()))
-            .and_then(|()| relay.run_once(BATCH));
+            .and_then(|()| {
+                let kernel_published = kernel_relay.run_once(BATCH)?;
+                let legacy_published = relay.run_once(BATCH)?;
+                Ok(kernel_published.max(legacy_published))
+            });
         if Instant::now() >= next_workspace {
             match workspaces.run_once(BATCH) {
                 Ok(_) => {
@@ -114,6 +120,9 @@ fn run() -> Result<(), String> {
             }
         }
         if Instant::now() >= next_prune {
+            if let Err(error) = kernel_relay.prune_confirmed(BATCH) {
+                eprintln!("forge-event-relay kernel retention: {error}");
+            }
             if let Err(error) = relay.prune_confirmed(BATCH) {
                 eprintln!("forge-event-relay retention: {error}");
             }

@@ -466,8 +466,20 @@ fn apply_resume(
     intent: &str,
     permit: Option<&crate::work_transition::ValidatedTransition>,
 ) -> Result<forge_work::ControlOutcome, forge_work::WorkError> {
-    let mut port = PgResumePort { tx, store };
-    apply_resume_with_port(&mut port, request, intent, permit)
+    let outcome = {
+        let mut port = PgResumePort { tx, store };
+        apply_resume_with_port(&mut port, request, intent, permit)?
+    };
+    if !outcome.replayed {
+        crate::dao::kernel_dual_write::on_resume(
+            tx,
+            store,
+            request,
+            &outcome.task.mode,
+            outcome.receipt_id,
+        )?;
+    }
+    Ok(outcome)
 }
 
 fn apply_resume_with_port(

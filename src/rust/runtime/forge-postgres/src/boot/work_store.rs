@@ -52,7 +52,9 @@ impl Factory<PgWorkStore> for WorkStoreFactory {
     type Error = BootError;
 
     fn create(&self) -> Result<PgWorkStore, Self::Error> {
-        Ok(self.create_with_transactions(super::native_transactions(self.config.clone())))
+        Ok(self
+            .create_with_transactions(super::native_transactions(self.config.clone()))
+            .with_kernel_dual_write(true))
     }
 }
 
@@ -90,7 +92,10 @@ pub(crate) fn pg_work_store(
     config: &WorkApiConfig,
     pg: &PgConfig,
 ) -> Result<PgWorkStore, WorkError> {
-    pg_work_store_with_transactions(config, pg, super::native_transactions(pg.clone()))
+    Ok(
+        pg_work_store_with_transactions(config, pg, super::native_transactions(pg.clone()))?
+            .with_kernel_dual_write(true),
+    )
 }
 
 pub(super) fn pg_work_store_with_transactions(

@@ -164,6 +164,7 @@ fn apply_review_decide(
         "status": task.status,
         "review_id": request.review_id.to_string(),
     });
+    let mut retry_review_id: Option<Uuid> = None;
     let review_id_params: &[&(dyn ToSql + Sync)] = &[&request.review_id];
     match request.decision {
         forge_work::decision_requests::ReviewDecision::Approve => {
@@ -355,6 +356,7 @@ fn apply_review_decide(
         }
         forge_work::decision_requests::ReviewDecision::RetryInfrastructure => {
             let new_review_id = append_review_retry(tx, store, &task, review, &request.note)?;
+            retry_review_id = Some(new_review_id);
             result["review_id"] = Value::String(new_review_id.to_string());
         }
         forge_work::decision_requests::ReviewDecision::Escalate => {
@@ -396,13 +398,21 @@ fn apply_review_decide(
         &result,
         &request.actor,
     )?;
-    outcome_for(
+    let outcome = outcome_for(
         tx,
         &store.owner,
         &request.project_alias,
         request.task_id,
         request.expected_revision + 1,
         false,
-    )
-    .map(|outcome| outcome.with_recorded_receipt(result.clone()))
+    )?;
+    crate::dao::kernel_dual_write::on_review_decide(
+        tx,
+        store,
+        request,
+        &task.mode,
+        outcome.receipt_id,
+        retry_review_id,
+    )?;
+    Ok(outcome.with_recorded_receipt(result.clone()))
 }

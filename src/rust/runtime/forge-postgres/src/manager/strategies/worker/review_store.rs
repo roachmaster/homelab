@@ -93,16 +93,56 @@ impl ReviewStorePort for PgReviewStore {
         }
         let review_id = job_uuid(job, "review_id")?;
         let token = job_uuid(job, "lease_token")?;
-        self.api()?
-            .review_finish(review_id, token, &outcome)
+        if !self.factory.is_kernel_dual_write() {
+            return self
+                .api()?
+                .review_finish(review_id, token, &outcome)
+                .map_err(store_failure);
+        }
+        let owner = self.factory.config().owner.clone();
+        let mut session = self.factory.create().map_err(store_failure)?;
+        session
+            .in_tx(|tx| {
+                let receipt = tx
+                    .call_json(
+                        "SELECT forge_coding_reconciler_api.review_finish($1, $2, $3)",
+                        &[&review_id, &token, &outcome],
+                    )?
+                    .ok_or_else(|| {
+                        AdapterError::Protocol("review_finish returned no row".to_string())
+                    })?;
+                crate::dao::kernel_dual_write::on_review_finish(
+                    tx, true, &owner, review_id, token, job, &outcome, &receipt,
+                )?;
+                Ok(receipt)
+            })
             .map_err(store_failure)
     }
 
     fn review_renew(&self, job: &Value) -> Result<bool, StoreFailure> {
         let review_id = job_uuid(job, "review_id")?;
         let token = job_uuid(job, "lease_token")?;
-        self.api()?
-            .review_renew(review_id, token)
+        if !self.factory.is_kernel_dual_write() {
+            return self
+                .api()?
+                .review_renew(review_id, token)
+                .map_err(store_failure);
+        }
+        let owner = self.factory.config().owner.clone();
+        let mut session = self.factory.create().map_err(store_failure)?;
+        session
+            .in_tx(|tx| {
+                let renewed = tx.call_bool(
+                    "SELECT forge_coding_reconciler_api.review_renew($1, $2)",
+                    &[&review_id, &token],
+                )?;
+                if renewed {
+                    crate::dao::kernel_dual_write::on_review_renew(
+                        tx, true, &owner, review_id, token,
+                    )?;
+                }
+                Ok(renewed)
+            })
             .map_err(store_failure)
     }
 }

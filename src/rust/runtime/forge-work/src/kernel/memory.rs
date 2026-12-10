@@ -142,6 +142,67 @@ impl MemoryKernelStore {
         });
     }
 
+    fn apply_claim_locked(
+        guard: &mut Backing,
+        chosen_id: Uuid,
+        spec: ClaimSpec,
+    ) -> Result<KernelStoreResponse, KernelError> {
+        let current = guard.orchestrations[&chosen_id].clone();
+        if let Some(existing) = guard
+            .events
+            .get(&chosen_id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|e| e.idempotency_key == spec.idempotency_key)
+            })
+            .cloned()
+        {
+            return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
+                head: current,
+                event: existing,
+                replayed: true,
+            })));
+        }
+
+        let cmd = TransitionCommand {
+            sub_event_id: spec.sub_event_id,
+            node_name: spec.node_name,
+            actor_id: spec.holder.clone(),
+            idempotency_key: spec.idempotency_key,
+            causation_ids: Vec::new(),
+            artifact_sha256: None,
+            action: TransitionAction::AcquireLease {
+                stage: current.current_stage.clone(),
+                queue: spec.queue,
+                holder: spec.holder,
+                lease_token: spec.lease_token,
+                lease_ttl_secs: spec.lease_ttl_secs,
+            },
+        };
+        let (next_head, event) = evaluate_transition(&current, &cmd, spec.now_unix_ms)?;
+        if guard
+            .events
+            .values()
+            .any(|list| list.iter().any(|ev| ev.sub_event_id == event.sub_event_id))
+        {
+            return Err(KernelError::Conflict(format!(
+                "sub_event_id `{}` already committed",
+                event.sub_event_id
+            )));
+        }
+        guard.orchestrations.insert(chosen_id, next_head.clone());
+        guard
+            .events
+            .entry(chosen_id)
+            .or_default()
+            .push(event.clone());
+        Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
+            head: next_head,
+            event,
+            replayed: false,
+        })))
+    }
+
     fn execute_claim(&self, spec: ClaimSpec) -> Result<KernelStoreResponse, KernelError> {
         let mut guard = self
             .backing
@@ -205,60 +266,64 @@ impl MemoryKernelStore {
         let Some(chosen_id) = candidates.first().copied() else {
             return Ok(KernelStoreResponse::Claimed(None));
         };
-        let current = guard.orchestrations[&chosen_id].clone();
-        if let Some(existing) = guard
-            .events
-            .get(&chosen_id)
-            .and_then(|list| {
-                list.iter()
-                    .find(|e| e.idempotency_key == spec.idempotency_key)
-            })
-            .cloned()
-        {
-            return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
-                head: current,
-                event: existing,
-                replayed: true,
-            })));
-        }
+        Self::apply_claim_locked(&mut guard, chosen_id, spec)
+    }
 
-        let cmd = TransitionCommand {
-            sub_event_id: spec.sub_event_id,
-            node_name: spec.node_name,
-            actor_id: spec.holder.clone(),
-            idempotency_key: spec.idempotency_key,
-            causation_ids: Vec::new(),
-            artifact_sha256: None,
-            action: TransitionAction::AcquireLease {
-                stage: current.current_stage.clone(),
-                queue: spec.queue,
-                holder: spec.holder,
-                lease_token: spec.lease_token,
-                lease_ttl_secs: spec.lease_ttl_secs,
-            },
-        };
-        let (next_head, event) = evaluate_transition(&current, &cmd, spec.now_unix_ms)?;
-        if guard
-            .events
-            .values()
-            .any(|list| list.iter().any(|ev| ev.sub_event_id == event.sub_event_id))
-        {
-            return Err(KernelError::Conflict(format!(
-                "sub_event_id `{}` already committed",
-                event.sub_event_id
+    fn execute_claim_by_id(
+        &self,
+        correlation_id: Uuid,
+        spec: ClaimSpec,
+    ) -> Result<KernelStoreResponse, KernelError> {
+        let mut guard = self
+            .backing
+            .lock()
+            .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+        let exists_and_visible = guard
+            .orchestrations
+            .get(&correlation_id)
+            .is_some_and(|h| self.can_see(h));
+        if !exists_and_visible {
+            return Err(KernelError::NotFound(format!(
+                "orchestration `{correlation_id}` not found"
             )));
         }
-        guard.orchestrations.insert(chosen_id, next_head.clone());
-        guard
-            .events
-            .entry(chosen_id)
-            .or_default()
-            .push(event.clone());
-        Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
-            head: next_head,
-            event,
-            replayed: false,
-        })))
+        Self::apply_claim_locked(&mut guard, correlation_id, spec)
+    }
+
+    fn execute_renew_lease(
+        &self,
+        correlation_id: Uuid,
+        lease_token: Uuid,
+        lease_ttl_secs: u64,
+        now_unix_ms: i64,
+    ) -> Result<KernelStoreResponse, KernelError> {
+        if !(5..=86_400).contains(&lease_ttl_secs) {
+            return Err(KernelError::Validation(
+                "lease_ttl_secs must be between 5 and 86400 seconds".into(),
+            ));
+        }
+        let ttl_ms = i64::try_from(lease_ttl_secs)
+            .map_err(|_| KernelError::Validation("lease ttl overflow".into()))?
+            .saturating_mul(1000);
+        let mut guard = self
+            .backing
+            .lock()
+            .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+        let Some(head) = guard.orchestrations.get_mut(&correlation_id) else {
+            return Ok(KernelStoreResponse::LeaseRenewed(None));
+        };
+        if !self.can_see(head)
+            || head.status != OrchestrationStatus::Leased
+            || head.lease_token != Some(lease_token)
+            || head
+                .lease_expires_at_ms
+                .is_none_or(|exp| exp <= now_unix_ms)
+        {
+            return Ok(KernelStoreResponse::LeaseRenewed(None));
+        }
+        head.lease_expires_at_ms = Some(now_unix_ms.saturating_add(ttl_ms));
+        head.updated_at_ms = now_unix_ms;
+        Ok(KernelStoreResponse::LeaseRenewed(Some(head.clone())))
     }
 }
 
@@ -350,6 +415,21 @@ impl IoClient for MemoryKernelStore {
                 }))
             }
             KernelStoreRequest::ClaimNext(spec) => self.execute_claim(spec),
+            KernelStoreRequest::ClaimById {
+                correlation_id,
+                spec,
+            } => self.execute_claim_by_id(correlation_id, spec),
+            KernelStoreRequest::RenewLease {
+                correlation_id,
+                lease_token,
+                lease_ttl_secs,
+                now_unix_ms,
+            } => self.execute_renew_lease(
+                correlation_id,
+                lease_token,
+                lease_ttl_secs,
+                now_unix_ms,
+            ),
             KernelStoreRequest::Transition {
                 correlation_id,
                 expected_version,
