@@ -129,7 +129,7 @@ fn drive_packet_slice_b_claims_executes_pushes_main_and_relays_workspace_wake_on
         ..PgConfig::new("mission-control")
     };
 
-    let service = create_drive_packet_service(&cfg, agent_pg).unwrap();
+    let service = create_drive_packet_service(&cfg, &agent_pg).unwrap();
     let spy = MultiStreamSpyPublisher::default();
     let relay = OutboxRelay::new(PgKernelOutbox::new(relay_pg), spy.clone());
 

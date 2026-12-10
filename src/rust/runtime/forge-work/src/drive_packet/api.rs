@@ -66,15 +66,15 @@ pub fn decode(
             "dispatch body must be a JSON object",
         ));
     };
-    for key in obj.keys() {
-        if key != IDEMPOTENCY_KEY_FIELD && !ALLOWED_KEYS.contains(&key.as_str()) {
-            return Err(DrivePacketError::invalid(format!(
-                "unknown field `{key}` in drive_packet_notify request"
-            )));
-        }
-    }
     match route {
         DrivePacketRoute::Notify => {
+            for key in obj.keys() {
+                if key != IDEMPOTENCY_KEY_FIELD && !ALLOWED_NOTIFY_KEYS.contains(&key.as_str()) {
+                    return Err(DrivePacketError::invalid(format!(
+                        "unknown field `{key}` in drive_packet_notify request"
+                    )));
+                }
+            }
             let kind = req_str(obj, "kind")?;
             if kind != "drive_packet_notify" {
                 return Err(DrivePacketError::invalid(

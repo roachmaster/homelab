@@ -45,8 +45,9 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot read config `{}`: {e}", config_path.display()))?;
     let cfg = MacDriveWorkerConfig::from_json_bytes(&raw)?;
 
-    let fs_client = SystemFsClient::new(FsConfig::unrestricted())
-        .map_err(|e| format!("cannot initialize filesystem client: {e}"))?;
+    // No root jail: the pod reads the Drive mount, the git mirror, and the
+    // scratch worktree, which are three disjoint absolute trees.
+    let fs_client = SystemFsClient::new(FsConfig::default());
     let executor = DrivePacketPodExecutor::new(
         cfg.executor,
         FsService::from_io(fs_client),
