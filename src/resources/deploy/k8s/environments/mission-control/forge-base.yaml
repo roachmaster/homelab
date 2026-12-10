@@ -19,6 +19,7 @@ smoke:
     - {name: make, command: ["make", "--version"]}
     - {name: tar, command: ["tar", "--version"]}
     - {name: node, command: ["node", "--version"]}
+    - {name: helm, command: ["helm", "version"]}
     - name: workspace-write
       mountWorkspace: true
       command: ["/usr/bin/mkdir", "-p", "-m", "0700", "/workspace/.forge-volume-ready"]
