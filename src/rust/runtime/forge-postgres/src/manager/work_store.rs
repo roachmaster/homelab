@@ -45,6 +45,7 @@ impl ReviewPolicy {
 pub struct PgWorkStore {
     pub(crate) catalog: Option<forge_work::work_config::WorkApiConfig>,
     pub(crate) delivery_enabled: bool,
+    pub(crate) kernel_dual_write: bool,
     pub(crate) recipes: Vec<forge_work::pinned_recipe::PinnedRecipe>,
     pub(crate) transactions: WorkflowTransactions,
     /// The owner scope every query binds.
@@ -69,6 +70,7 @@ impl PgWorkStore {
         PgWorkStore {
             catalog: None,
             delivery_enabled: false,
+            kernel_dual_write: false,
             recipes: Vec::new(),
             transactions: WorkflowTransactions::new(transactions),
             owner: owner.into(),
@@ -105,6 +107,15 @@ impl PgWorkStore {
     pub fn with_delivery_enabled(mut self, enabled: bool) -> Self {
         self.delivery_enabled = enabled;
         self
+    }
+
+    pub fn with_kernel_dual_write(mut self, enabled: bool) -> Self {
+        self.kernel_dual_write = enabled;
+        self
+    }
+
+    pub const fn is_kernel_dual_write(&self) -> bool {
+        self.kernel_dual_write
     }
 
     /// The owner scope every query binds.

@@ -106,6 +106,7 @@ pub fn create_work_service_with(
     if config.owner != pg.owner {
         return Err(WorkError::store("Runner database owner mismatch"));
     }
+    let kernel_dual_write = sessions.is_kernel_dual_write();
     let (sender, receiver) = std::sync::mpsc::channel();
     let has_external_workflows = !config.external_workflows.is_empty();
     let external_control: Option<Arc<dyn ExternalControlPort + Send + Sync>> =
@@ -117,7 +118,10 @@ pub fn create_work_service_with(
             None
         };
     let database = Arc::new(sessions.clone());
-    let store = || pg_work_store_with_transactions(config, pg, database.clone());
+    let store = || {
+        pg_work_store_with_transactions(config, pg, database.clone())
+            .map(|s| s.with_kernel_dual_write(kernel_dual_write))
+    };
     let work = Arc::new(store()?);
     let catalog_port = PgWorkCatalog {
         dao: CatalogDao::new(database.clone()),

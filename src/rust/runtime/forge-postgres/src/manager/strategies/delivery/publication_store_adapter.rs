@@ -276,6 +276,7 @@ impl PgPublicationStore {
     ) -> Result<Option<Value>, ProviderError> {
         let worker_id = validate_identifier_provider(worker_id, "worker_id")?;
         let owner = self.sessions.config().owner.clone();
+        let kernel_enabled = self.sessions.is_kernel_dual_write();
         let salt = REVIEW_ADMISSION_LOCK_SALT;
         let mut session = self.sessions.create().map_err(adapter_provider)?;
         session
@@ -286,10 +287,20 @@ impl PgPublicationStore {
                     "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended($1,$2))",
                     &lock_params,
                 )?;
-                tx.call_json(
+                let claimed = tx.call_json(
                     &format!("SELECT forge_coding_reconciler_api.{function}($1)"),
                     &[&worker_id],
-                )
+                )?;
+                if let Some(job) = &claimed {
+                    crate::dao::kernel_dual_write::on_review_claim(
+                        tx,
+                        kernel_enabled,
+                        &owner,
+                        &worker_id,
+                        job,
+                    )?;
+                }
+                Ok(claimed)
             })
             .map_err(adapter_provider)
     }

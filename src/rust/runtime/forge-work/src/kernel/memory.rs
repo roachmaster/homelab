@@ -87,6 +87,18 @@ impl MemoryKernelStore {
                 .is_some_and(|head| self.can_see(head))
     }
 
+    fn can_see_artifact(&self, backing: &Backing, sha256: &str) -> bool {
+        backing.events.iter().any(|(corr_id, list)| {
+            backing
+                .orchestrations
+                .get(corr_id)
+                .is_some_and(|head| self.can_see(head))
+                && list
+                    .iter()
+                    .any(|ev| ev.artifact_sha256.as_deref() == Some(sha256))
+        })
+    }
+
     fn claim_matches_event(spec: &ClaimSpec, existing: &SubEventRecord) -> bool {
         existing.idempotency_key == spec.idempotency_key
             && matches!(
@@ -100,6 +112,16 @@ impl MemoryKernelStore {
                     && holder == &spec.holder
                     && *lease_token == spec.lease_token
             )
+    }
+
+    fn claim_lease_still_active(head: &OrchestrationHead, spec: &ClaimSpec) -> bool {
+        head.status == OrchestrationStatus::Leased
+            && head.assigned_queue.as_deref() == Some(spec.queue.as_str())
+            && head.lease_holder.as_deref() == Some(spec.holder.as_str())
+            && head.lease_token == Some(spec.lease_token)
+            && head
+                .lease_expires_at_ms
+                .is_some_and(|exp| exp > spec.now_unix_ms)
     }
 
     fn check_write_scope(
@@ -142,69 +164,11 @@ impl MemoryKernelStore {
         });
     }
 
-    fn execute_claim(&self, spec: ClaimSpec) -> Result<KernelStoreResponse, KernelError> {
-        let mut guard = self
-            .backing
-            .lock()
-            .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
-
-        // First check if this exact claim sub_event_id already committed in the caller's visible
-        // scope (matching Postgres RLS on forge_kernel.sub_events) so lost-claim retries recover
-        // deterministically before lease expiry without double-claiming another candidate.
-        if let Some((head, existing)) = guard.events.iter().find_map(|(corr_id, list)| {
-            let head = guard
-                .orchestrations
-                .get(corr_id)
-                .filter(|h| self.can_see(h))?;
-            list.iter()
-                .find(|ev| ev.sub_event_id == spec.sub_event_id)
-                .map(|ev| (head.clone(), ev.clone()))
-        }) {
-            if !Self::claim_matches_event(&spec, &existing) {
-                return Err(KernelError::Conflict(format!(
-                    "sub_event_id `{}` already committed for a different event",
-                    spec.sub_event_id
-                )));
-            }
-            return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
-                head,
-                event: existing,
-                replayed: true,
-            })));
-        }
-
-        let is_same_active_lease = |h: &OrchestrationHead| {
-            h.status == OrchestrationStatus::Leased
-                && h.lease_holder.as_deref() == Some(spec.holder.as_str())
-                && h.lease_token == Some(spec.lease_token)
-        };
-
-        let mut candidates: Vec<Uuid> = guard
-            .orchestrations
-            .values()
-            .filter(|h| {
-                self.can_see(h)
-                    && h.assigned_queue.as_deref() == Some(spec.queue.as_str())
-                    && (is_same_active_lease(h)
-                        || h.status == OrchestrationStatus::Queued
-                        || (h.status == OrchestrationStatus::Leased
-                            && h.lease_expires_at_ms
-                                .is_some_and(|exp| exp <= spec.now_unix_ms)))
-            })
-            .map(|h| h.correlation_id)
-            .collect();
-        candidates.sort_by(|a, b| {
-            let ha = &guard.orchestrations[a];
-            let hb = &guard.orchestrations[b];
-            (!is_same_active_lease(ha))
-                .cmp(&(!is_same_active_lease(hb)))
-                .then_with(|| ha.updated_at_ms.cmp(&hb.updated_at_ms))
-                .then_with(|| ha.correlation_id.cmp(&hb.correlation_id))
-        });
-
-        let Some(chosen_id) = candidates.first().copied() else {
-            return Ok(KernelStoreResponse::Claimed(None));
-        };
+    fn apply_claim_locked(
+        guard: &mut Backing,
+        chosen_id: Uuid,
+        spec: ClaimSpec,
+    ) -> Result<KernelStoreResponse, KernelError> {
         let current = guard.orchestrations[&chosen_id].clone();
         if let Some(existing) = guard
             .events
@@ -215,6 +179,18 @@ impl MemoryKernelStore {
             })
             .cloned()
         {
+            if !Self::claim_matches_event(&spec, &existing) {
+                return Err(KernelError::Conflict(format!(
+                    "claim idempotency_key `{}` already committed for a different event",
+                    spec.idempotency_key
+                )));
+            }
+            if !Self::claim_lease_still_active(&current, &spec) {
+                return Err(KernelError::Conflict(format!(
+                    "claim `{}` for orchestration `{}` is expired or superseded",
+                    spec.idempotency_key, current.correlation_id
+                )));
+            }
             return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
                 head: current,
                 event: existing,
@@ -260,6 +236,137 @@ impl MemoryKernelStore {
             replayed: false,
         })))
     }
+
+    fn execute_claim(&self, spec: ClaimSpec) -> Result<KernelStoreResponse, KernelError> {
+        let mut guard = self
+            .backing
+            .lock()
+            .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+
+        // First check if this exact claim sub_event_id already committed in the caller's visible
+        // scope (matching Postgres RLS on forge_kernel.sub_events) so lost-claim retries recover
+        // deterministically before lease expiry without double-claiming another candidate.
+        if let Some((head, existing)) = guard.events.iter().find_map(|(corr_id, list)| {
+            let head = guard
+                .orchestrations
+                .get(corr_id)
+                .filter(|h| self.can_see(h))?;
+            list.iter()
+                .find(|ev| ev.sub_event_id == spec.sub_event_id)
+                .map(|ev| (head.clone(), ev.clone()))
+        }) {
+            if !Self::claim_matches_event(&spec, &existing) {
+                return Err(KernelError::Conflict(format!(
+                    "sub_event_id `{}` already committed for a different event",
+                    spec.sub_event_id
+                )));
+            }
+            if !Self::claim_lease_still_active(&head, &spec) {
+                return Err(KernelError::Conflict(format!(
+                    "claim `{}` for orchestration `{}` is expired or superseded",
+                    spec.idempotency_key, head.correlation_id
+                )));
+            }
+            return Ok(KernelStoreResponse::Claimed(Some(CommittedEvent {
+                head,
+                event: existing,
+                replayed: true,
+            })));
+        }
+
+        let is_same_active_lease = |h: &OrchestrationHead| {
+            h.status == OrchestrationStatus::Leased
+                && h.lease_holder.as_deref() == Some(spec.holder.as_str())
+                && h.lease_token == Some(spec.lease_token)
+        };
+
+        let mut candidates: Vec<Uuid> = guard
+            .orchestrations
+            .values()
+            .filter(|h| {
+                self.can_see(h)
+                    && h.assigned_queue.as_deref() == Some(spec.queue.as_str())
+                    && (is_same_active_lease(h)
+                        || h.status == OrchestrationStatus::Queued
+                        || (h.status == OrchestrationStatus::Leased
+                            && h.lease_expires_at_ms
+                                .is_some_and(|exp| exp <= spec.now_unix_ms)))
+            })
+            .map(|h| h.correlation_id)
+            .collect();
+        candidates.sort_by(|a, b| {
+            let ha = &guard.orchestrations[a];
+            let hb = &guard.orchestrations[b];
+            (!is_same_active_lease(ha))
+                .cmp(&(!is_same_active_lease(hb)))
+                .then_with(|| ha.updated_at_ms.cmp(&hb.updated_at_ms))
+                .then_with(|| ha.correlation_id.cmp(&hb.correlation_id))
+        });
+
+        let Some(chosen_id) = candidates.first().copied() else {
+            return Ok(KernelStoreResponse::Claimed(None));
+        };
+        Self::apply_claim_locked(&mut guard, chosen_id, spec)
+    }
+
+    fn execute_claim_by_id(
+        &self,
+        correlation_id: Uuid,
+        spec: ClaimSpec,
+    ) -> Result<KernelStoreResponse, KernelError> {
+        let mut guard = self
+            .backing
+            .lock()
+            .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+        let exists_and_visible = guard
+            .orchestrations
+            .get(&correlation_id)
+            .is_some_and(|h| self.can_see(h));
+        if !exists_and_visible {
+            return Err(KernelError::NotFound(format!(
+                "orchestration `{correlation_id}` not found"
+            )));
+        }
+        Self::apply_claim_locked(&mut guard, correlation_id, spec)
+    }
+
+    fn execute_renew_lease(
+        &self,
+        correlation_id: Uuid,
+        lease_token: Uuid,
+        lease_ttl_secs: u64,
+        now_unix_ms: i64,
+    ) -> Result<KernelStoreResponse, KernelError> {
+        if !(1..=86_400).contains(&lease_ttl_secs) {
+            return Err(KernelError::Validation(
+                "lease_ttl_secs must be between 1 and 86400 seconds".into(),
+            ));
+        }
+        let ttl_ms = i64::try_from(lease_ttl_secs)
+            .map_err(|_| KernelError::Validation("lease ttl overflow".into()))?
+            .saturating_mul(1000);
+        let mut guard = self
+            .backing
+            .lock()
+            .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+        let Some(head) = guard.orchestrations.get_mut(&correlation_id) else {
+            return Ok(KernelStoreResponse::LeaseRenewed(None));
+        };
+        let Some(current_exp) = head.lease_expires_at_ms else {
+            return Ok(KernelStoreResponse::LeaseRenewed(None));
+        };
+        if !self.can_see(head)
+            || head.status != OrchestrationStatus::Leased
+            || head.lease_token != Some(lease_token)
+            || current_exp <= now_unix_ms.max(head.updated_at_ms)
+        {
+            return Ok(KernelStoreResponse::LeaseRenewed(None));
+        }
+        let next_exp = now_unix_ms.saturating_add(ttl_ms);
+        head.lease_expires_at_ms = Some(current_exp.max(next_exp));
+        head.updated_at_ms = head.updated_at_ms.max(now_unix_ms);
+        Ok(KernelStoreResponse::LeaseRenewed(Some(head.clone())))
+    }
 }
 
 impl IoClient for MemoryKernelStore {
@@ -280,7 +387,7 @@ impl IoClient for MemoryKernelStore {
                     art.validate()?;
                 }
                 if let Some(w) = &wakeup {
-                    w.validate()?;
+                    super::relay::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
                 let mut guard = self
                     .backing
@@ -350,6 +457,16 @@ impl IoClient for MemoryKernelStore {
                 }))
             }
             KernelStoreRequest::ClaimNext(spec) => self.execute_claim(spec),
+            KernelStoreRequest::ClaimById {
+                correlation_id,
+                spec,
+            } => self.execute_claim_by_id(correlation_id, spec),
+            KernelStoreRequest::RenewLease {
+                correlation_id,
+                lease_token,
+                lease_ttl_secs,
+                now_unix_ms,
+            } => self.execute_renew_lease(correlation_id, lease_token, lease_ttl_secs, now_unix_ms),
             KernelStoreRequest::Transition {
                 correlation_id,
                 expected_version,
@@ -363,7 +480,7 @@ impl IoClient for MemoryKernelStore {
                     art.validate()?;
                 }
                 if let Some(w) = &wakeup {
-                    w.validate()?;
+                    super::relay::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
                 let mut guard = self
                     .backing
@@ -488,9 +605,12 @@ impl IoClient for MemoryKernelStore {
                     .backing
                     .lock()
                     .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
-                Ok(KernelStoreResponse::ArtifactLoaded(
-                    guard.artifacts.get(&sha256).cloned(),
-                ))
+                let loaded = if self.can_see_artifact(&guard, &sha256) {
+                    guard.artifacts.get(&sha256).cloned()
+                } else {
+                    None
+                };
+                Ok(KernelStoreResponse::ArtifactLoaded(loaded))
             }
             KernelStoreRequest::ReserveOutbox {
                 relay_session,

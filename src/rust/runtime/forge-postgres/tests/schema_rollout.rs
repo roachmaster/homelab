@@ -49,10 +49,32 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
     });
     assert!(visible());
     rt.block_on(async {
-        let row=peer.query_one("SELECT count(*),count(DISTINCT version),bool_or(version=55),max(version) FROM forge_agent.schema_migrations",&[]).await.unwrap();
-        assert_eq!(row.get::<_,i64>(0),row.get::<_,i64>(1));
-        assert!(!row.get::<_,bool>(2),"separately gated proxy cutover ran");
-        assert!(row.get::<_,i32>(3)>=82);
+        let row = peer
+            .query_one(
+                "SELECT count(*),count(DISTINCT version),bool_or(version=55),max(version), \
+                    bool_or(version=83 AND name='fsm_event_kernel'), \
+                    bool_or(version=84 AND name='fsm_kernel_outbox_boundary_rls'), \
+                    bool_or(version=85 AND name='fsm_kernel_artifact_boundary_rls') \
+             FROM forge_agent.schema_migrations",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
+        assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
+        assert!(row.get::<_, i32>(3) >= 85);
+        assert!(
+            row.get::<_, bool>(4),
+            "migration 0083 (fsm_event_kernel) must be recorded"
+        );
+        assert!(
+            row.get::<_, bool>(5),
+            "migration 0084 (fsm_kernel_outbox_boundary_rls) must be recorded"
+        );
+        assert!(
+            row.get::<_, bool>(6),
+            "migration 0085 (fsm_kernel_artifact_boundary_rls) must be recorded"
+        );
     });
 }
 

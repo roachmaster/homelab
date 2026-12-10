@@ -1,6 +1,7 @@
-//! Effect-free `PreparedGroup` registrar and `Factory` for `PgKernelStore`.
+//! Effect-free `PreparedGroup` registrars for `PgKernelStore` and `PgKernelOutbox`.
 
 use crate::config::PgConfig;
+use crate::dao::kernel_outbox::PgKernelOutbox;
 use crate::dao::kernel_store::PgKernelStore;
 use crate::error::AdapterError;
 use forge_core::bootstrap::PreparedGroup;
@@ -9,6 +10,8 @@ use forge_work::kernel::VisibilityBoundary;
 
 pub const KERNEL_STORE_GROUP_ID: &str = "forge.pg.kernel_store";
 pub const KERNEL_STORE_BINDING: &str = "forge.work.kernel_store";
+pub const KERNEL_OUTBOX_GROUP_ID: &str = "forge.pg.kernel_outbox";
+pub const KERNEL_OUTBOX_BINDING: &str = "forge.work.kernel_outbox";
 
 /// Factory producing `PgKernelStore` instances after `Registry::freeze()`.
 #[derive(Clone, Debug)]
@@ -38,6 +41,26 @@ impl Factory<PgKernelStore> for KernelStoreFactory {
     }
 }
 
+/// Factory producing `PgKernelOutbox` instances for `forge-event-relay`.
+#[derive(Clone, Debug)]
+pub struct KernelOutboxFactory {
+    config: PgConfig,
+}
+
+impl KernelOutboxFactory {
+    pub fn config(&self) -> &PgConfig {
+        &self.config
+    }
+}
+
+impl Factory<PgKernelOutbox> for KernelOutboxFactory {
+    type Error = std::convert::Infallible;
+
+    fn create(&self) -> Result<PgKernelOutbox, Self::Error> {
+        Ok(PgKernelOutbox::new(self.config.clone()))
+    }
+}
+
 /// Stage `KernelStoreFactory` in a `PreparedGroup` after validating `PgConfig` (zero I/O).
 pub fn register_kernel_store(
     config: PgConfig,
@@ -48,9 +71,19 @@ pub fn register_kernel_store(
         config,
         visibility_boundary,
     };
+    PreparedGroup::new(KERNEL_STORE_GROUP_ID, &[KERNEL_STORE_BINDING], &[], factory)
+        .map_err(Into::into)
+}
+
+/// Stage `KernelOutboxFactory` in a `PreparedGroup` after validating `PgConfig` (zero I/O).
+pub fn register_kernel_outbox(
+    config: PgConfig,
+) -> Result<PreparedGroup<KernelOutboxFactory>, AdapterError> {
+    config.validate()?;
+    let factory = KernelOutboxFactory { config };
     PreparedGroup::new(
-        KERNEL_STORE_GROUP_ID,
-        &[KERNEL_STORE_BINDING],
+        KERNEL_OUTBOX_GROUP_ID,
+        &[KERNEL_OUTBOX_BINDING],
         &[],
         factory,
     )
@@ -64,14 +97,17 @@ mod tests {
     use forge_core::provider::{InstanceProvider, Singleton};
 
     #[test]
-    fn register_kernel_store_freezes_acquires_singleton_and_rejects_invalid_or_duplicate() {
+    fn register_kernel_store_and_outbox_freeze_acquire_and_reject_invalid_or_duplicate() {
         let mut bad_cfg = PgConfig::new("mission-control");
         bad_cfg.owner.clear();
-        assert!(register_kernel_store(bad_cfg, VisibilityBoundary::Internal).is_err());
+        assert!(register_kernel_store(bad_cfg.clone(), VisibilityBoundary::Internal).is_err());
+        assert!(register_kernel_outbox(bad_cfg).is_err());
 
         let cfg = PgConfig::new("mission-control");
         let reg = Registry::new()
             .register(register_kernel_store(cfg.clone(), VisibilityBoundary::External).unwrap())
+            .unwrap()
+            .register(register_kernel_outbox(cfg.clone()).unwrap())
             .unwrap();
         let dup = reg
             .register(register_kernel_store(cfg, VisibilityBoundary::Internal).unwrap())
@@ -96,11 +132,18 @@ mod tests {
             }
         );
 
-        let frozen = conflict.into_parts().0.freeze().expect("registry preserved");
-        let ((), factory) = frozen.into_factories();
-        let singleton = Singleton::new(factory.create().unwrap());
+        let frozen = conflict
+            .into_parts()
+            .0
+            .freeze()
+            .expect("registry preserved");
+        let (((), store_factory), outbox_factory) = frozen.into_factories();
+        let singleton = Singleton::new(store_factory.create().unwrap());
         let store = singleton.acquire().unwrap();
         assert_eq!(store.owner_id(), "mission-control");
         assert_eq!(store.visibility_boundary(), VisibilityBoundary::External);
+
+        let outbox = outbox_factory.create().unwrap();
+        assert_eq!(outbox.owner_id(), "mission-control");
     }
 }

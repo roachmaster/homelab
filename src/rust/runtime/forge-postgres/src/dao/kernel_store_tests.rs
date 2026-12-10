@@ -309,7 +309,7 @@ fn outbox_rls_migration_enforces_boundary_isolation_and_preserves_0083_and_requi
     let verify_sql =
         std::fs::read_to_string(sql_dir.join("management/verify-fsm-event-kernel.sql")).unwrap();
 
-    // Migration 0084 must be wired into apply.sql after 0083, and REQUIRED_MIGRATION must stay 82.
+    // Migration 0084 must be wired into apply.sql after 0083, and REQUIRED_MIGRATION stays at 83 (Slice 2).
     let pos_83 = apply_sql
         .find("migrations/0083_fsm_event_kernel.sql")
         .expect("0083 wired in apply.sql");
@@ -318,7 +318,7 @@ fn outbox_rls_migration_enforces_boundary_isolation_and_preserves_0083_and_requi
         .expect("0084 wired in apply.sql");
     assert!(pos_84 > pos_83, "0084 must run after 0083");
     assert!(apply_sql.contains("VALUES(84,'fsm_kernel_outbox_boundary_rls')"));
-    assert_eq!(crate::dao::schema_admission::REQUIRED_MIGRATION, 82);
+    assert_eq!(crate::dao::schema_admission::REQUIRED_MIGRATION, 83);
 
     // 0084 must replace outbox_owner_isolation with a boundary-enforcing policy via orchestrations.
     assert!(

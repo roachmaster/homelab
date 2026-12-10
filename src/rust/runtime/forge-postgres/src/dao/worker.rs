@@ -470,6 +470,8 @@ impl WorkerApi {
         allowed_profiles: &[String],
     ) -> Result<Option<Claim>, AdapterError> {
         let profiles: Vec<&str> = allowed_profiles.iter().map(String::as_str).collect();
+        let kernel_enabled = self.session.is_kernel_dual_write();
+        let owner = self.session.config().owner.clone();
         // Admission and all effect-free contract reads/validation commit
         // together. A malformed future lease cannot leave an orphan attempt.
         self.session.in_tx(|tx| {
@@ -477,7 +479,13 @@ impl WorkerApi {
                 "SELECT forge_coding_worker_api.claim($1, $2, $3)",
                 &[&worker_id, &incarnation, &profiles],
             )?;
-            payload.map(|payload| decode_claim(tx, payload)).transpose()
+            let decoded = payload
+                .map(|payload| decode_claim(tx, payload))
+                .transpose()?;
+            if let Some(claim) = &decoded {
+                crate::dao::kernel_dual_write::on_worker_claim(tx, kernel_enabled, &owner, claim)?;
+            }
+            Ok(decoded)
         })
     }
 
@@ -493,6 +501,8 @@ impl WorkerApi {
         if !allowed_profiles.contains(&request.profile) {
             return Ok(ClaimDisposition::Deferred);
         }
+        let kernel_enabled = self.session.is_kernel_dual_write();
+        let owner = self.session.config().owner.clone();
         self.session.in_tx(|tx| {
             let result = tx
                 .call_json(
@@ -527,6 +537,12 @@ impl WorkerApi {
                             "JetStream claim identity mismatch".into(),
                         ));
                     }
+                    crate::dao::kernel_dual_write::on_worker_claim(
+                        tx,
+                        kernel_enabled,
+                        &owner,
+                        &claim,
+                    )?;
                     Ok(ClaimDisposition::Acquired {
                         task_id: request.task_id,
                         lease: crate::worker_adapter::claim_to_lease(claim),
@@ -541,10 +557,25 @@ impl WorkerApi {
 
     /// Renews the lease for the given claim.
     pub fn renew(&mut self, claim: &Claim) -> Result<bool, AdapterError> {
-        self.session.call_bool(
-            "SELECT forge_coding_worker_api.renew($1, $2)",
-            &[&claim.attempt_id, &claim.attempt_token],
-        )
+        if !self.session.is_kernel_dual_write() {
+            return self.session.call_bool(
+                "SELECT forge_coding_worker_api.renew($1, $2)",
+                &[&claim.attempt_id, &claim.attempt_token],
+            );
+        }
+        let owner = self.session.config().owner.clone();
+        self.session.in_tx(|tx| {
+            let ok = tx.call_bool(
+                "SELECT forge_coding_worker_api.renew($1, $2)",
+                &[&claim.attempt_id, &claim.attempt_token],
+            )?;
+            if ok {
+                crate::dao::kernel_dual_write::on_worker_renew(
+                    tx, true, &owner, claim, None, None,
+                )?;
+            }
+            Ok(ok)
+        })
     }
 
     /// Returns the renewal status for the given claim.
@@ -557,7 +588,14 @@ impl WorkerApi {
             "SELECT to_regprocedure($1) IS NOT NULL",
             &[&"forge_coding_worker_api.renew_status(uuid,uuid,text)"],
         )?;
-        if typed {
+        if !typed {
+            return if self.renew(claim)? {
+                Ok(RenewStatus::Renewed)
+            } else {
+                Ok(RenewStatus::LeaseExpired)
+            };
+        }
+        if !self.session.is_kernel_dual_write() {
             let text = self
                 .session
                 .call_text(
@@ -567,12 +605,31 @@ impl WorkerApi {
                 .ok_or_else(|| {
                     AdapterError::Protocol("renew_status returned no row".to_string())
                 })?;
-            RenewStatus::parse(&text)
-        } else if self.renew(claim)? {
-            Ok(RenewStatus::Renewed)
-        } else {
-            Ok(RenewStatus::LeaseExpired)
+            return RenewStatus::parse(&text);
         }
+        let owner = self.session.config().owner.clone();
+        self.session.in_tx(|tx| {
+            let text = tx
+                .call_scalar::<String>(
+                    "SELECT forge_coding_worker_api.renew_status($1, $2, $3)",
+                    &[&claim.attempt_id, &claim.attempt_token, &progress_signal],
+                )?
+                .ok_or_else(|| {
+                    AdapterError::Protocol("renew_status returned no row".to_string())
+                })?;
+            let status = RenewStatus::parse(&text)?;
+            if status == RenewStatus::Renewed {
+                crate::dao::kernel_dual_write::on_worker_renew(
+                    tx,
+                    true,
+                    &owner,
+                    claim,
+                    progress_signal,
+                    None,
+                )?;
+            }
+            Ok(status)
+        })
     }
 
     /// Returns the typed renewal-plus-deadline result (None before M47,
@@ -582,11 +639,32 @@ impl WorkerApi {
         claim: &Claim,
         progress_signal: Option<&str>,
     ) -> Result<Option<RenewDeadline>, AdapterError> {
-        let payload = self.session.call_json(
-            "SELECT forge_coding_worker_api.renew_deadline($1, $2, $3)",
-            &[&claim.attempt_id, &claim.attempt_token, &progress_signal],
-        )?;
-        payload.map(RenewDeadline::from_json).transpose()
+        if !self.session.is_kernel_dual_write() {
+            let payload = self.session.call_json(
+                "SELECT forge_coding_worker_api.renew_deadline($1, $2, $3)",
+                &[&claim.attempt_id, &claim.attempt_token, &progress_signal],
+            )?;
+            return payload.map(RenewDeadline::from_json).transpose();
+        }
+        let owner = self.session.config().owner.clone();
+        self.session.in_tx(|tx| {
+            let payload = tx.call_json(
+                "SELECT forge_coding_worker_api.renew_deadline($1, $2, $3)",
+                &[&claim.attempt_id, &claim.attempt_token, &progress_signal],
+            )?;
+            let parsed = payload.map(RenewDeadline::from_json).transpose()?;
+            if let Some(deadline) = parsed.as_ref().filter(|d| d.status == RenewStatus::Renewed) {
+                crate::dao::kernel_dual_write::on_worker_renew(
+                    tx,
+                    true,
+                    &owner,
+                    claim,
+                    progress_signal,
+                    deadline.deadline_at.as_deref(),
+                )?;
+            }
+            Ok(parsed)
+        })
     }
 
     /// Publishes the outcome of the given claim.
@@ -611,16 +689,97 @@ impl WorkerApi {
     ) -> Result<Option<PublishReceipt>, AdapterError> {
         let manifest_json = manifest.map(ResultManifest::to_json);
         let proof_json = stop_proof.to_json();
-        let payload = if outcome == "failed" && failure_cause.is_some() && self.session.call_bool(
-            "SELECT to_regprocedure($1) IS NOT NULL",
-            &[&"forge_coding_worker_api.publish_with_cause(uuid,uuid,text,jsonb,jsonb,text,jsonb,text)"])? {
-            self.session.call_json("SELECT forge_coding_worker_api.publish_with_cause($1, $2, $3, $4, $5, $6, $7, $8)",
-                &[&claim.attempt_id, &claim.attempt_token, &outcome, &manifest_json, &usage, &summary, &proof_json, &failure_cause])?
-        } else {
-            self.session.call_json("SELECT forge_coding_worker_api.publish($1, $2, $3, $4, $5, $6, $7)",
-                &[&claim.attempt_id, &claim.attempt_token, &outcome, &manifest_json, &usage, &summary, &proof_json])?
-        };
-        payload.map(PublishReceipt::from_json).transpose()
+        let with_cause_sig = concat!(
+            "forge_coding_worker_api.publish_with_cause",
+            "(uuid,uuid,text,jsonb,jsonb,text,jsonb,text)"
+        );
+        if !self.session.is_kernel_dual_write() {
+            let payload = if outcome == "failed"
+                && failure_cause.is_some()
+                && self
+                    .session
+                    .call_bool("SELECT to_regprocedure($1) IS NOT NULL", &[&with_cause_sig])?
+            {
+                self.session.call_json(
+                    "SELECT forge_coding_worker_api.publish_with_cause(\
+                     $1, $2, $3, $4, $5, $6, $7, $8)",
+                    &[
+                        &claim.attempt_id,
+                        &claim.attempt_token,
+                        &outcome,
+                        &manifest_json,
+                        &usage,
+                        &summary,
+                        &proof_json,
+                        &failure_cause,
+                    ],
+                )?
+            } else {
+                self.session.call_json(
+                    "SELECT forge_coding_worker_api.publish($1, $2, $3, $4, $5, $6, $7)",
+                    &[
+                        &claim.attempt_id,
+                        &claim.attempt_token,
+                        &outcome,
+                        &manifest_json,
+                        &usage,
+                        &summary,
+                        &proof_json,
+                    ],
+                )?
+            };
+            return payload.map(PublishReceipt::from_json).transpose();
+        }
+        let owner = self.session.config().owner.clone();
+        self.session.in_tx(|tx| {
+            let has_with_cause = outcome == "failed"
+                && failure_cause.is_some()
+                && tx.call_bool("SELECT to_regprocedure($1) IS NOT NULL", &[&with_cause_sig])?;
+            let payload = if has_with_cause {
+                tx.call_json(
+                    "SELECT forge_coding_worker_api.publish_with_cause(\
+                     $1, $2, $3, $4, $5, $6, $7, $8)",
+                    &[
+                        &claim.attempt_id,
+                        &claim.attempt_token,
+                        &outcome,
+                        &manifest_json,
+                        &usage,
+                        &summary,
+                        &proof_json,
+                        &failure_cause,
+                    ],
+                )?
+            } else {
+                tx.call_json(
+                    "SELECT forge_coding_worker_api.publish($1, $2, $3, $4, $5, $6, $7)",
+                    &[
+                        &claim.attempt_id,
+                        &claim.attempt_token,
+                        &outcome,
+                        &manifest_json,
+                        &usage,
+                        &summary,
+                        &proof_json,
+                    ],
+                )?
+            };
+            let parsed = payload.map(PublishReceipt::from_json).transpose()?;
+            if let Some(receipt) = &parsed {
+                crate::dao::kernel_dual_write::on_worker_publish(
+                    tx,
+                    true,
+                    &owner,
+                    claim,
+                    receipt,
+                    manifest_json.as_ref(),
+                    usage.as_ref(),
+                    summary,
+                    failure_cause,
+                )?;
+            }
+            Ok(parsed)
+        })
     }
 
     /// Queues the independent review of a reconciled implement
@@ -635,17 +794,29 @@ impl WorkerApi {
         receipt_id: Uuid,
     ) -> Result<Option<String>, AdapterError> {
         const REVIEW_ADMISSION_LOCK_SALT: i64 = 731492647451;
-        let value = self.session.in_tx(|tx| {
+        let kernel_enabled = self.session.is_kernel_dual_write();
+        let owner = self.session.config().owner.clone();
+        self.session.in_tx(|tx| {
             tx.call_void(
                 "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(current_setting('forge.coding_owner'), $1))",
                 &[&REVIEW_ADMISSION_LOCK_SALT],
             )?;
-            tx.call_json(
+            let value = tx.call_json(
                 "SELECT to_jsonb(forge_coding_worker_api.queue_review($1, $2, $3))",
                 &[&claim.attempt_id, &claim.attempt_token, &receipt_id],
-            )
-        })?;
-        Ok(value.and_then(|v| v.as_str().map(str::to_string)))
+            )?;
+            let review_id = value.and_then(|v| v.as_str().map(str::to_string));
+            if let Some(rev) = &review_id {
+                crate::dao::kernel_dual_write::on_worker_queue_review(
+                    tx,
+                    kernel_enabled,
+                    &owner,
+                    claim,
+                    rev,
+                )?;
+            }
+            Ok(review_id)
+        })
     }
 
     /// Records the stop of the given claim.
@@ -657,16 +828,32 @@ impl WorkerApi {
         cause: &str,
     ) -> Result<(), AdapterError> {
         let proof_json = stop_proof.to_json();
-        self.session.call_void(
-            "SELECT forge_coding_worker_api.record_stop($1, $2, $3, $4, $5)",
-            &[
-                &claim.attempt_id,
-                &claim.attempt_token,
-                &proof_json,
-                &summary,
-                &cause,
-            ],
-        )
+        if !self.session.is_kernel_dual_write() {
+            return self.session.call_void(
+                "SELECT forge_coding_worker_api.record_stop($1, $2, $3, $4, $5)",
+                &[
+                    &claim.attempt_id,
+                    &claim.attempt_token,
+                    &proof_json,
+                    &summary,
+                    &cause,
+                ],
+            );
+        }
+        let owner = self.session.config().owner.clone();
+        self.session.in_tx(|tx| {
+            tx.call_void(
+                "SELECT forge_coding_worker_api.record_stop($1, $2, $3, $4, $5)",
+                &[
+                    &claim.attempt_id,
+                    &claim.attempt_token,
+                    &proof_json,
+                    &summary,
+                    &cause,
+                ],
+            )?;
+            crate::dao::kernel_dual_write::on_worker_stop(tx, true, &owner, claim, summary, cause)
+        })
     }
 
     /// Checks if cancellation is requested for the given claim.
@@ -680,10 +867,23 @@ impl WorkerApi {
     /// Records a checkpoint summary for the given claim
     /// (forge_coding_worker_api.checkpoint).
     pub fn checkpoint(&mut self, claim: &Claim, summary: &str) -> Result<(), AdapterError> {
-        self.session.call_void(
-            "SELECT forge_coding_worker_api.checkpoint($1, $2, $3)",
-            &[&claim.attempt_id, &claim.attempt_token, &summary],
-        )
+        if !self.session.is_kernel_dual_write() {
+            return self.session.call_void(
+                "SELECT forge_coding_worker_api.checkpoint($1, $2, $3)",
+                &[&claim.attempt_id, &claim.attempt_token, &summary],
+            );
+        }
+        let owner = self.session.config().owner.clone();
+        let idem = format!("ckpt:{}", uuid::Uuid::new_v4());
+        self.session.in_tx(|tx| {
+            tx.call_void(
+                "SELECT forge_coding_worker_api.checkpoint($1, $2, $3)",
+                &[&claim.attempt_id, &claim.attempt_token, &summary],
+            )?;
+            crate::dao::kernel_dual_write::on_worker_checkpoint(
+                tx, true, &owner, claim, 0, summary, &idem,
+            )
+        })
     }
 
     /// Appends one result chunk for the given claim
@@ -710,16 +910,36 @@ impl WorkerApi {
         kind: &str,
         summary: &str,
     ) -> Result<(), AdapterError> {
-        self.session.call_void(
-            "SELECT forge_coding_worker_api.report_progress($1, $2, $3, $4, $5)",
-            &[
-                &claim.attempt_id,
-                &claim.attempt_token,
-                &sequence,
-                &kind,
-                &summary,
-            ],
-        )
+        if !self.session.is_kernel_dual_write() {
+            return self.session.call_void(
+                "SELECT forge_coding_worker_api.report_progress($1, $2, $3, $4, $5)",
+                &[
+                    &claim.attempt_id,
+                    &claim.attempt_token,
+                    &sequence,
+                    &kind,
+                    &summary,
+                ],
+            );
+        }
+        let owner = self.session.config().owner.clone();
+        let step = u32::try_from(sequence.max(0)).unwrap_or(0);
+        let idem = format!("prog:{}:{sequence}", claim.attempt_id);
+        self.session.in_tx(|tx| {
+            tx.call_void(
+                "SELECT forge_coding_worker_api.report_progress($1, $2, $3, $4, $5)",
+                &[
+                    &claim.attempt_id,
+                    &claim.attempt_token,
+                    &sequence,
+                    &kind,
+                    &summary,
+                ],
+            )?;
+            crate::dao::kernel_dual_write::on_worker_checkpoint(
+                tx, true, &owner, claim, step, summary, &idem,
+            )
+        })
     }
 
     /// Shared claim-scoped JSON call for the context reads

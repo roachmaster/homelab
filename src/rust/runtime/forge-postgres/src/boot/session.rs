@@ -14,13 +14,14 @@ use std::sync::Arc;
 pub struct DatabaseSessionFactory {
     config: PgConfig,
     provider: Arc<dyn SessionProvider>,
+    kernel_dual_write: bool,
 }
 
 impl DatabaseSessionFactory {
     /// Stages the native strategy without contacting the database.
     pub fn new(config: PgConfig) -> Self {
         let provider = Arc::new(NativeTransactionClient::new(config.clone()));
-        Self::with_transport(config, provider)
+        Self::with_transport(config, provider).with_kernel_dual_write(true)
     }
 
     pub(crate) fn gpu(config: PgConfig) -> Self {
@@ -38,7 +39,21 @@ impl DatabaseSessionFactory {
 
     /// Stages an explicit session provider with the same role configuration.
     pub fn with_provider(config: PgConfig, provider: Arc<dyn SessionProvider>) -> Self {
-        Self { config, provider }
+        Self {
+            config,
+            provider,
+            kernel_dual_write: false,
+        }
+    }
+
+    /// Explicitly toggle single-transaction `forge_kernel` dual-write on acquired sessions.
+    pub fn with_kernel_dual_write(mut self, enabled: bool) -> Self {
+        self.kernel_dual_write = enabled;
+        self
+    }
+
+    pub const fn is_kernel_dual_write(&self) -> bool {
+        self.kernel_dual_write
     }
 
     pub fn config(&self) -> &PgConfig {
@@ -50,10 +65,10 @@ impl Factory<DatabaseSession> for DatabaseSessionFactory {
     type Error = AdapterError;
 
     fn create(&self) -> Result<DatabaseSession, AdapterError> {
-        Ok(DatabaseSession::new(
-            self.config.clone(),
-            self.provider.acquire()?,
-        ))
+        Ok(
+            DatabaseSession::new(self.config.clone(), self.provider.acquire()?)
+                .with_kernel_dual_write(self.kernel_dual_write),
+        )
     }
 }
 

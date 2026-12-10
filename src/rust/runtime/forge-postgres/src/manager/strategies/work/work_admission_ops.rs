@@ -69,15 +69,26 @@ pub(crate) fn cancel(
             .get("revision")
             .and_then(Value::as_i64)
             .unwrap_or(request.expected_revision + 1);
-        outcome_for(
+        let outcome = outcome_for(
             tx,
             &store.owner,
             &request.project_alias,
             request.task_id,
             revision,
             replayed,
-        )
-        .map(|outcome| outcome.with_recorded_receipt(result.clone()))
+        )?;
+        if !replayed {
+            crate::dao::kernel_dual_write::on_cancel(
+                tx,
+                store,
+                request,
+                &outcome.task.mode,
+                &outcome.task.agent_profile,
+                cause_text,
+                outcome.receipt_id,
+            )?;
+        }
+        Ok(outcome.with_recorded_receipt(result.clone()))
     })
 }
 
@@ -262,14 +273,23 @@ pub(crate) fn accept(
             insert_params,
         )
         .map_err(work_err)?;
-        outcome_for(
+        let outcome = outcome_for(
             tx,
             &store.owner,
             &request.project_alias,
             request.task_id,
             new_revision,
             false,
-        )
-        .map(|outcome| outcome.with_recorded_receipt(receipt.clone()))
+        )?;
+        crate::dao::kernel_dual_write::on_accept(
+            tx,
+            store,
+            request,
+            &outcome.task.mode,
+            &outcome.task.agent_profile,
+            result_sha256,
+            outcome.receipt_id,
+        )?;
+        Ok(outcome.with_recorded_receipt(receipt.clone()))
     })
 }

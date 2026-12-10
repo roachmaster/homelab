@@ -319,7 +319,18 @@ pub(crate) fn submit(
             }
         }
         notify(tx)?;
-        outcome_for(tx, &store.owner, &request.project_alias, task_id, 1, false)
-            .map(|outcome| outcome.with_recorded_receipt(receipt.clone()))
+        let outcome = outcome_for(tx, &store.owner, &request.project_alias, task_id, 1, false)?;
+        crate::dao::kernel_dual_write::on_submit(
+            tx,
+            store,
+            request,
+            task_id,
+            &title,
+            &defect,
+            effective_snapshot.as_ref(),
+            is_external,
+            outcome.receipt_id,
+        )?;
+        Ok(outcome.with_recorded_receipt(receipt.clone()))
     })
 }

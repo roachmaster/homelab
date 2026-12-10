@@ -1,0 +1,357 @@
+//! End-to-end PostgreSQL 16 integration tests for Slice 2 single-transaction dual-write
+//! across `create_work_service` (coding admission/control), `PgKernelOutbox` + `OutboxRelay`,
+//! `WorkerApi`, `PgPublicationStore` (`review_claim`), `PgReviewStore` (`review_finish`), and
+//! `PgKernelStore`.
+
+#![cfg(feature = "test-support")]
+
+use chrono::{SecondsFormat, Utc};
+use forge_core::io_client::IoClient;
+use forge_postgres::boot::DatabaseSessionFactory;
+use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
+use forge_postgres::publication_store_adapter::PgPublicationStore;
+use forge_postgres::review_store::PgReviewStore;
+use forge_postgres::runner_composition::create_work_service;
+use forge_postgres::{
+    AdvertisedProfile, AdvertisedProject, PgConfig, PgKernelOutbox, PgKernelStore, PgSession,
+    ReconcilerApi, ResultManifest, StopProof, WorkerApi,
+};
+use forge_work::canonical::sha256_hex;
+use forge_work::event_delivery::{
+    DeliveryError, DeliveryEvent, DeliveryKind, OutboxRelay, PublishReceipt,
+};
+use forge_work::kernel::{
+    KernelStoreRequest, KernelStoreResponse, LifecycleKind, NodeRole, OrchestrationStatus,
+    VisibilityBoundary,
+};
+use forge_work::publication::publication::PublicationClaimPort;
+use forge_work::work_api::{decode, WorkDestination};
+use forge_work::work_config::parse_work_config;
+use forge_work::worker::policy::{policy_digest, POLICY_ID};
+use forge_work::worker::review_ports::ReviewStorePort;
+use serde_json::json;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use uuid::Uuid;
+
+#[derive(Clone, Default)]
+struct FakeBroker {
+    published: Arc<Mutex<Vec<DeliveryEvent>>>,
+    seq: Arc<AtomicU64>,
+}
+
+impl IoClient for FakeBroker {
+    type Request = DeliveryEvent;
+    type Response = PublishReceipt;
+    type Error = DeliveryError;
+
+    fn execute(&self, event: DeliveryEvent) -> Result<PublishReceipt, DeliveryError> {
+        let stream = event.stream().to_string();
+        self.published.lock().unwrap().push(event);
+        let next = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(PublishReceipt {
+            stream,
+            sequence: next,
+        })
+    }
+}
+
+#[test]
+fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() {
+    if !pg16_available() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let owner = "mission-control";
+    let host = cluster.root.to_string_lossy().into_owned();
+
+    let work_cfg = parse_work_config(&json!({
+        "owner": owner,
+        "allowed_projects": ["homelab"],
+        "allowed_modes": ["plan", "review", "implement"],
+        "profiles": {
+            "codex-author": {
+                "backend": "codex",
+                "model": "gpt-5",
+                "resource_profile": "forge-coding-v10",
+                "branch": "feature/codex"
+            }
+        }
+    }))
+    .unwrap();
+
+    runtime
+        .block_on(cluster.grant_worker(
+            owner,
+            "homelab",
+            "codex-author",
+            &["implement"],
+            "forge_coding_worker",
+        ))
+        .unwrap();
+
+    let agent_pg = PgConfig {
+        host: host.clone(),
+        user: "forge_agent".into(),
+        ..PgConfig::new(owner)
+    };
+    let worker_pg = PgConfig {
+        host: host.clone(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new(owner)
+    };
+    let reconciler_pg = PgConfig {
+        host: host.clone(),
+        user: "forge_coding_reconciler".into(),
+        ..PgConfig::new(owner)
+    };
+    let relay_pg = PgConfig {
+        host,
+        user: "forge_event_relay".into(),
+        ..PgConfig::new(owner)
+    };
+
+    let runner = create_work_service(&work_cfg, &agent_pg).unwrap();
+    let kernel_reader = PgKernelStore::new(agent_pg, VisibilityBoundary::Internal);
+    let broker = FakeBroker::default();
+    let kernel_relay = OutboxRelay::new(PgKernelOutbox::new(relay_pg), broker.clone());
+
+    // 1. Submit an `implement` coding task through WorkApiService -> dual-writes orchestrations,
+    //    sub_events (seq=1), artifacts (prompt/criteria), and outbox (`Nats-Msg-Id == receipt_id`).
+    let base_rev = "c885d26dcf16cf59aa7bf14229971d537f5a09c9";
+    let submit_cmd = decode(
+        WorkDestination::Submit,
+        "req-slice2-1",
+        &json!({
+            "kind": "work_submit",
+            "request_id": "req-slice2-1",
+            "project_alias": "homelab",
+            "base_revision": base_rev,
+            "mode": "implement",
+            "agent_profile": "codex-author",
+            "prompt": "Wire Slice 2 dual-write onto PgKernelStore",
+            "acceptance_criteria": "All kernel and legacy rows stay consistent",
+            "idempotency_key": "slice2-submit-1"
+        }),
+    )
+    .unwrap();
+    let (_, submit_resp) = runner
+        .service
+        .dispatch(WorkDestination::Submit, "req-slice2-1", submit_cmd, None)
+        .unwrap();
+    let task_id: Uuid = submit_resp["event"]["task_id"]
+        .as_str()
+        .or_else(|| submit_resp["event"]["task"]["task_id"].as_str())
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    // OutboxRelay drains the FORGE_TASKS wakeup via PgKernelOutbox and prunes the confirmed row.
+    assert_eq!(kernel_relay.run_once(16).unwrap(), 1);
+    assert_eq!(kernel_relay.prune_confirmed(16).unwrap(), 1);
+    {
+        let sent = broker.published.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].kind,
+            DeliveryKind::TaskDispatch {
+                task_id,
+                profile: "codex-author".into(),
+            }
+        );
+    }
+
+    // 2. Worker advertises, claims, renews, checkpoints, appends result, and publishes.
+    let mut worker = WorkerApi::new(PgSession::connect(worker_pg).unwrap());
+    let incarnation = Uuid::new_v4();
+    worker
+        .advertise(
+            "worker-1",
+            incarnation,
+            &[AdvertisedProject {
+                alias: "homelab".into(),
+                base_revision: Some(base_rev.into()),
+            }],
+            &[AdvertisedProfile {
+                alias: "codex-author".into(),
+                backend: "codex".into(),
+                model: "gpt-5".into(),
+                modes: vec!["implement".into()],
+            }],
+            &policy_digest(POLICY_ID).unwrap(),
+        )
+        .unwrap();
+
+    let claim = worker
+        .claim("worker-1", incarnation, &["codex-author".to_string()])
+        .unwrap()
+        .expect("worker must claim submitted task");
+    assert_eq!(claim.task_id, task_id.to_string());
+    assert!(worker.renew(&claim).unwrap());
+    worker
+        .checkpoint(&claim, "Implemented kernel_dual_write hooks")
+        .unwrap();
+    let result_body = "{\"summary\":\"Slice 2 complete\"}";
+    let result_sha = sha256_hex(result_body.as_bytes());
+    worker.append_result(&claim, 0, result_body).unwrap();
+    let stop_proof = StopProof {
+        unit_name: claim.unit_name.clone(),
+        scope_stopped: true,
+        source: "systemd".into(),
+        checked_at: Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true),
+    };
+    let pub_receipt = worker
+        .publish(
+            &claim,
+            "awaiting_review",
+            Some(&ResultManifest {
+                sha256: result_sha,
+                byte_count: result_body.len() as i64,
+                chunk_count: 1,
+            }),
+            Some(json!({
+                "input_tokens": 1800,
+                "output_tokens": 650,
+                "latency_ms": 3100,
+                "model": "gpt-5"
+            })),
+            "Candidate published for review",
+            &stop_proof,
+            None,
+        )
+        .unwrap()
+        .expect("publish receipt");
+    assert_eq!(pub_receipt.status, "awaiting_review");
+
+    // 3. Reconcile stopped attempt, queue child review, claim review, and finish review.
+    let mut reconciler = ReconcilerApi::new(PgSession::connect(reconciler_pg.clone()).unwrap());
+    let rec_lease = reconciler
+        .pending_reconciliations(64)
+        .unwrap()
+        .into_iter()
+        .find(|lease| lease.attempt_id == claim.attempt_id)
+        .expect("pending reconciliation");
+    let rec_receipt_id: Uuid = reconciler
+        .reconcile(&rec_lease, &"e".repeat(64), &stop_proof)
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let review_id_str = worker
+        .queue_review(&claim, rec_receipt_id)
+        .unwrap()
+        .expect("review queued");
+    let review_id: Uuid = review_id_str.parse().unwrap();
+
+    let pub_store = PgPublicationStore::new(reconciler_pg.clone());
+    let review_job = pub_store
+        .review_claim("reconciler-1")
+        .unwrap()
+        .expect("claimed review job");
+    assert_eq!(
+        review_job["review_id"].as_str(),
+        Some(review_id_str.as_str())
+    );
+
+    let rev_store = PgReviewStore::new(DatabaseSessionFactory::new(reconciler_pg));
+    assert!(rev_store.review_renew(&review_job).unwrap());
+    let fin_receipt = rev_store
+        .review_finish(
+            &review_job,
+            &json!({
+                "disposition": "awaiting_review",
+                "cleanup_confirmed": true,
+                "candidate_commit": "1".repeat(40),
+                "gate_manifest_sha256": "2".repeat(64),
+                "summary": "All verification gates passed",
+                "findings": [],
+                "verification": {
+                    "checks_passed": true,
+                    "cleanup_confirmed": true
+                }
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        fin_receipt["review_id"].as_str(),
+        Some(review_id_str.as_str())
+    );
+
+    // 4. Verify parent CodingTask timeline + child PeerReview timeline in forge_kernel!
+    let KernelStoreResponse::Timeline {
+        head: parent_head,
+        events: parent_events,
+    } = kernel_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_id,
+            after_seq: 0,
+        })
+        .unwrap()
+    else {
+        panic!("expected parent Timeline");
+    };
+    assert_eq!(parent_head.lifecycle_kind, LifecycleKind::CodingTask);
+    assert_eq!(parent_head.status, OrchestrationStatus::Blocked);
+    assert_eq!(parent_events.len(), 4);
+    assert_eq!(parent_events[0].node_role, NodeRole::Starting);
+    assert_eq!(parent_events[1].node_kind, "stage.leased");
+    assert_eq!(parent_events[2].node_kind, "stage.checkpoint");
+    assert_eq!(parent_events[3].node_kind, "stage.blocked");
+
+    let KernelStoreResponse::Children(children) = kernel_reader
+        .execute(KernelStoreRequest::ListChildren {
+            parent_correlation_id: task_id,
+        })
+        .unwrap()
+    else {
+        panic!("expected Children");
+    };
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].correlation_id, review_id);
+    assert_eq!(children[0].lifecycle_kind, LifecycleKind::PeerReview);
+    assert_eq!(children[0].status, OrchestrationStatus::Succeeded);
+
+    // 5. Cancel task via WorkApiService and verify kernel transitions atomically to Cancelled.
+    let cancel_cmd = decode(
+        WorkDestination::Cancel,
+        "req-slice2-cancel",
+        &json!({
+            "kind": "work_cancel",
+            "request_id": "req-slice2-cancel",
+            "project_alias": "homelab",
+            "task_id": task_id.to_string(),
+            "expected_revision": pub_receipt.revision,
+            "idempotency_key": "slice2-cancel-1"
+        }),
+    )
+    .unwrap();
+    runner
+        .service
+        .dispatch(
+            WorkDestination::Cancel,
+            "req-slice2-cancel",
+            cancel_cmd,
+            None,
+        )
+        .unwrap();
+
+    let KernelStoreResponse::Timeline {
+        head: cancelled_head,
+        events: final_events,
+    } = kernel_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_id,
+            after_seq: 0,
+        })
+        .unwrap()
+    else {
+        panic!("expected cancelled Timeline");
+    };
+    assert_eq!(cancelled_head.status, OrchestrationStatus::Cancelled);
+    assert_eq!(final_events.last().unwrap().node_role, NodeRole::Terminal);
+}

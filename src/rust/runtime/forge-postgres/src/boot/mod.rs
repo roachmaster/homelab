@@ -89,7 +89,9 @@ mod workspace_grants;
 pub use workspace_grants::{register_workspace_supervisor, GrantFactory};
 
 pub mod kernel_store;
+pub use crate::dao::kernel_outbox::PgKernelOutbox;
 pub use crate::dao::kernel_store::PgKernelStore;
 pub use kernel_store::{
-    register_kernel_store, KernelStoreFactory, KERNEL_STORE_BINDING, KERNEL_STORE_GROUP_ID,
+    register_kernel_outbox, register_kernel_store, KernelOutboxFactory, KernelStoreFactory,
+    KERNEL_OUTBOX_BINDING, KERNEL_OUTBOX_GROUP_ID, KERNEL_STORE_BINDING, KERNEL_STORE_GROUP_ID,
 };
