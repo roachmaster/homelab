@@ -11,31 +11,31 @@ Feature: The main stage proves the composed system in memory
   component involved. A failure on main blocks any release candidate.
 
   Scenario: Contract tests run on main after a merge
-    Given a change has merged into main
+    Given a change can merge into main
     When the main pipeline runs
     Then the contract tests run against the merged tree
     And their result is recorded for that main commit
 
   Scenario: In-memory integration end-to-end tests run on main
-    Given the contract tests pass on main
+    Given the main pipeline can continue after the contract tests pass on main
     When the main pipeline continues
     Then the in-memory integration end-to-end tests run
     And they compose the system over in-memory doubles, not real externals
 
   Scenario: A contract failure on main blocks the release candidate
-    Given a contract test fails on main
+    Given a contract test can fail on main
     When promotion is considered
     Then no release candidate is cut from that main commit
     And the failure is reported at the contract layer
 
   Scenario: An in-memory end-to-end failure on main blocks the release candidate
-    Given an in-memory integration end-to-end test fails on main
+    Given an in-memory integration end-to-end test can fail on main
     When promotion is considered
     Then no release candidate is cut from that main commit
     And the failure is reported at the integration layer
 
   Scenario: The main stage reaches the same verdict on any platform
-    Given the main pipeline runs on a different host platform
+    Given the main pipeline can run on a different host platform
     When the contract and in-memory end-to-end tests complete
     Then the verdict is the same as on the original platform
     And a platform-only failure is treated as a defect, not a deferral
