@@ -1,0 +1,6 @@
+apiVersion: v2
+name: forge-agent-workbench
+description: Interactive K3s workbench seat for Codex and Muse SSH -> kubectl exec sessions inside their persistent workspace PVCs
+type: application
+version: 0.1.0
+appVersion: "1.0"

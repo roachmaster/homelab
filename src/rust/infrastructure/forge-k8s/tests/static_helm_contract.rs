@@ -298,12 +298,20 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         let pod = &deployment["template"]["spec"];
         assert_eq!(pod["automountServiceAccountToken"].as_bool(), Some(false));
         let init = &pod["initContainers"].as_sequence().unwrap();
-        assert_eq!(init.len(), 1);
+        assert_eq!(init.len(), 2);
+        assert_eq!(init[0]["name"], "stage-proxy-tools");
+        assert_eq!(init[0]["command"][0], "/usr/bin/install");
+        assert!(init[0]["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .all(|mount| mount["name"] != "workspace"));
+        assert_eq!(init[1]["name"], "stage-verified-bundle");
         assert_eq!(
-            init[0]["command"][0],
-            "/usr/lib/forge/forge-proxy-bootstrap"
+            init[1]["command"][0],
+            "/run/forge-tools/forge-proxy-bootstrap"
         );
-        let init_workspace: Vec<_> = init[0]["volumeMounts"]
+        let init_workspace: Vec<_> = init[1]["volumeMounts"]
             .as_sequence()
             .unwrap()
             .iter()
@@ -329,7 +337,8 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         );
         assert_eq!(image, shared_image.get_or_insert_with(|| image.to_owned()));
         assert_eq!(init[0]["image"].as_str(), Some(image));
-        for container in [&init[0], run] {
+        assert_eq!(init[1]["image"].as_str(), Some(image));
+        for container in [&init[0], &init[1], run] {
             let env = container["env"].as_sequence().unwrap();
             let assignment = |name: &str| {
                 env.iter().find(|e| e["name"] == name).unwrap()["value"]
@@ -398,10 +407,13 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         assert_eq!(control["securityContext"]["runAsUser"], 994);
         assert_eq!(
             control["command"][0],
-            "/usr/lib/forge/forge-workspace-control"
+            "/run/forge-tools/forge-workspace-control"
         );
         let mounts = control["volumeMounts"].as_sequence().unwrap();
         assert!(mounts.iter().all(|v| v["name"] != "workspace"));
+        assert!(mounts
+            .iter()
+            .any(|v| v["name"] == "tools" && v["readOnly"] == true));
         assert!(mounts
             .iter()
             .any(|v| v["name"] == "database-socket" && v["readOnly"] == true));

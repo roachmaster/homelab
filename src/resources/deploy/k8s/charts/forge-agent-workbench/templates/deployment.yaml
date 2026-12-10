@@ -1,0 +1,90 @@
+{{- include "forge-agent-workbench.validate" . -}}
+{{- $agent := .Values.agent -}}
+{{- $name := printf "forge-%s-workbench" $agent -}}
+{{- $branch := default (printf "feature/%s" $agent) .Values.branch -}}
+{{- $workspaceClaim := default (printf "forge-%s-proxy-smoke-workspace" $agent) .Values.workspaceClaim -}}
+{{- $isMuse := eq $agent "muse" -}}
+{{- $containerSecurity := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
+{{- if $isMuse -}}
+{{- $containerSecurity = dict "allowPrivilegeEscalation" true "privileged" true "readOnlyRootFilesystem" true "seccompProfile" (dict "type" "Unconfined") "appArmorProfile" (dict "type" "Unconfined") "capabilities" (dict "drop" (list "ALL") "add" (list "SYS_ADMIN" "NET_ADMIN")) -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: forge-agent-workbench
+    app.kubernetes.io/instance: {{ $name }}
+    forge.thedevex.com/role: agent-workbench
+    forge.thedevex.com/workbench-agent: {{ $agent }}
+spec:
+  replicas: {{ int (default 1 .Values.replicas) }}
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $name }}
+      forge.thedevex.com/workbench-agent: {{ $agent }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: forge-agent-workbench
+        app.kubernetes.io/instance: {{ $name }}
+        forge.thedevex.com/role: agent-workbench
+        forge.thedevex.com/workbench-agent: {{ $agent }}
+        {{- if .Values.egress.allowJetstream }}
+        forge.thedevex.com/jetstream-client: "true"
+        {{- end }}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: mission-control}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        {{- if $isMuse }}
+        runAsNonRoot: false
+        runAsUser: 0
+        runAsGroup: 0
+        fsGroup: 0
+        {{- else }}
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        {{- end }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: workbench
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/sleep", "infinity"]
+          workingDir: /workspace
+          env:
+            - {name: FORGE_ROLE, value: agent-workbench}
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
+            - {name: HOME, value: /workspace/home}
+            - {name: CARGO_HOME, value: /workspace/home/.cargo}
+            - {name: CARGO_TARGET_DIR, value: /workspace/homelab/src/rust/target}
+            - {name: RUSTUP_HOME, value: /usr/local/rustup}
+            - {name: PATH, value: "/workspace/binaries/active/bin:/distribution/current/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin"}
+          securityContext: {{ $containerSecurity | toJson }}
+          resources: {{ .Values.resources | toJson }}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace/homelab, subPath: homelab}
+            - {name: workspace, mountPath: /workspace/coverage, subPath: coverage}
+            - {name: workspace, mountPath: /workspace/home, subPath: home}
+            - {name: workspace, mountPath: /workspace/binaries, subPath: binaries}
+            {{- if .Values.mountDistribution }}
+            - {name: distribution, mountPath: /distribution, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: workspace
+          persistentVolumeClaim: {claimName: {{ $workspaceClaim | quote }}}
+        {{- if .Values.mountDistribution }}
+        - name: distribution
+          persistentVolumeClaim: {claimName: {{ .Values.distributionClaim | quote }}, readOnly: true}
+        {{- end }}
+        - name: tmp
+          emptyDir: {sizeLimit: {{ default "4Gi" .Values.tmpSizeLimit | quote }}}

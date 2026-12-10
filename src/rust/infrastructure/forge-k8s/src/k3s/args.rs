@@ -250,7 +250,7 @@ pub fn build_k3s_process_request(
                     "--container",
                     "supervisor",
                     "--",
-                    "/usr/lib/forge/forge-workspace-control",
+                    "/run/forge-tools/forge-workspace-control",
                     "--check-writer-admission",
                 ]
                 .into_iter()

@@ -369,12 +369,10 @@ pipeline stage has its own distribution PersistentVolumeClaim, declared in
 (release candidate), and `forge-release-binaries` (release). Promotion
 copies qualified binaries main -> release candidate -> release. The mounted
 claim exposes an atomically published `latest` symlink. Both trusted startup tools
-come from the shared OCI image declared in
-`environments/mission-control/forge-base.yaml`. It admits each binary
-only with its protected main smoke receipt and a matching, root-owned
-`forge-runtime-<role>-<commit>/bin/forge-<role>` release. The common
-`proxyInfrastructure.image` digest currently identifies the earlier base.
-Protected main must publish and select the qualified image before rollout.
+(`forge-proxy-bootstrap` and `forge-workspace-control`) are staged from
+`forge-main-binaries` (`/distribution/current/bin/...`) into an immutable
+Pod-local `emptyDir` (`/run/forge-tools`) before startup, keeping the shared
+`localhost/forge-base:rust-1.97.1-bookworm-v2` OCI image strictly tool-only.
 Each version contains
 `<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy`, `forge-workspace-job`, and
 the vendor CLI named for the agent. The manifest records version, agent, and
@@ -390,14 +388,48 @@ Promote the bootstrap and complete role bundle through the protected release
 workflow before applying these candidate declarations.
 
 The staged agent can request one reconciliation turn through a Pod-local Unix
-socket. The trusted coordinator runs from the digest-pinned image
-at `/usr/lib/forge/forge-workspace-control` and uses the same peer-authenticated
+socket. The trusted coordinator executes its Pod-local staged binary at
+`/run/forge-tools/forge-workspace-control` and uses the same peer-authenticated
 K3s PostgreSQL socket as the other Mission Control services. The coordinator
 has no checkout mount. Only this helper mounts the database socket and its
 per-agent JetStream credential. NetworkPolicy allows the Pod to reach the private
 NATS service on TCP 4222 and cluster DNS. The vendor process shares that network
 namespace and receives neither credential. Pending orders retain their writer until a trusted Job controller
 records both Kubernetes UIDs and the final Pod observation.
+
+### Interactive agent workbenches (Codex & Muse)
+
+While all four agents (`agy`, `codex`, `grok`, `muse`) execute automated work in
+isolated headless K3s Jobs, interactive assistants arriving over SSH (`codex`
+and `muse`) must never run builds or git trees in host-side clones on Mission
+Control. The `forge-agent-workbench` chart and its tracked declarations
+(`environments/mission-control/forge-codex-workbench.yaml` and
+`environments/mission-control/forge-muse-workbench.yaml`) run persistent single-seat
+Deployments (`forge-codex-workbench` and `forge-muse-workbench`) in `cicd` on
+`localhost/forge-base:rust-1.97.1-bookworm-v2`:
+
+- Each workbench mounts its own `64Gi` `forge-<agent>-proxy-smoke-workspace` PVC
+  subpaths (`/workspace/homelab`, `/workspace/coverage`, `/workspace/home`,
+  `/workspace/binaries`) plus read-only `forge-main-binaries` at `/distribution`,
+  with `CARGO_TARGET_DIR=/workspace/homelab/src/rust/target` enforced under the
+  hourly `forge-cargo-target-gc` reaper ceiling.
+- UID and sandbox parity match headless writer Jobs: `codex` runs non-root as
+  `1000:1000` with all Linux capabilities dropped, while `muse` runs `0:0` with
+  Muse's `bwrap`-compatible container profile.
+- `ValidatingAdmissionPolicy` (`forge-<agent>-workspace-pods`) explicitly admits
+  ReplicaSet-owned `forge-<agent>-workbench-*` Pods only for
+  `proxyInfrastructure.interactiveAgents` (`codex` and `muse`), keeping `agy`
+  and `grok` strictly headless-Job-only.
+
+```sh
+helm upgrade --install forge-muse-workbench src/resources/deploy/k8s/charts/forge-agent-workbench \
+  -n cicd -f src/resources/deploy/k8s/environments/mission-control/forge-muse-workbench.yaml
+helm upgrade --install forge-codex-workbench src/resources/deploy/k8s/charts/forge-agent-workbench \
+  -n cicd -f src/resources/deploy/k8s/environments/mission-control/forge-codex-workbench.yaml
+
+kubectl exec -n cicd deploy/forge-muse-workbench -c workbench -- /usr/bin/env
+kubectl exec -n cicd deploy/forge-codex-workbench -c workbench -- /usr/bin/env
+```
 
 ### Agent coverage jobs
 

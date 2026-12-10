@@ -1,0 +1,8 @@
+# Mission Control declarative interactive workbench seat for Codex SSH -> kubectl exec
+# work inside Codex's isolated 64Gi forge-codex-proxy-smoke-workspace PVC (uid 1000).
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
+agent: codex
+branch: feature/codex
+workspaceClaim: forge-codex-proxy-smoke-workspace
+distributionClaim: forge-main-binaries
+mountDistribution: true

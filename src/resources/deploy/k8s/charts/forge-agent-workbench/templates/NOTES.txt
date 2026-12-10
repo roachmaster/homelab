@@ -1,0 +1,6 @@
+Forge interactive workbench deployed: {{ .Release.Name }} (namespace {{ .Release.Namespace }})
+Agent: {{ .Values.agent }} ({{ default (printf "feature/%s" .Values.agent) .Values.branch }})
+Workspace PVC: {{ default (printf "forge-%s-proxy-smoke-workspace" .Values.agent) .Values.workspaceClaim }}
+
+Enter the isolated K3s workbench seat instead of working in host-side clones:
+  kubectl exec -n {{ .Release.Namespace }} deploy/{{ .Release.Name }} -c workbench -- /usr/bin/env

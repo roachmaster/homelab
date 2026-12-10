@@ -106,6 +106,8 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
         "forge-agy-coverage.yaml",
         "forge-codex-coverage.yaml",
         "forge-grok-coverage.yaml",
+        "forge-codex-workbench.yaml",
+        "forge-muse-workbench.yaml",
     ] {
         let env_raw = fs::read_to_string(env_dir.join(env_file)).unwrap();
         let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(&env_raw).unwrap();
@@ -179,6 +181,18 @@ fn helm_renders_tag_identified_mission_control_declarations_and_rejects_latest()
             "cicd",
             "forge-runtime",
             "forge-workspace-supervisor.yaml",
+        ),
+        (
+            "forge-codex-workbench",
+            "cicd",
+            "forge-agent-workbench",
+            "forge-codex-workbench.yaml",
+        ),
+        (
+            "forge-muse-workbench",
+            "cicd",
+            "forge-agent-workbench",
+            "forge-muse-workbench.yaml",
         ),
     ] {
         let out = render

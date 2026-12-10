@@ -1,0 +1,29 @@
+# Shared base image and defaults for an interactive Codex or Muse workbench seat.
+# Only codex and muse are eligible for interactive SSH -> kubectl exec seats;
+# agy and grok remain strictly headless-Job-only.
+image: localhost/forge-base:rust-1.97.1-bookworm-v2
+agent: ""
+branch: ""
+workspaceClaim: ""
+distributionClaim: forge-main-binaries
+mountDistribution: true
+replicas: 1
+tmpSizeLimit: 4Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "4"
+    memory: 8Gi
+
+egress:
+  allowJetstream: true
+  allowPublicGit: true
+  blockedCidrs:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10

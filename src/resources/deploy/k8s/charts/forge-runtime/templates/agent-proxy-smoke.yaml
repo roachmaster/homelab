@@ -11,6 +11,8 @@
 {{- fail "use the agent's dedicated cicd release and shared proxy infrastructure" -}}
 {{- end -}}
 {{- include "forge-runtime.validateBaseImage" (default "" $infra.image) -}}
+{{- $bootstrapSubPath := include "forge-runtime.proxyBootstrapSubPath" . -}}
+{{- $controlSubPath := include "forge-runtime.workspaceControlSubPath" . -}}
 {{- $security := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -74,10 +76,30 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile: {type: RuntimeDefault}
       initContainers:
+        - name: stage-proxy-tools
+          image: {{ $infra.image | quote }}
+          imagePullPolicy: Never
+          command:
+            - /usr/bin/install
+            - -m
+            - "0555"
+            - {{ printf "/distribution/%s" $bootstrapSubPath | quote }}
+            - {{ printf "/distribution/%s" $controlSubPath | quote }}
+            - /run/forge-tools
+          env:
+            - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+            - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
+          securityContext: {{ $security | toJson }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          volumeMounts:
+            - {name: distribution, mountPath: /distribution, readOnly: true}
+            - {name: tools, mountPath: /run/forge-tools}
         - name: stage-verified-bundle
           image: {{ $infra.image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/lib/forge/forge-proxy-bootstrap"]
+          command: ["/run/forge-tools/forge-proxy-bootstrap"]
           env:
             - {name: FORGE_AGENT, value: {{ $agent | quote }}}
             - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
@@ -89,13 +111,14 @@ spec:
             - {name: workspace, mountPath: /workspace/binaries, subPath: binaries}
             - {name: selection, mountPath: /run/forge-version}
             - {name: distribution, mountPath: /distribution, readOnly: true}
+            - {name: tools, mountPath: /run/forge-tools, readOnly: true}
       containers:
         - name: workspace-control
           image: {{ $infra.image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/lib/forge/forge-workspace-control"]
+          command: ["/run/forge-tools/forge-workspace-control"]
           readinessProbe:
-            exec: {command: ["/usr/lib/forge/forge-workspace-control", "--ready"]}
+            exec: {command: ["/run/forge-tools/forge-workspace-control", "--ready"]}
             periodSeconds: 5
             timeoutSeconds: 2
             failureThreshold: 3
@@ -108,6 +131,7 @@ spec:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 250m, memory: 128Mi}
           volumeMounts:
+            - {name: tools, mountPath: /run/forge-tools, readOnly: true}
             - {name: workspace-broker, mountPath: /run/forge-workspace-nats, readOnly: true}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
             - {name: coordination, mountPath: /run/forge-coordinator}
@@ -146,6 +170,8 @@ spec:
           emptyDir: {sizeLimit: 1Mi}
         - name: selection
           emptyDir: {sizeLimit: 1Mi}
+        - name: tools
+          emptyDir: {sizeLimit: 64Mi}
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
-{{- end }}
+{{- end -}}

@@ -29,16 +29,34 @@ securityContext:
   fsGroupChangePolicy: OnRootMismatch
   seccompProfile: {type: RuntimeDefault}
 initContainers:
+  - name: stage-writer-tools
+    image: {{ .image | quote }}
+    imagePullPolicy: Never
+    command:
+      - /usr/bin/install
+      - -m
+      - "0555"
+      - {{ printf "/distribution/%s" .bootstrapSubPath | quote }}
+      - /run/forge-tools/forge-proxy-bootstrap
+    env:
+      - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+      - {name: FORGE_AGENT_BRANCH, value: {{ printf "feature/%s" $agent | quote }}}
+    securityContext: {{ $security | toJson }}
+    resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 200m, memory: 128Mi}}
+    volumeMounts:
+      - {name: distribution, mountPath: /distribution, readOnly: true}
+      - {name: tools, mountPath: /run/forge-tools}
   - name: verify-writer
     image: {{ .image | quote }}
     imagePullPolicy: Never
-    command: ["/usr/lib/forge/forge-proxy-bootstrap", "--writer"]
+    command: ["/run/forge-tools/forge-proxy-bootstrap", "--writer"]
     env:
       - {name: FORGE_AGENT, value: {{ $agent | quote }}}
       - {name: FORGE_AGENT_BRANCH, value: {{ printf "feature/%s" $agent | quote }}}
     securityContext: {{ $security | toJson }}
     resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {cpu: "1", memory: 256Mi}}
     volumeMounts:
+      - {name: tools, mountPath: /run/forge-tools, readOnly: true}
       - {name: distribution, mountPath: /distribution, readOnly: true}
       - {name: workspace, mountPath: /workspace/binaries, subPath: binaries, readOnly: true}
       - {name: executable, mountPath: /run/forge-version}
@@ -75,6 +93,7 @@ volumes:
   - {name: projected, configMap: {name: {{ printf "forge-%s-writer-grant" $agent | quote }}}}
   - {name: git-reader, secret: {secretName: forge-workspace-git-reader, items: [{key: netrc, path: .netrc}], defaultMode: 0444}}
   - {name: grant, emptyDir: {sizeLimit: 2Mi}}
+  - {name: tools, emptyDir: {sizeLimit: 64Mi}}
   - {name: tmp, emptyDir: {sizeLimit: 64Mi}}
   - {name: executable, emptyDir: {sizeLimit: 128Mi}}
 {{- end -}}
