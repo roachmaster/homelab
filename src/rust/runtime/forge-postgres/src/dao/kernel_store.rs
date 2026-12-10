@@ -140,18 +140,18 @@ impl PgKernelStore {
                 }
             }
             KernelStoreRequest::Transition {
-                command, wakeup, ..
+                command,
+                wakeup: Some(w),
+                ..
             } => {
-                if let Some(w) = wakeup {
-                    forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
-                }
+                forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
             }
-            KernelStoreRequest::RenewLease { lease_ttl_secs, .. } => {
-                if !(1..=86_400).contains(lease_ttl_secs) {
-                    return Err(KernelError::Validation(
-                        "lease_ttl_secs must be between 1 and 86400 seconds".into(),
-                    ));
-                }
+            KernelStoreRequest::RenewLease { lease_ttl_secs, .. }
+                if !(1..=86_400).contains(lease_ttl_secs) =>
+            {
+                return Err(KernelError::Validation(
+                    "lease_ttl_secs must be between 1 and 86400 seconds".into(),
+                ));
             }
             KernelStoreRequest::ReserveOutbox {
                 limit, now_unix_ms, ..
@@ -166,12 +166,12 @@ impl PgKernelStore {
             KernelStoreRequest::ConfirmOutbox { now_unix_ms, .. } => {
                 ms_to_utc(*now_unix_ms)?;
             }
-            KernelStoreRequest::PruneOutbox { limit } => {
-                if !(1..=MAX_OUTBOX_BATCH).contains(limit) {
-                    return Err(KernelError::Validation(format!(
-                        "outbox prune limit must be 1..={MAX_OUTBOX_BATCH}"
-                    )));
-                }
+            KernelStoreRequest::PruneOutbox { limit }
+                if !(1..=MAX_OUTBOX_BATCH).contains(limit) =>
+            {
+                return Err(KernelError::Validation(format!(
+                    "outbox prune limit must be 1..={MAX_OUTBOX_BATCH}"
+                )));
             }
             _ => {}
         }
