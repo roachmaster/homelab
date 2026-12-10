@@ -164,14 +164,14 @@ mod tests {
         ]);
 
         // Pending: set_config + UPDATE ... RETURNING
-        tx.push(Ok(StatementResult::Count(1)));
+        tx.push(Ok(StatementResult::Affected(1)));
         tx.push(Ok(StatementResult::Rows(vec![row])));
         // Confirm: set_config + UPDATE ... confirmed_at
-        tx.push(Ok(StatementResult::Count(1)));
-        tx.push(Ok(StatementResult::Count(1)));
+        tx.push(Ok(StatementResult::Affected(1)));
+        tx.push(Ok(StatementResult::Affected(1)));
         // Prune: set_config + DELETE ...
-        tx.push(Ok(StatementResult::Count(1)));
-        tx.push(Ok(StatementResult::Count(1)));
+        tx.push(Ok(StatementResult::Affected(1)));
+        tx.push(Ok(StatementResult::Affected(1)));
 
         let outbox = PgKernelOutbox::with_session_and_clock(
             "mission-control",

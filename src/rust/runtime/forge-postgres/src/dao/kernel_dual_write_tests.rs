@@ -123,13 +123,13 @@ fn execute_in_tx_commits_legacy_and_kernel_writes_or_rolls_back_both_on_conflict
     let ts = Utc::now();
 
     // Transaction 1: legacy INSERT + execute_in_tx(Start) commits atomically.
-    client.push(Ok(StatementResult::Count(1))); // legacy coding_tasks insert
-    client.push(Ok(StatementResult::Count(1))); // set_config RLS
+    client.push(Ok(StatementResult::Affected(1))); // legacy coding_tasks insert
+    client.push(Ok(StatementResult::Affected(1))); // set_config RLS
     client.push(Ok(StatementResult::Rows(vec![]))); // load_head_tx -> None
-    client.push(Ok(StatementResult::Count(1))); // insert_artifact_tx
-    client.push(Ok(StatementResult::Count(1))); // insert orchestrations
-    client.push(Ok(StatementResult::Count(1))); // insert sub_events
-    client.push(Ok(StatementResult::Count(1))); // insert outbox
+    client.push(Ok(StatementResult::Affected(1))); // insert_artifact_tx
+    client.push(Ok(StatementResult::Affected(1))); // insert orchestrations
+    client.push(Ok(StatementResult::Affected(1))); // insert sub_events
+    client.push(Ok(StatementResult::Affected(1))); // insert outbox
 
     let (start_cmd, start_art, start_wakeup) = build_coding_start(CodingStartSpec {
         task_id,
@@ -179,8 +179,8 @@ fn execute_in_tx_commits_legacy_and_kernel_writes_or_rolls_back_both_on_conflict
     // Transaction 2: kernel ClaimById conflict rolls back both legacy and kernel writes.
     let active_tok = Uuid::new_v4();
     let future_exp = ts + chrono::Duration::seconds(300);
-    client.push(Ok(StatementResult::Count(1))); // legacy claim
-    client.push(Ok(StatementResult::Count(1))); // set_config RLS
+    client.push(Ok(StatementResult::Affected(1))); // legacy claim
+    client.push(Ok(StatementResult::Affected(1))); // set_config RLS
     client.push(Ok(StatementResult::Rows(vec![head_row(
         task_id,
         "leased",
@@ -211,7 +211,7 @@ fn execute_in_tx_commits_legacy_and_kernel_writes_or_rolls_back_both_on_conflict
                     spec,
                 },
             ) {
-                Err(KernelError::Conflict(msg)) => Err(AdapterError::OutcomeConflict(msg)),
+                Err(KernelError::Conflict(msg)) => Err::<(), _>(AdapterError::OutcomeConflict(msg)),
                 other => panic!("expected Conflict, got {other:?}"),
             }
         },

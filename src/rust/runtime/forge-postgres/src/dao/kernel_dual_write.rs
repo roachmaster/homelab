@@ -381,11 +381,12 @@ pub(crate) fn on_review_decide(
         return Ok(());
     }
     let ts = now_ms();
-    let profile = if request.agent_profile.trim().is_empty() {
-        "codex"
-    } else {
-        request.agent_profile.as_str()
-    };
+    let profile = request
+        .agent_profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("codex");
     let head = ensure_coding_head_tx(
         tx,
         SeedSpec {

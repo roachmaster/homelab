@@ -154,15 +154,8 @@ impl PgKernelStore {
         Ok(())
     }
 
-    /// Execute one ACID SQL transaction, rolling back on any `KernelError` or `AdapterError`.
-    fn run_tx<T>(
-        &self,
-        body: impl FnOnce(&mut Tx<'_, '_>) -> Result<T, KernelError>,
-    ) -> Result<T, KernelError> {
-        self.run_tx_with_mode(TransactionMode::Default, body)
-    }
-
-    /// Execute one ACID SQL transaction under an explicit isolation `mode`.
+    /// Execute one ACID SQL transaction under an explicit isolation `mode`,
+    /// rolling back on any `KernelError` or `AdapterError`.
     fn run_tx_with_mode<T>(
         &self,
         mode: TransactionMode,
