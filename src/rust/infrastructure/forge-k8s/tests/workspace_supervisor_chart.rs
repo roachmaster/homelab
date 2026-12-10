@@ -68,10 +68,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         assert_eq!(spec["initContainers"][0]["command"][0], "/usr/bin/install");
         assert_eq!(
             spec["initContainers"][1]["command"],
-            serde_json::json!([
-                "/run/forge-tools/forge-proxy-bootstrap",
-                "--writer"
-            ])
+            serde_json::json!(["/run/forge-tools/forge-proxy-bootstrap", "--writer"])
         );
         assert_eq!(spec["initContainers"][2]["command"][1], "--await-grant");
         assert_eq!(
@@ -140,9 +137,6 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
     );
     assert_eq!(
         sup_pod["containers"][0]["command"],
-        serde_json::json!([
-            "/run/forge-tools/forge-workspace-control",
-            "--supervise"
-        ])
+        serde_json::json!(["/run/forge-tools/forge-workspace-control", "--supervise"])
     );
 }

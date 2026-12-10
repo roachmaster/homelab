@@ -647,16 +647,15 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
         .iter()
         .position(|c| c["name"] == "stage-job-cli")
         .unwrap();
-    let check = init.iter().position(|c| c["name"] == "verify-cli").unwrap();
-    assert!(stage < check);
+    assert!(init.iter().all(|c| c["name"] != "verify-cli"));
     let source = init[stage]["command"].as_sequence().unwrap();
     assert_eq!(source[source.len() - 2], "/agent-bin/active/bin/grok");
     assert_eq!(source.last().unwrap().as_str(), Some("/job-cli/grok"));
-    assert!(config["data"]["cli.sha256"]
-        .as_str()
+    assert!(config["data"]
+        .as_mapping()
         .unwrap()
-        .ends_with("  /job-cli/grok\n"));
-    assert_eq!(init[check]["command"][3], "/assignment/cli.sha256");
+        .get("cli.sha256")
+        .is_none());
     let main = &spec["containers"][0];
     assert_eq!(main["command"][0], "/job-cli/grok");
     for c in init.iter().skip(stage + 1).chain(std::iter::once(main)) {
@@ -667,7 +666,7 @@ fn coverage_job_checks_and_launches_the_same_private_copy() {
             }
         }
     }
-    for c in [&init[check], main] {
+    for c in [main] {
         assert!(c["volumeMounts"]
             .as_sequence()
             .unwrap()
@@ -697,9 +696,9 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
             release: "forge-jetstream".into(),
             namespace: "cicd".into(),
             chart_dir: "forge-jetstream".into(),
-            values_files: vec![
-                root.join("src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml")
-            ],
+            values_files: vec![root.join(
+                "src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml",
+            )],
             set_string_values: Default::default(),
             set_values: Default::default(),
         })

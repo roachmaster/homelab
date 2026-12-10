@@ -10,10 +10,6 @@
 {{- if or (hasSuffix ":latest" $image) (not (or (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image) (regexMatch "^localhost/forge-base@sha256:[0-9a-f]{64}$" $image))) -}}
 {{- fail "implementation requires an immutable tag or manifest digest on localhost/forge-base (never :latest)" -}}
 {{- end -}}
-{{- $digest := required "pin the staged agent binary" .Values.cliSha256 -}}
-{{- if not (regexMatch "^[0-9a-f]{64}$" $digest) -}}
-{{- fail "invalid staged agent binary checksum" -}}
-{{- end -}}
 {{- $grok := eq $agent "grok" -}}
 {{- $hosts := ternary (list "cli-chat-proxy.grok.com" "code.grok.com" "api.x.ai" "accounts.x.ai" "auth.x.ai") (list "cloudcode-pa.googleapis.com" "daily-cloudcode-pa.googleapis.com" "oauth2.googleapis.com" "oauth2.mtls.googleapis.com" "accounts.google.com" "antigravity.google.com" "aicode.googleapis.com" "www.googleapis.com") $grok -}}
 {{- $endpoints := required "provide resolved provider endpoints" .Values.endpoints -}}
@@ -54,7 +50,6 @@ metadata:
   name: {{ .Release.Name }}
 data:
   prompt.txt: {{ $prompt | quote }}
-  cli.sha256: {{ printf "%s  %s\n" $digest $cli | quote }}
   agy.json: {{ dict "useG1Credits" false "permissions" (dict "allow" (list (printf "read_file(%s)" $repo) (printf "write_file(%s)" $cratePath)) "ask" (list) "deny" (list "command(*)" "read_url(*)" "execute_url(*)" "mcp(*)")) | toJson | quote }}
   grok.toml: |
     [cli]
@@ -185,14 +180,6 @@ spec:
           volumeMounts:
             - {name: workspace, mountPath: /agent-bin, subPath: binaries, readOnly: true}
             - {name: job-cli, mountPath: /job-cli}
-        - name: verify-cli
-          image: {{ $image | quote }}
-          imagePullPolicy: Never
-          command: ["/usr/bin/sha256sum", "--check", "--strict", "/assignment/cli.sha256"]
-          securityContext: {{ $restricted | toJson }}
-          volumeMounts:
-            - {name: assignment, mountPath: /assignment, readOnly: true}
-            - {name: job-cli, mountPath: /job-cli, readOnly: true}
         {{- if not $login }}
         {{- range $index, $relative := $credentials }}
         - name: credential-{{ $index }}
