@@ -1,6 +1,9 @@
 //! Single-transaction ACID dual-write bridges from worker & review paths onto `PgKernelStore`.
 
-use super::kernel_dual_write::{ensure_coding_head_tx, now_ms, SeedSpec};
+use super::kernel_dual_write::{
+    ensure_coding_head_tx, is_external_resource_profile, now_ms, recipe_visibility_evidence,
+    SeedSpec,
+};
 use super::kernel_store::PgKernelStore;
 use super::worker::{Claim, PublishReceipt};
 use crate::error::AdapterError;
@@ -17,53 +20,36 @@ use forge_work::kernel::{
 use serde_json::Value;
 use uuid::Uuid;
 
-fn is_external_resource_profile(resource_profile: &str) -> bool {
-    forge_work::pinned_recipe::external_policy(resource_profile).is_some()
-        || resource_profile.starts_with("forge-external-")
+fn claim_visibility_evidence(claim: &Claim) -> Option<VisibilityBoundary> {
+    recipe_visibility_evidence(&claim.recipe)
 }
 
-fn claim_visibility_boundary(claim: &Claim) -> VisibilityBoundary {
-    let is_external = claim
-        .recipe
-        .get("model")
-        .and_then(Value::as_str)
-        .is_some_and(|m| m == "external-runner")
-        || claim
-            .recipe
-            .get("resource_profile")
-            .and_then(Value::as_str)
-            .is_some_and(is_external_resource_profile);
-    if is_external {
-        VisibilityBoundary::External
-    } else {
-        VisibilityBoundary::Internal
+fn review_job_visibility_evidence(job: &Value) -> Option<VisibilityBoundary> {
+    if let Some(boundary) = job.get("visibility_boundary").and_then(Value::as_str) {
+        if boundary == "external" {
+            return Some(VisibilityBoundary::External);
+        }
+        if boundary == "internal" {
+            return Some(VisibilityBoundary::Internal);
+        }
     }
-}
-
-fn review_job_visibility_boundary(job: &Value) -> VisibilityBoundary {
-    let explicit_external = job
-        .get("visibility_boundary")
-        .and_then(Value::as_str)
-        .is_some_and(|b| b == "external");
-    let recipe_external = job.get("pinned_recipe").is_some_and(|recipe| {
-        recipe
-            .get("model")
-            .and_then(Value::as_str)
-            .is_some_and(|m| m == "external-runner")
-            || recipe
-                .get("resource_profile")
-                .and_then(Value::as_str)
-                .is_some_and(is_external_resource_profile)
-    });
-    let top_resource_external = job
+    if let Some(recipe) = job.get("pinned_recipe") {
+        if let Some(boundary) = recipe_visibility_evidence(recipe) {
+            return Some(boundary);
+        }
+    }
+    if let Some(rp) = job
         .get("resource_profile")
         .and_then(Value::as_str)
-        .is_some_and(is_external_resource_profile);
-    if explicit_external || recipe_external || top_resource_external {
-        VisibilityBoundary::External
-    } else {
-        VisibilityBoundary::Internal
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(if is_external_resource_profile(rp) {
+            VisibilityBoundary::External
+        } else {
+            VisibilityBoundary::Internal
+        });
     }
+    None
 }
 
 fn parse_rfc3339_ms(raw: &str) -> Option<i64> {
@@ -129,7 +115,7 @@ fn ensure_coding_leased_tx(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_boundary(claim),
+            visibility_boundary: claim_visibility_evidence(claim),
         },
         now_unix_ms,
     )?;
@@ -477,7 +463,7 @@ pub(crate) fn on_worker_stop(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_boundary(claim),
+            visibility_boundary: claim_visibility_evidence(claim),
         },
         ts,
     )
@@ -534,7 +520,7 @@ pub(crate) fn on_worker_queue_review(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_boundary(claim),
+            visibility_boundary: claim_visibility_evidence(claim),
         },
         ts,
     )
@@ -583,7 +569,7 @@ fn ensure_review_head_tx(
     base_revision: Option<&str>,
     attempt_id: Option<Uuid>,
     actor_id: &str,
-    parent_boundary: VisibilityBoundary,
+    parent_boundary: Option<VisibilityBoundary>,
     now_unix_ms: i64,
 ) -> Result<OrchestrationHead, KernelError> {
     let parent = ensure_coding_head_tx(
@@ -600,9 +586,15 @@ fn ensure_review_head_tx(
         },
         now_unix_ms,
     )?;
-    if let Some(existing) =
+    if let Some(mut existing) =
         PgKernelStore::load_head_in_tx(tx, owner_id, VisibilityBoundary::Internal, review_id, true)?
     {
+        if existing.visibility_boundary == VisibilityBoundary::Internal
+            && parent.visibility_boundary == VisibilityBoundary::External
+        {
+            PgKernelStore::promote_boundary_to_external_in_tx(tx, owner_id, review_id)?;
+            existing.visibility_boundary = VisibilityBoundary::External;
+        }
         return Ok(existing);
     }
     let sub_id = Uuid::new_v5(
@@ -687,7 +679,7 @@ pub(crate) fn on_review_claim(
         base_rev,
         attempt_id,
         worker_id,
-        review_job_visibility_boundary(job),
+        review_job_visibility_evidence(job),
         ts,
     )
     .map_err(to_adapter_err)?;
@@ -880,7 +872,7 @@ pub(crate) fn on_review_finish(
         base_rev,
         attempt_id,
         "reconciler",
-        review_job_visibility_boundary(job),
+        review_job_visibility_evidence(job),
         ts,
     )
     .map_err(to_adapter_err)?;

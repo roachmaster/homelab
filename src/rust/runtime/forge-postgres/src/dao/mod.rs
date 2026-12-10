@@ -36,12 +36,15 @@ pub mod branch;
 pub mod jetstream_outbox;
 pub(crate) mod kernel_dual_write;
 #[cfg(test)]
+mod kernel_dual_write_confirm_tests;
+#[cfg(test)]
 mod kernel_dual_write_tests;
 pub(crate) mod kernel_dual_write_worker;
 pub mod kernel_outbox;
 #[cfg(test)]
 mod kernel_slice2_regression_tests;
 pub mod kernel_store;
+mod kernel_store_mirror;
 pub(crate) mod kernel_store_rows;
 #[cfg(test)]
 mod kernel_store_tests;
