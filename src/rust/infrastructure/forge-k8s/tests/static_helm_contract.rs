@@ -697,9 +697,9 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
             release: "forge-jetstream".into(),
             namespace: "cicd".into(),
             chart_dir: "forge-jetstream".into(),
-            values_files: vec![
-                root.join("src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml")
-            ],
+            values_files: vec![root.join(
+                "src/resources/deploy/k8s/environments/mission-control/forge-jetstream.yaml",
+            )],
             set_string_values: Default::default(),
             set_values: Default::default(),
         })

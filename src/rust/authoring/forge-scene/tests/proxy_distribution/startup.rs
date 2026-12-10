@@ -217,15 +217,11 @@ fn a_replacement_bootstraps_from_the_same_assigned_checkout_and_cache() {
                             .iter()
                             .any(|c| {
                                 c["name"] == "stage-verified-bundle"
-                                    && c["volumeMounts"]
-                                        .as_sequence()
-                                        .unwrap()
-                                        .iter()
-                                        .any(|v| {
-                                            v["name"] == "workspace"
-                                                && v["subPath"] == "binaries"
-                                                && v["mountPath"] == "/workspace/binaries"
-                                        })
+                                    && c["volumeMounts"].as_sequence().unwrap().iter().any(|v| {
+                                        v["name"] == "workspace"
+                                            && v["subPath"] == "binaries"
+                                            && v["mountPath"] == "/workspace/binaries"
+                                    })
                             }),
                     "assigned proxy/initializer do not share the retained claim",
                 )?;
