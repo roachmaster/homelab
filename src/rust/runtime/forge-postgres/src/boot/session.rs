@@ -65,11 +65,10 @@ impl Factory<DatabaseSession> for DatabaseSessionFactory {
     type Error = AdapterError;
 
     fn create(&self) -> Result<DatabaseSession, AdapterError> {
-        Ok(DatabaseSession::new(
-            self.config.clone(),
-            self.provider.acquire()?,
+        Ok(
+            DatabaseSession::new(self.config.clone(), self.provider.acquire()?)
+                .with_kernel_dual_write(self.kernel_dual_write),
         )
-        .with_kernel_dual_write(self.kernel_dual_write))
     }
 }
 

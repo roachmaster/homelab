@@ -71,13 +71,8 @@ pub fn register_kernel_store(
         config,
         visibility_boundary,
     };
-    PreparedGroup::new(
-        KERNEL_STORE_GROUP_ID,
-        &[KERNEL_STORE_BINDING],
-        &[],
-        factory,
-    )
-    .map_err(Into::into)
+    PreparedGroup::new(KERNEL_STORE_GROUP_ID, &[KERNEL_STORE_BINDING], &[], factory)
+        .map_err(Into::into)
 }
 
 /// Stage `KernelOutboxFactory` in a `PreparedGroup` after validating `PgConfig` (zero I/O).
@@ -137,7 +132,11 @@ mod tests {
             }
         );
 
-        let frozen = conflict.into_parts().0.freeze().expect("registry preserved");
+        let frozen = conflict
+            .into_parts()
+            .0
+            .freeze()
+            .expect("registry preserved");
         let (((), store_factory), outbox_factory) = frozen.into_factories();
         let singleton = Singleton::new(store_factory.create().unwrap());
         let store = singleton.acquire().unwrap();
