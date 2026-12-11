@@ -1,0 +1,150 @@
+{{- if eq .Values.role "release-orchestrator" }}
+{{- if or (ne .Release.Namespace "cicd") (ne .Release.Name "forge-release-orchestrator") }}
+{{- fail "forge-release-orchestrator is the sole Deployment restart principal and belongs in cicd" }}
+{{- end }}
+{{- include "forge-runtime.validateBaseImage" (default "" .Values.image) }}
+{{- $orch := .Values.orchestrator | default dict }}
+{{- $owned := .Values.ownedRelease | default dict }}
+{{- $services := $owned.services | default dict }}
+{{- $binary := default "current/bin/forge-release-orchestrator" $orch.binarySubPath }}
+{{- if or (hasPrefix "/" $binary) (contains ".." $binary) (ne (base $binary) "forge-release-orchestrator") }}
+{{- fail "orchestrator.binarySubPath must be a clean relative path ending in forge-release-orchestrator" }}
+{{- end }}
+{{- if not (hasPrefix "nats://" (default "" $orch.natsUrl)) }}
+{{- fail "orchestrator.natsUrl must use the nats scheme" }}
+{{- end }}
+{{- $claim := required "configure the release binary claim" (default $owned.globalBinariesClaim $orch.distributionClaim) }}
+{{- $hostRoot := default "/var/lib/forge-release/owned" $orch.ownedHostRoot }}
+{{- if or (not (hasPrefix "/" $hostRoot)) (contains ".." $hostRoot) (contains "/opt/homelab-forge/releases" $hostRoot) }}
+{{- fail "orchestrator.ownedHostRoot must be an absolute owned-slice directory outside the legacy release tree" }}
+{{- end }}
+{{- $namespaces := list }}
+{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+{{- $svc := required (printf "ownedRelease.services.%s is required" $role) (get $services $role) }}
+{{- $namespaces = append $namespaces $svc.namespace }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: forge-release-orchestrator
+  namespace: cicd
+  labels:
+    forge.thedevex.com/role: release-orchestrator
+automountServiceAccountToken: true
+{{- range $ns := $namespaces | uniq }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: forge-release-orchestrator
+  namespace: {{ $ns | quote }}
+  labels:
+    forge.thedevex.com/role: release-orchestrator
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "patch", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: forge-release-orchestrator
+  namespace: {{ $ns | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: forge-release-orchestrator
+    namespace: cicd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: forge-release-orchestrator
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge-release-orchestrator
+  namespace: cicd
+  labels:
+    app.kubernetes.io/name: forge-release-orchestrator
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: forge-release-orchestrator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: forge-release-orchestrator
+        forge.thedevex.com/role: release-orchestrator
+    spec:
+      serviceAccountName: forge-release-orchestrator
+      automountServiceAccountToken: true
+      nodeSelector: {kubernetes.io/hostname: mission-control}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10082
+        runAsGroup: 10082
+        fsGroup: 10082
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: stage-orchestrator
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0555", {{ printf "/global-release/latest/bin/%s" (base $binary) | quote }}, "/run/forge-orchestrator/forge-release-orchestrator"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: global-release, mountPath: /global-release, readOnly: true}
+            - {name: orchestrator-bin, mountPath: /run/forge-orchestrator}
+      containers:
+        - name: orchestrator
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/run/forge-orchestrator/forge-release-orchestrator"]
+          env:
+            - {name: FORGE_ORCHESTRATOR_NATS_URL, value: {{ $orch.natsUrl | quote }}}
+            - {name: FORGE_ORCHESTRATOR_NATS_CREDS_DIR, value: "/run/forge-orchestrator-nats"}
+            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+            - name: {{ printf "FORGE_OWNED_ROOT_%s" (upper (replace "-" "_" $role)) }}
+              value: {{ printf "/owned/%s" $role | quote }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 250m, memory: 128Mi, ephemeral-storage: 64Mi}
+          volumeMounts:
+            - {name: orchestrator-bin, mountPath: /run/forge-orchestrator, readOnly: true}
+            - {name: orchestrator-nats, mountPath: /run/forge-orchestrator-nats, readOnly: true}
+            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+            - {name: {{ printf "owned-%s" $role }}, mountPath: {{ printf "/owned/%s" $role | quote }}}
+            {{- end }}
+      volumes:
+        - name: global-release
+          persistentVolumeClaim:
+            claimName: {{ $claim | quote }}
+            readOnly: true
+        - name: orchestrator-bin
+          emptyDir: {}
+        - name: orchestrator-nats
+          secret:
+            secretName: {{ required "orchestrator.natsSecret" $orch.natsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: username, path: username}
+              - {key: password, path: password}
+        {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+        - name: {{ printf "owned-%s" $role }}
+          hostPath:
+            path: {{ printf "%s/%s" $hostRoot $role | quote }}
+            type: Directory
+        {{- end }}
+{{- end }}

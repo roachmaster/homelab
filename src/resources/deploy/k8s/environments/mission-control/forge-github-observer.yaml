@@ -1,10 +1,5 @@
 image: localhost/forge-base:latest
 role: github-observer
-# Select the reviewed main release directory before applying.
-release:
-  sourceRef: "refs/heads/main"
-  commit: "48f17e71533d4337de8dbbe26de58061c55f329c"
-  binaryPath: "/opt/homelab-forge/releases/forge-runtime-48f17e71533d4337de8dbbe26de58061c55f329c/bin/forge-github-observer"
 observer:
   repository: "roachmaster/homelab"
   projectAlias: "homelab"

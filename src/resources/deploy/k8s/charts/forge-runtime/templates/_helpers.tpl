@@ -38,6 +38,10 @@
 {{- if or (ne (get $releases .Values.role) .Release.Name) (ne $artifact.claim (printf "%s-artifacts" .Release.Name)) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (default "" $artifact.claimUid))) -}}
 {{- fail "select the bound artifact PVC for the declared runtime role" -}}
 {{- end -}}
+{{- else if $artifact.owned -}}
+{{- if or (ne (default "" $artifact.binaryPath) "") (ne (default "" $artifact.commit) "") -}}
+{{- fail "an owned PVC runtime selects /owned/latest and must not pin a host release path or commit" -}}
+{{- end -}}
 {{- else -}}
 {{- $binary := printf "^/opt/homelab-forge/releases/[A-Za-z0-9][A-Za-z0-9._-]*/bin/%s$" $role.binary -}}
 {{- if eq .Values.role "mcp" -}}
@@ -48,7 +52,7 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if not (regexMatch "^[0-9a-f]{40}$" (default "" $artifact.commit)) -}}
+{{- if and (not $artifact.owned) (not (regexMatch "^[0-9a-f]{40}$" (default "" $artifact.commit))) -}}
 {{- fail "the Forge runtime artifact must identify an exact source commit" -}}
 {{- end -}}
 {{- if and $artifact.sha256 (not (regexMatch "^[0-9a-f]{64}$" (default "" $artifact.sha256))) -}}
@@ -129,6 +133,12 @@
 {{- end -}}
 {{- if and (eq .Values.role "source-agent") (not (regexMatch "^/etc/homelab-forge/agent/server-[A-Za-z0-9-]+[.]json$" (default "" .Values.endpoint.configPath))) -}}
 {{- fail "pin the existing source agent configuration file" -}}
+{{- end -}}
+{{- if and (eq .Values.role "source-agent") $artifact.owned -}}
+{{- $source := default "" (index (default dict .Values.endpoint) "sourcePath") -}}
+{{- if or (not (regexMatch "^/var/lib/homelab-forge/source-agent/[A-Za-z0-9][A-Za-z0-9._/-]*$" $source)) (contains "/opt/homelab-forge/releases" $source) -}}
+{{- fail "pin the owned source-agent tree outside the legacy release directory" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

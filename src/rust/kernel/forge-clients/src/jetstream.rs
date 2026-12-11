@@ -19,6 +19,7 @@ pub const GUARDIAN_STREAM: &str = "FORGE_GUARDIANS";
 pub const DEFECT_STREAM: &str = "FORGE_DEFECTS";
 pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
+pub const ORCHESTRATOR_STREAM: &str = "FORGE_ORCHESTRATOR";
 pub const ADVISORY_STREAM: &str = "FORGE_TASK_ADVISORIES";
 pub const ADVISORY_CONSUMER: &str = "forge-relay";
 const MAX_DELIVERY_SUBJECT: &str = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.FORGE_TASKS.*";
@@ -26,6 +27,8 @@ const TASK_ROOT: &str = "forge.tasks.dispatch";
 pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
 const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
 const RELEASE_SUBJECT: &str = "forge.releases.ready";
+const ORCHESTRATOR_SUBJECT: &str = "forge.orchestrator.restart.>";
+const ORCHESTRATOR_CONSUMER: &str = "forge-release-orchestrator";
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Credentials {
@@ -130,7 +133,11 @@ impl IoClient for PullClient<'_> {
     fn execute(&self, request: PullRequest) -> Result<Self::Response, Self::Error> {
         if !matches!(
             request.stream,
-            TASK_STREAM | RELEASE_STREAM | WORKSPACE_STREAM | ADVISORY_STREAM
+            TASK_STREAM
+                | RELEASE_STREAM
+                | WORKSPACE_STREAM
+                | ADVISORY_STREAM
+                | ORCHESTRATOR_STREAM
         ) || request.wait.is_zero()
             || request.wait > TIMEOUT
         {
@@ -342,7 +349,12 @@ impl JetStreamSession {
                 ),
                 (
                     DEFECT_STREAM,
-                    ["forge.defects.main.*", "forge.defects.rc.*"].as_slice(),
+                    [
+                        "forge.defects.main.*",
+                        "forge.defects.rc.*",
+                        "forge.defects.release.*",
+                    ]
+                    .as_slice(),
                 ),
             ] {
                 ensure_stream(
@@ -355,7 +367,22 @@ impl JetStreamSession {
                 )?;
             }
         }
-        let _ = ensure_stream(self.driver.as_ref(), release_config)?;
+        let _ = ensure_stream(self.driver.as_ref(), release_config.clone())?;
+        let _ = ensure_stream(
+            self.driver.as_ref(),
+            stream::Config {
+                name: ORCHESTRATOR_STREAM.into(),
+                subjects: vec![ORCHESTRATOR_SUBJECT.into()],
+                ..release_config
+            },
+        )?;
+        ensure_consumer(
+            self.driver.as_ref(),
+            ORCHESTRATOR_STREAM,
+            ORCHESTRATOR_CONSUMER,
+            ORCHESTRATOR_SUBJECT,
+            None,
+        )?;
         if !topology.workspace_consumers.is_empty() {
             let _ = ensure_stream(self.driver.as_ref(), workspaces)?;
             for proxy in &topology.workspace_consumers {

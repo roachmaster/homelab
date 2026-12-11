@@ -2,8 +2,7 @@ image: localhost/forge-base:latest
 role: mcp
 release:
   sourceRef: refs/heads/main
-  commit: a93c733cb07758d70645d848e135024223025653
-  binaryPath: /opt/homelab-forge/mcp/releases/20261128-a93c733c-compact/forge-mcp-db
+  owned: true
 endpoint:
   bridgeImage: docker.io/library/haproxy:3.2-alpine
 proxyInfrastructure:

@@ -1,0 +1,8 @@
+image: localhost/forge-base:latest
+role: release-orchestrator
+orchestrator:
+  natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
+  natsSecret: forge-jetstream-orchestrator
+  distributionClaim: forge-release-binaries
+  binarySubPath: current/bin/forge-release-orchestrator
+  ownedHostRoot: /var/lib/forge-release/owned

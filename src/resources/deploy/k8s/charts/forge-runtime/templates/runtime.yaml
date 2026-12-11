@@ -1,4 +1,4 @@
-{{- if not (has .Values.role (list "agent-proxy" "workspace-supervisor" "owned-release-claims")) -}}
+{{- if not (has .Values.role (list "agent-proxy" "workspace-supervisor" "owned-release-claims" "release-orchestrator")) -}}
 {{- include "forge-runtime.validate" . -}}
 {{- $owned := .Values.ownedRelease | default dict -}}
 {{- $stager := $owned.stager | default dict -}}
@@ -24,8 +24,18 @@
 {{- $observer := eq .Values.role "github-observer" -}}
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
-{{- $assets := printf "%s/assets" (default "" $artifact.binaryPath | dir | dir) -}}
-{{- $agentSource := printf "%s/source" (default "" $artifact.binaryPath | dir | dir) -}}
+{{- $ownedBoot := and (not .Values.preview) $artifact.owned -}}
+{{- $roleBinary := get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "portal" "forge-ide-web-host" "mcp" "forge-mcp-db" "source-agent" "forge-agent") .Values.role -}}
+{{- $assets := "/owned/latest/web/portal" -}}
+{{- if not $ownedBoot -}}
+{{- $assets = printf "%s/assets" (default "" $artifact.binaryPath | dir | dir) -}}
+{{- end -}}
+{{- $agentSource := "" -}}
+{{- if and $agent (not $ownedBoot) -}}
+{{- $agentSource = printf "%s/source" (default "" $artifact.binaryPath | dir | dir) -}}
+{{- else if and $agent $ownedBoot -}}
+{{- $agentSource = required "pin endpoint.sourcePath for the owned source agent" .Values.endpoint.sourcePath -}}
+{{- end -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
 {{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "github-observer" 10083) .Values.role) -}}
@@ -104,7 +114,7 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
-  {{- if or $portal $endpoint $relay $observer }}
+  {{- if or $portal $endpoint $relay $observer $ownedBoot }}
   strategy:
     type: Recreate
   {{- end }}
@@ -120,7 +130,9 @@ spec:
         forge.thedevex.com/jetstream-client: "true"
         {{- end }}
       annotations:
+        {{- if $artifact.commit }}
         forge.thedevex.com/release-commit: {{ $artifact.commit | quote }}
+        {{- end }}
         {{- if $artifact.sha256 }}
         forge.thedevex.com/release-sha256: {{ $artifact.sha256 | quote }}
         {{- end }}
@@ -149,6 +161,34 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        {{- if $ownedBoot }}
+        - name: stage-owned-release
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/cp"]
+          args: ["--no-preserve=ownership", "--", {{ printf "/owned/latest/bin/%s" $roleBinary | quote }}, "/opt/forge/runtime/$(FORGE_ROLE)"]
+          env:
+            - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: owned-release, mountPath: /owned, readOnly: true}
+            - {name: runtime, mountPath: /opt/forge/runtime}
+        - name: stage-owned-libraries
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/cp"]
+          args: ["-a", "--no-preserve=ownership", "--", "/owned/latest/lib", "/opt/forge/runtime/lib"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: owned-release, mountPath: /owned, readOnly: true}
+            - {name: runtime, mountPath: /opt/forge/runtime}
+        {{- else }}
         - name: stage-main-release
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -170,6 +210,7 @@ spec:
             - {name: release, mountPath: /source/forge-role, readOnly: true}
             {{- end }}
             - {name: runtime, mountPath: /opt/forge/runtime}
+        {{- end }}
         {{- if $artifact.sha256 }}
         - name: verify-main-release
           image: {{ .Values.image | quote }}
@@ -195,7 +236,11 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: declaration, mountPath: /declaration, readOnly: true}
+            {{- if $ownedBoot }}
+            - {name: owned-release, mountPath: /owned, readOnly: true}
+            {{- else }}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
+            {{- end }}
         {{- end }}
         {{- else if $observer }}
         - name: prepare-observer-credentials
@@ -272,7 +317,12 @@ spec:
             {{- if or $mcp $portal }}
             - {name: FORGE_ACCESS_POLICY_FILE, value: /run/forge-access/policy.json}
             {{- end }}
+            {{- if $artifact.commit }}
             - {name: FORGE_RELEASE_COMMIT, value: {{ $artifact.commit | quote }}}
+            {{- end }}
+            {{- if and $ownedBoot $portal }}
+            - {name: FORGE_PORTAL_WEB, value: "/owned/latest/web/portal"}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -288,14 +338,16 @@ spec:
           {{- end }}
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
-            {{- if $stagerEnabled }}
+            {{- if or $ownedBoot $stagerEnabled }}
             - {name: owned-release, mountPath: /owned, readOnly: true}
             {{- end }}
             {{- if or $mcp $portal }}
             - {name: access, mountPath: /run/forge-access, readOnly: true}
             {{- end }}
             {{- if $portal }}
+            {{- if not $ownedBoot }}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
+            {{- end }}
             - {name: replay-archive, mountPath: /opt/homelab-forge/replay-archive, readOnly: true}
             {{- range .Values.portal.files }}
             - {name: {{ .name }}, mountPath: {{ .path | quote }}, readOnly: true}
@@ -394,6 +446,15 @@ spec:
             {{- end }}
         {{- end }}
       volumes:
+        {{- if or $ownedBoot $stagerEnabled }}
+        - name: owned-release
+          persistentVolumeClaim:
+            claimName: {{ printf "forge-%s-owned" .Values.role | quote }}
+            {{- if not $stagerEnabled }}
+            readOnly: true
+            {{- end }}
+        {{- end }}
+        {{- if not $ownedBoot }}
         - name: release
           {{- if $artifact.claim }}
           persistentVolumeClaim:
@@ -404,6 +465,7 @@ spec:
             path: {{ $artifact.binaryPath | quote }}
             type: File
           {{- end }}
+        {{- end }}
         - name: runtime
           emptyDir: {}
         {{- if or $mcp $portal }}
@@ -415,8 +477,10 @@ spec:
         - name: declaration
           configMap: {name: {{ .Release.Name | quote }}}
         {{- if $portal }}
+        {{- if not $ownedBoot }}
         - name: assets
           hostPath: {path: {{ $assets | quote }}, type: Directory}
+        {{- end }}
         - name: replay-archive
           hostPath: {path: /opt/homelab-forge/replay-archive, type: Directory}
         {{- range .Values.portal.files }}
@@ -514,9 +578,6 @@ spec:
             readOnly: true
         - name: stager-bin
           emptyDir: {}
-        - name: owned-release
-          persistentVolumeClaim:
-            claimName: {{ printf "forge-%s-owned" .Values.role | quote }}
         - name: stager-nats
           secret:
             secretName: {{ $stager.natsSecret | quote }}

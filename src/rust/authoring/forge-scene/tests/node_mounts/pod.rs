@@ -43,7 +43,8 @@ fn render(
     release: &str,
     namespace: &str,
     process: &Arc<ProcessService>,
-    overrides: std::collections::BTreeMap<String, String>,
+    set_values: std::collections::BTreeMap<String, String>,
+    set_string_values: std::collections::BTreeMap<String, String>,
 ) -> (Value, Value) {
     let mut helm = K8sConfig::default().helm;
     helm.chart_root = checkout().join("src/resources/deploy/k8s/charts");
@@ -56,8 +57,8 @@ fn render(
             values_files: vec![checkout().join(format!(
                 "src/resources/deploy/k8s/environments/mission-control/{release}.yaml"
             ))],
-            set_string_values: overrides,
-            set_values: Default::default(),
+            set_string_values,
+            set_values,
         })
         .expect("render Mission Control runtime declaration");
     let docs: Vec<Value> = parse_rendered_documents(&rendered.manifest_yaml)
@@ -86,7 +87,19 @@ impl Default for Pod {
             "forge-pg-proxy",
             "database",
             &process,
-            [("release.sha256".into(), digest.clone())].into(),
+            [("release.owned".into(), "false".into())].into(),
+            [
+                (
+                    "release.commit".into(),
+                    "48f17e71533d4337de8dbbe26de58061c55f329c".into(),
+                ),
+                (
+                    "release.binaryPath".into(),
+                    "/opt/homelab-forge/releases/forge-runtime-48f17e71533d4337de8dbbe26de58061c55f329c/bin/forge-pg-proxy".into(),
+                ),
+                ("release.sha256".into(), digest.clone()),
+            ]
+            .into(),
         );
         for name in [
             "runtime",
@@ -147,6 +160,7 @@ impl Pod {
             "mission-control",
             &process,
             Default::default(),
+            Default::default(),
         );
         let mut sources = std::collections::BTreeMap::new();
         for volume in spec["volumes"].as_array().unwrap() {
@@ -166,11 +180,15 @@ impl Pod {
                     kind => panic!("unsupported portal hostPath type {kind}"),
                 }
                 path
-            } else {
-                assert!(volume["emptyDir"].is_object() || volume["configMap"].is_object());
+            } else if volume.get("persistentVolumeClaim").is_some()
+                || volume["emptyDir"].is_object()
+                || volume["configMap"].is_object()
+            {
                 let path = root.join("volumes").join(name);
                 fs::create_dir_all(&path).unwrap();
                 path
+            } else {
+                panic!("unsupported portal volume {volume}");
             };
             assert!(sources.insert(name.to_owned(), path).is_none());
         }
