@@ -1,4 +1,5 @@
 use forge_scene::bdd::{ensure, verify, Steps};
+
 use forge_work::branch_guardian::*;
 
 #[path = "../../../runtime/forge-work/src/branch_guardian/turn_fixture.rs"]
@@ -40,9 +41,12 @@ fn branch_guardian_slice5_lifecycle() {
             Ok(())
         })
         .when("the receipt matches the staged candidate", |world, _| {
-            let qualified = Revision {
-                oid: "c".repeat(40),
-                tree: "2".repeat(40),
+            let qualified = QualifyingReceipt {
+                turn_id: uuid::Uuid::from_u128(7),
+                candidate: Revision {
+                    oid: "c".repeat(40),
+                    tree: "2".repeat(40),
+                },
             };
             world.decision = Some(tier_fixture::evaluate_release(Some(qualified)));
             Ok(())
