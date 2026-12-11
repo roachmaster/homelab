@@ -402,7 +402,7 @@ BEGIN
        OR octet_length(p_evidence::text) > 4194304
        OR p_evidence ? 'attachment'
        OR jsonb_typeof(outcome) IS DISTINCT FROM 'object'
-       OR outcome - ARRAY['status', 'ref_name', 'before_oid', 'after_oid', 'tree_sha', 'verification_digest'] <> '{}'::jsonb
+       OR jsonb_typeof(specimen) IS DISTINCT FROM 'object'
        OR p_evidence#>>'{pod,metadata,namespace}' IS DISTINCT FROM 'cicd'
        OR p_evidence#>>'{pod,metadata,uid}' IS DISTINCT FROM p_pod::text
        OR specimen#>>'{status,phase}' IS DISTINCT FROM 'Succeeded'
@@ -410,7 +410,10 @@ BEGIN
        OR specimen->>'kind' IS DISTINCT FROM 'Pod'
        OR specimen#>>'{status,reason}' IN ('NodeLost', 'NodeShutdown', 'ContainerStatusUnknown')
        OR (p_evidence#>'{pod,metadata,ownerReferences}' @> jsonb_build_array(jsonb_build_object(
-           'apiVersion', 'batch/v1', 'kind', 'Job', 'uid', p_job, 'controller', true))) IS NOT TRUE
+           'apiVersion', 'batch/v1', 'kind', 'Job', 'uid', p_job, 'controller', true))) IS NOT TRUE THEN
+        RETURN NULL;
+    END IF;
+    IF outcome - ARRAY['status', 'ref_name', 'before_oid', 'after_oid', 'tree_sha', 'verification_digest'] <> '{}'::jsonb
        OR (SELECT count(*) FROM jsonb_array_elements(specimen#>'{metadata,ownerReferences}') ref_item
             WHERE ref_item->'controller' = 'true'::jsonb) <> 1 THEN
         RETURN NULL;
