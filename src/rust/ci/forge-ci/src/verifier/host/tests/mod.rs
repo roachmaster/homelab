@@ -3,5 +3,6 @@
 mod coverage;
 mod offline;
 mod phases;
+mod receipt_roundtrip;
 mod test_evidence;
 mod workspace;

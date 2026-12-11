@@ -823,23 +823,50 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
     // Sync lease stays fenced until verification completes.
     assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
 
-    // 5. Verifier writes a genuine v4 pass receipt file -> normal production `proxy.run(())`
-    //    turn automatically derives the verifier-produced SHA-256 digest and verifier identity,
-    //    invokes WorkspacePublishHandoffTask, promotes the fenced Sync lease to Publish, and
-    //    admits the Publish order without any manual handoff call.
-    let verifier_receipt = serde_json::to_vec(&json!({
+    // 5. Verifier writes a genuine v4 pass receipt file (`branch/<canonical-slug>`, full
+    //    native phase evidence) -> normal production `proxy.run(())` turn automatically derives
+    //    the verifier-produced SHA-256 digest and verifier identity, invokes
+    //    WorkspacePublishHandoffTask, promotes the fenced Sync lease to Publish, and admits the
+    //    Publish order without any manual handoff call.
+    let canonical_scope =
+        forge_work::worker::agent_branch::branch_scope_for_branch(&agy_assignment.branch).unwrap();
+    let phases = forge_ci_common::native_policy::native_phases_for_scope(&canonical_scope).unwrap();
+    let checks: Vec<serde_json::Value> = phases
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
+        .collect();
+    let evidence = forge_ci_common::native_policy::native_stage_evidence(
+        &canonical_scope,
+        &json!(checks),
+        None,
+    )
+    .unwrap();
+    let mut verifier_receipt_val = json!({
         "version": 4,
         "action_id": prep_lease.to_string(),
-        "branch_scope": "feature/agy",
+        "workflow_id": Uuid::new_v4().to_string(),
+        "candidate_commit": candidate_oid,
+        "candidate_tree": tree_sha,
         "expected_main": main_rev,
-        "verification_profile": "forge-sdlc-jenkins-v4",
+        "gate_manifest_sha256": forge_ci_common::native_policy::native_gate_contract(&canonical_scope).unwrap(),
+        "verification_profile": forge_ci_common::native_policy::NATIVE_PROFILE,
+        "correlation_id": Uuid::new_v4().to_string(),
+        "branch_scope": canonical_scope,
+        "request_sha256": "c".repeat(64),
+        "checks": checks,
+        "stages": [{"name": "cleanup", "status": "passed"}],
         "status": "passed",
         "failure": null,
         "cleanup_confirmed": true,
-        "request_sha256": "c".repeat(64),
         "log_sha256": "d".repeat(64),
-    }))
-    .unwrap();
+        "elapsed_ms": 1,
+        "coverage": forge_ci_common::native_policy::native_coverage(&canonical_scope).unwrap(),
+    });
+    for (k, v) in evidence.as_object().unwrap() {
+        verifier_receipt_val[k] = v.clone();
+    }
+    let verifier_receipt = serde_json::to_vec(&verifier_receipt_val).unwrap();
     let verifier_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
     std::fs::write(
         results_dir.join(format!("{prep_lease}.json")),

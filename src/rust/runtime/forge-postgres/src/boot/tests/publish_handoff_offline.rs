@@ -323,19 +323,45 @@ fn installed_proxy_automatically_triggers_handoff_from_verifier_receipt_without_
     let prep_lease = *db.orders().keys().next().unwrap();
 
     // 2. A verifier receipt arriving BEFORE `bundle_ready` fails closed with zero Publish orders.
-    let pass_receipt = serde_json::to_vec(&json!({
+    let canonical_scope =
+        forge_work::worker::agent_branch::branch_scope_for_branch(&assignment.branch).unwrap();
+    let phases = forge_ci_common::native_policy::native_phases_for_scope(&canonical_scope).unwrap();
+    let checks: Vec<Value> = phases
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
+        .collect();
+    let evidence = forge_ci_common::native_policy::native_stage_evidence(
+        &canonical_scope,
+        &json!(checks),
+        None,
+    )
+    .unwrap();
+    let mut pass_receipt_val = json!({
         "version": 4,
         "action_id": prep_lease.to_string(),
-        "branch_scope": "feature/agy",
+        "workflow_id": Uuid::new_v4().to_string(),
+        "candidate_commit": candidate_oid,
+        "candidate_tree": tree_sha,
         "expected_main": main_rev,
-        "verification_profile": "forge-sdlc-jenkins-v4",
+        "gate_manifest_sha256": forge_ci_common::native_policy::native_gate_contract(&canonical_scope).unwrap(),
+        "verification_profile": forge_ci_common::native_policy::NATIVE_PROFILE,
+        "correlation_id": Uuid::new_v4().to_string(),
+        "branch_scope": canonical_scope,
+        "request_sha256": "e".repeat(64),
+        "checks": checks,
+        "stages": [{"name": "cleanup", "status": "passed"}],
         "status": "passed",
         "failure": null,
         "cleanup_confirmed": true,
-        "request_sha256": "e".repeat(64),
         "log_sha256": "f".repeat(64),
-    }))
-    .unwrap();
+        "elapsed_ms": 1,
+        "coverage": forge_ci_common::native_policy::native_coverage(&canonical_scope).unwrap(),
+    });
+    for (k, v) in evidence.as_object().unwrap() {
+        pass_receipt_val[k] = v.clone();
+    }
+    let pass_receipt = serde_json::to_vec(&pass_receipt_val).unwrap();
     let expected_digest = format!("{:x}", Sha256::digest(&pass_receipt));
     let receipt_path = results_dir.join(format!("{prep_lease}.json"));
     std::fs::write(&receipt_path, &pass_receipt).unwrap();
@@ -371,19 +397,10 @@ fn installed_proxy_automatically_triggers_handoff_from_verifier_receipt_without_
     assert!(db.verification_input(prep_lease).is_some());
 
     // 4. Failed verifier receipt leaves Sync fenced and admits zero Publish orders.
-    let failed_receipt = serde_json::to_vec(&json!({
-        "version": 4,
-        "action_id": prep_lease.to_string(),
-        "branch_scope": "feature/agy",
-        "expected_main": main_rev,
-        "verification_profile": "forge-sdlc-jenkins-v4",
-        "status": "failed",
-        "failure": "unit_tests_failed",
-        "cleanup_confirmed": true,
-        "request_sha256": "e".repeat(64),
-        "log_sha256": "f".repeat(64),
-    }))
-    .unwrap();
+    let mut failed_receipt_val = pass_receipt_val.clone();
+    failed_receipt_val["status"] = json!("failed");
+    failed_receipt_val["failure"] = json!("unit_tests_failed");
+    let failed_receipt = serde_json::to_vec(&failed_receipt_val).unwrap();
     std::fs::write(&receipt_path, &failed_receipt).unwrap();
     assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
     assert_eq!(db.orders().len(), 1);
