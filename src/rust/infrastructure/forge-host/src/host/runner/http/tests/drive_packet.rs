@@ -147,6 +147,8 @@ fn canonical_dispatch_admits_drive_packet_token_enforces_scope_and_commits_kerne
         work: None,
         usage: None,
         release_publisher: None,
+        service_stager: None,
+        artifact_fetch: None,
         github_observer: None,
         drive_packets: Some(Arc::new(drive_svc)),
     });

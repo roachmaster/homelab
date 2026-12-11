@@ -228,6 +228,8 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
     workspace.host = "/nonexistent/runner-github-ingest-test".into();
     let services = Arc::new(Services {
         release_publisher: None,
+        service_stager: None,
+        artifact_fetch: None,
         github_observer: Some(ingress),
         workspace,
         work: None,

@@ -123,6 +123,8 @@ fn fixture_services() -> Services {
         work: None,
         usage: None,
         release_publisher: None,
+        service_stager: None,
+        artifact_fetch: None,
         github_observer: None,
         drive_packets: None,
     }

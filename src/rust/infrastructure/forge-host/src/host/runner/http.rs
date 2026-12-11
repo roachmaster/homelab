@@ -35,11 +35,18 @@ const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 
 mod github_ingest;
 mod release_publish;
+mod release_staging;
 pub use github_ingest::{load_github_observer_credentials, GitHubObserverIngress};
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
+pub use release_staging::{
+    load_artifact_fetch_token, load_service_stager_token, GlobalReleaseDirReader,
+    ReleaseArtifactFetchIngress, ServiceStagerIngress,
+};
 
 pub struct Services {
     pub release_publisher: Option<ReleasePublisher>,
+    pub service_stager: Option<ServiceStagerIngress>,
+    pub artifact_fetch: Option<ReleaseArtifactFetchIngress>,
     pub github_observer: Option<GitHubObserverIngress>,
     pub workspace: forge_postgres::PgConfig,
     pub work: Option<Arc<WorkApiService>>,
@@ -539,6 +546,22 @@ fn handle_connection(
     {
         let (status, body) = release_publish::dispatch(services, &request, &authorization);
         respond(&mut stream, status, &body);
+        return;
+    }
+    if header_values(&request.headers, "Forge-Destination")
+        .contains(&forge_work::release_staging::RESTART_REQUEST_DESTINATION)
+    {
+        let (status, body, allow) =
+            release_staging::dispatch_restart_request(services, &request, &authorization);
+        respond_with_allow(&mut stream, status, &body, allow);
+        return;
+    }
+    if header_values(&request.headers, "Forge-Destination")
+        .contains(&forge_work::release_staging::ARTIFACT_FETCH_DESTINATION)
+    {
+        let (status, body, allow) =
+            release_staging::dispatch_artifact_fetch(services, &request, &authorization);
+        respond_with_allow(&mut stream, status, &body, allow);
         return;
     }
     if header_values(&request.headers, "Forge-Destination")

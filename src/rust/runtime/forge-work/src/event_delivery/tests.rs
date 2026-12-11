@@ -220,3 +220,56 @@ fn relay_enforces_batch_size_before_publishing() {
         assert_eq!(relay.store.seen_limit.get(), seen_limit, "limit {limit}");
     }
 }
+
+#[test]
+fn service_restart_request_events_round_trip_and_reject_malformed_shapes() {
+    let valid = event(DeliveryKind::ServiceRestartRequest(
+        ServiceRestartRequestEvent {
+            service_role: "pg-proxy".into(),
+            namespace: "database".into(),
+            deployment: "forge-pg-proxy".into(),
+            from_version: Some("000147-11111111".into()),
+            target_version: "000148-ee58a139".into(),
+            abi_epoch: 12,
+            staged_manifest_sha256: "a".repeat(64),
+        },
+    ));
+    assert_eq!(valid.stream(), ORCHESTRATOR_STREAM);
+    assert_eq!(valid.subject(), "forge.orchestrator.restart.pg-proxy");
+    let wire = valid.to_payload().unwrap();
+    assert_eq!(DeliveryEvent::from_payload(&wire), Ok(valid));
+
+    let initial = event(DeliveryKind::ServiceRestartRequest(
+        ServiceRestartRequestEvent {
+            service_role: "branch-guardian".into(),
+            namespace: "cicd".into(),
+            deployment: "forge-branch-guardian".into(),
+            from_version: None,
+            target_version: "000001-aaaaaaaa".into(),
+            abi_epoch: 1,
+            staged_manifest_sha256: "b".repeat(64),
+        },
+    ));
+    assert_eq!(
+        DeliveryEvent::from_payload(&initial.to_payload().unwrap()),
+        Ok(initial)
+    );
+
+    let same_version = event(DeliveryKind::ServiceRestartRequest(
+        ServiceRestartRequestEvent {
+            service_role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            from_version: Some("000148-ee58a139".into()),
+            target_version: "000148-ee58a139".into(),
+            abi_epoch: 12,
+            staged_manifest_sha256: "a".repeat(64),
+        },
+    ));
+    assert_eq!(
+        same_version.validate(),
+        Err(DeliveryError::InvalidEvent(
+            "invalid service restart request event"
+        ))
+    );
+}

@@ -21,9 +21,11 @@ pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
 pub const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
+pub const ORCHESTRATOR_STREAM: &str = "FORGE_ORCHESTRATOR";
 pub const GUARDIAN_STREAM: &str = "FORGE_GUARDIANS";
 pub const TASK_SUBJECT_PREFIX: &str = "forge.tasks.dispatch";
 pub const RELEASE_SUBJECT: &str = "forge.releases.ready";
+pub const ORCHESTRATOR_RESTART_PREFIX: &str = "forge.orchestrator.restart";
 pub const GUARDIAN_MAIN_EVALUATE_SUBJECT: &str = "forge.guardian.main.evaluate";
 pub const GUARDIAN_RC_EVALUATE_SUBJECT: &str = "forge.guardian.rc.evaluate";
 pub const GUARDIAN_RELEASE_EVALUATE_SUBJECT: &str = "forge.guardian.release.evaluate";
@@ -43,6 +45,7 @@ pub enum DeliveryKind {
     ReleaseReady { version: String, roles: Vec<String> },
     WorkspaceWake { project: String },
     ReleaseBundlePublished(ReleaseBundleIdentity),
+    ServiceRestartRequest(ServiceRestartRequestEvent),
     BranchPublished(BranchPublishedEvent),
 }
 
@@ -137,6 +140,71 @@ pub struct ReleaseBundleIdentity {
     pub roles: Vec<String>,
 }
 
+/// Zero-RBAC restart request emitted by `forge-service-stager` after rotating `/owned/latest`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceRestartRequestEvent {
+    pub service_role: String,
+    pub namespace: String,
+    pub deployment: String,
+    pub from_version: Option<String>,
+    pub target_version: String,
+    pub abi_epoch: u32,
+    pub staged_manifest_sha256: String,
+}
+
+impl ServiceRestartRequestEvent {
+    pub fn validate(&self) -> Result<(), DeliveryError> {
+        let hex64 = |value: &str| {
+            value.len() == 64
+                && value
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        let dns_label = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 63
+                && !value.starts_with('-')
+                && !value.ends_with('-')
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        };
+        let valid_version = |value: &str| {
+            let Some((seq, short_commit)) = value.split_once('-') else {
+                return false;
+            };
+            seq.len() >= 6
+                && seq.len() <= 20
+                && seq.bytes().all(|b| b.is_ascii_digit())
+                && short_commit.len() == 8
+                && short_commit
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        if !dns_label(&self.service_role)
+            || !dns_label(&self.namespace)
+            || !dns_label(&self.deployment)
+            || !valid_version(&self.target_version)
+            || self.abi_epoch == 0
+            || !hex64(&self.staged_manifest_sha256)
+            || self
+                .from_version
+                .as_deref()
+                .is_some_and(|prev| !valid_version(prev) || prev == self.target_version)
+        {
+            return Err(DeliveryError::InvalidEvent(
+                "invalid service restart request event",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn orchestrator_subject(&self) -> String {
+        format!("{ORCHESTRATOR_RESTART_PREFIX}.{}", self.service_role)
+    }
+}
+
 impl ReleaseBundleIdentity {
     pub fn validate(&self) -> Result<(), DeliveryError> {
         let hex = |value: &str, len| {
@@ -197,6 +265,7 @@ impl DeliveryEvent {
                 validate_release_roles(version, roles)?
             }
             DeliveryKind::ReleaseBundlePublished(bundle) => bundle.validate()?,
+            DeliveryKind::ServiceRestartRequest(restart) => restart.validate()?,
             DeliveryKind::BranchPublished(branch) => branch.validate()?,
         }
         Ok(())
@@ -210,6 +279,7 @@ impl DeliveryEvent {
             DeliveryKind::ReleaseReady { .. } | DeliveryKind::ReleaseBundlePublished(_) => {
                 RELEASE_SUBJECT.into()
             }
+            DeliveryKind::ServiceRestartRequest(restart) => restart.orchestrator_subject(),
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_SUBJECT.into(),
             DeliveryKind::BranchPublished(branch) => branch.guardian_subject().into(),
         }
@@ -221,6 +291,7 @@ impl DeliveryEvent {
             DeliveryKind::ReleaseReady { .. } | DeliveryKind::ReleaseBundlePublished(_) => {
                 RELEASE_STREAM
             }
+            DeliveryKind::ServiceRestartRequest(_) => ORCHESTRATOR_STREAM,
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_STREAM,
             DeliveryKind::BranchPublished(_) => GUARDIAN_STREAM,
         }
@@ -246,6 +317,13 @@ impl DeliveryEvent {
                 payload["schema_version"] = json!(schema_version);
                 payload["event_id"] = json!(id);
                 payload["kind"] = json!("release.bundle.publish@1");
+                payload
+            }
+            DeliveryKind::ServiceRestartRequest(restart) => {
+                let mut payload = json!(restart);
+                payload["schema_version"] = json!(schema_version);
+                payload["event_id"] = json!(id);
+                payload["kind"] = json!("release.service.restart_request@1");
                 payload
             }
             DeliveryKind::BranchPublished(branch) => json!({
@@ -281,6 +359,7 @@ impl DeliveryEvent {
         let fields = match event["kind"].as_str() {
             Some("workspace_wake") => 4,
             Some("release.bundle.publish@1" | "branch.published") => 9,
+            Some("release.service.restart_request@1") => 10,
             _ => 5,
         };
         if event.as_object().map(serde_json::Map::len) != Some(fields) {
@@ -306,6 +385,15 @@ impl DeliveryEvent {
                 }
                 DeliveryKind::ReleaseBundlePublished(
                     serde_json::from_value(Value::Object(identity)).map_err(|_| invalid.clone())?,
+                )
+            }
+            Some("release.service.restart_request@1") => {
+                let mut body = event.as_object().cloned().ok_or(invalid.clone())?;
+                for field in ["kind", "event_id", "schema_version"] {
+                    body.remove(field);
+                }
+                DeliveryKind::ServiceRestartRequest(
+                    serde_json::from_value(Value::Object(body)).map_err(|_| invalid.clone())?,
                 )
             }
             Some("branch.published") => {

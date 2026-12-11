@@ -1,5 +1,21 @@
-{{- if not (has .Values.role (list "agent-proxy" "workspace-supervisor")) -}}
+{{- if not (has .Values.role (list "agent-proxy" "workspace-supervisor" "owned-release-claims")) -}}
 {{- include "forge-runtime.validate" . -}}
+{{- $owned := .Values.ownedRelease | default dict -}}
+{{- $stager := $owned.stager | default dict -}}
+{{- $stagerEnabled := default false $stager.enabled -}}
+{{- if $stagerEnabled -}}
+{{- include "forge-runtime.validateBaseImage" (default "" $stager.image) -}}
+{{- if not (hasPrefix "https://" (default "" $stager.dispatchOrigin)) -}}
+{{- fail "ownedRelease.stager.dispatchOrigin must use HTTPS" -}}
+{{- end -}}
+{{- if or (empty $stager.dispatchSecret) (empty $stager.natsSecret) -}}
+{{- fail "ownedRelease.stager requires dispatchSecret and natsSecret" -}}
+{{- end -}}
+{{- $stagerSubPath := default "" $stager.binarySubPath -}}
+{{- if or (hasPrefix "/" $stagerSubPath) (contains ".." $stagerSubPath) (ne (base $stagerSubPath) "forge-service-stager") -}}
+{{- fail "ownedRelease.stager.binarySubPath must be a clean relative path ending in forge-service-stager" -}}
+{{- end -}}
+{{- end -}}
 {{- $portal := eq .Values.role "portal" -}}
 {{- $ci := eq .Values.role "ci" -}}
 {{- $mcp := eq .Values.role "mcp" -}}
@@ -194,6 +210,19 @@ spec:
             - {name: configuration-input, mountPath: /input, readOnly: true}
             - {name: private, mountPath: /opt/forge/private}
         {{- end }}
+        {{- if $stagerEnabled }}
+        - name: stage-service-stager
+          image: {{ $stager.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0555", {{ printf "/distribution/%s" $stager.binarySubPath | quote }}, "/run/forge-stager/forge-service-stager"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: stager-distribution, mountPath: /distribution, readOnly: true}
+            - {name: stager-bin, mountPath: /run/forge-stager}
+        {{- end }}
       containers:
         - name: forge
           image: {{ .Values.image | quote }}
@@ -233,6 +262,9 @@ spec:
           {{- end }}
           volumeMounts:
             - {name: runtime, mountPath: /opt/forge/runtime, readOnly: true}
+            {{- if $stagerEnabled }}
+            - {name: owned-release, mountPath: /owned, readOnly: true}
+            {{- end }}
             {{- if or $mcp $portal }}
             - {name: access, mountPath: /run/forge-access, readOnly: true}
             {{- end }}
@@ -283,6 +315,51 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: declaration, mountPath: /declaration, readOnly: true}
+        {{- end }}
+        {{- if $stagerEnabled }}
+        - name: release-stager
+          image: {{ $stager.image | quote }}
+          imagePullPolicy: Never
+          command: ["/run/forge-stager/forge-service-stager"]
+          env:
+            - {name: FORGE_ROLE, value: {{ .Values.role | quote }}}
+            - {name: FORGE_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: FORGE_DEPLOYMENT, value: {{ .Release.Name | quote }}}
+            - {name: FORGE_STAGER_OWNED_ROOT, value: "/owned"}
+            - {name: FORGE_STAGER_GLOBAL_ROOT, value: "/global-release"}
+            - {name: FORGE_STAGER_SOURCE_MODE, value: {{ default "local-pvc" $stager.sourceMode | quote }}}
+            - {name: FORGE_STAGER_NATS_URL, value: {{ $stager.natsUrl | quote }}}
+            - {name: FORGE_STAGER_NATS_CREDS_DIR, value: "/run/forge-stager-nats"}
+            - {name: FORGE_STAGER_DISPATCH_ORIGIN, value: {{ $stager.dispatchOrigin | quote }}}
+            - name: FORGE_STAGER_DISPATCH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $stager.dispatchSecret | quote }}
+                  key: token
+            {{- if eq (default "local-pvc" $stager.sourceMode) "remote-fetch" }}
+            - name: FORGE_STAGER_FETCH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "ownedRelease.stager.fetchSecret required for remote-fetch" $stager.fetchSecret | quote }}
+                  key: token
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
+            limits: {cpu: 250m, memory: 128Mi, ephemeral-storage: 64Mi}
+          volumeMounts:
+            - {name: stager-bin, mountPath: /run/forge-stager, readOnly: true}
+            - {name: owned-release, mountPath: /owned}
+            - {name: stager-nats, mountPath: /run/forge-stager-nats, readOnly: true}
+            {{- if ne (default "local-pvc" $stager.sourceMode) "remote-fetch" }}
+            - {name: global-release, mountPath: /global-release, readOnly: true}
+            {{- if $portal }}
+            - {name: global-release-web, mountPath: /global-release-web, readOnly: true}
+            {{- end }}
+            {{- end }}
         {{- end }}
       volumes:
         - name: release
@@ -373,5 +450,35 @@ spec:
                     {{- if $ci }}
                     - {key: operator.header, path: operator.header}
                     {{- end }}
+        {{- end }}
+        {{- if $stagerEnabled }}
+        - name: stager-distribution
+          persistentVolumeClaim:
+            claimName: {{ include "forge-runtime.distributionClaim" . | quote }}
+            readOnly: true
+        - name: stager-bin
+          emptyDir: {}
+        - name: owned-release
+          persistentVolumeClaim:
+            claimName: {{ printf "forge-%s-owned" .Values.role | quote }}
+        - name: stager-nats
+          secret:
+            secretName: {{ $stager.natsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: username, path: username}
+              - {key: password, path: password}
+        {{- if ne (default "local-pvc" $stager.sourceMode) "remote-fetch" }}
+        - name: global-release
+          persistentVolumeClaim:
+            claimName: {{ ternary "forge-release-binaries-ro" $owned.globalBinariesClaim (eq .Values.role "pg-proxy") | quote }}
+            readOnly: true
+        {{- if $portal }}
+        - name: global-release-web
+          persistentVolumeClaim:
+            claimName: {{ $owned.globalWebClaim | quote }}
+            readOnly: true
+        {{- end }}
+        {{- end }}
         {{- end }}
 {{- end }}

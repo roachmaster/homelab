@@ -121,6 +121,8 @@ pub(super) fn connect(
         work: Some(service),
         usage: None,
         release_publisher: None,
+        service_stager: None,
+        artifact_fetch: None,
         github_observer: None,
         drive_packets: Some(drive_packets),
     });

@@ -1,0 +1,140 @@
+{{- $owned := .Values.ownedRelease | default dict -}}
+{{- if $owned.manageOwnedClaims }}
+{{- $services := $owned.services | default dict -}}
+{{- range $required := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+{{- if not (hasKey $services $required) }}
+{{- fail (printf "ownedRelease.services must declare consuming service %q" $required) }}
+{{- end }}
+{{- end }}
+{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+{{- $svc := get $services $role }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forge-{{ $role }}-owned
+  namespace: {{ required (printf "ownedRelease.services.%s.namespace is required" $role) $svc.namespace | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/owned-release-role: {{ $role | quote }}
+    forge.thedevex.com/release-topology: owned-pvc
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $owned.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ $owned.claimSize | quote }}
+{{- end }}
+{{- end }}
+{{- $dbProj := $owned.databaseProjection | default dict -}}
+{{- if $dbProj.enabled }}
+{{- if ne $dbProj.namespace "database" }}
+{{- fail "databaseProjection.namespace must be database" }}
+{{- end }}
+{{- if or (not (hasPrefix "/" (default "" $dbProj.hostPath))) (contains ".." (default "" $dbProj.hostPath)) (contains "/mnt/data" (default "" $dbProj.hostPath)) }}
+{{- fail "databaseProjection.hostPath must be a clean absolute release path outside /mnt/data" }}
+{{- end }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $dbProj.pvName | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/release-topology: database-ro-projection
+    forge.thedevex.com/role: pg-proxy
+spec:
+  capacity:
+    storage: {{ $dbProj.storageSize | quote }}
+  volumeMode: Filesystem
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: {{ $dbProj.storageClass | quote }}
+  local:
+    path: {{ $dbProj.hostPath | quote }}
+  claimRef:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    namespace: {{ $dbProj.namespace | quote }}
+    name: {{ $dbProj.pvcName | quote }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - {{ $dbProj.nodeName | quote }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $dbProj.pvcName | quote }}
+  namespace: {{ $dbProj.namespace | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/release-topology: database-ro-projection
+    forge.thedevex.com/role: pg-proxy
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: {{ $dbProj.storageClass | quote }}
+  volumeName: {{ $dbProj.pvName | quote }}
+  resources:
+    requests:
+      storage: {{ $dbProj.storageSize | quote }}
+{{- if $dbProj.admissionPolicy }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: forge-global-release-readonly-projection
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: mounts-global-release-claim
+      expression: >-
+        has(object.spec.volumes) && object.spec.volumes.exists(v,
+        has(v.persistentVolumeClaim) &&
+        v.persistentVolumeClaim.claimName in ['forge-release-binaries', 'forge-release-web', 'forge-release-binaries-ro'])
+  variables:
+    - name: isReleasePublisherJob
+      expression: >-
+        request.namespace == 'cicd' &&
+        has(object.metadata.ownerReferences) &&
+        object.metadata.ownerReferences.exists(r,
+          has(r.controller) && r.controller &&
+          r.apiVersion == 'batch/v1' && r.kind == 'Job' &&
+          r.name.startsWith('forge-release-publisher-')) &&
+        object.spec.automountServiceAccountToken == false
+  validations:
+    - expression: >-
+        variables.isReleasePublisherJob ||
+        object.spec.volumes.filter(v,
+          has(v.persistentVolumeClaim) &&
+          v.persistentVolumeClaim.claimName in ['forge-release-binaries', 'forge-release-web', 'forge-release-binaries-ro']
+        ).all(v,
+          has(v.persistentVolumeClaim.readOnly) && v.persistentVolumeClaim.readOnly &&
+          (!has(object.spec.initContainers) || object.spec.initContainers.all(c,
+            !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != v.name || (has(m.readOnly) && m.readOnly)))) &&
+          object.spec.containers.all(c,
+            !has(c.volumeMounts) || c.volumeMounts.all(m, m.name != v.name || (has(m.readOnly) && m.readOnly))))
+      message: Global release PVCs and the database RO projection must be mounted readOnly outside the cicd Release Publisher Job.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: forge-global-release-readonly-projection
+spec:
+  policyName: forge-global-release-readonly-projection
+  validationActions: [Deny]
+{{- end }}
+{{- end }}
