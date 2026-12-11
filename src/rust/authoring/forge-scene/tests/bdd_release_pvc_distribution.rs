@@ -334,3 +334,7 @@ fn global_pvc_distribution_and_edge_contracts_hold_across_independent_consumers(
     )
     .unwrap();
 }
+
+#[cfg(unix)]
+#[path = "release_pvc_publisher/pvc.rs"]
+mod pvc_publisher;
