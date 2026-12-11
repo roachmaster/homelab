@@ -130,13 +130,13 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         .unwrap()
         .expect("worker claim");
 
-    // 1. Simulate an overlong pre-fix coding mirror (+10 minutes beyond SQL lease_expires_at).
+    // 1. Simulate an overlong pre-fix coding mirror (+2 hours beyond SQL lease_expires_at).
     runtime.block_on(async {
         let admin = cluster.connect("postgres").await.unwrap();
         admin
             .execute(
                 "UPDATE forge_kernel.orchestrations \
-                    SET lease_expires_at = lease_expires_at + interval '10 minutes' \
+                    SET lease_expires_at = lease_expires_at + interval '2 hours' \
                   WHERE correlation_id = $1",
                 &[&task_id],
             )
@@ -171,18 +171,18 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         "Item B(3): WorkerApi::renew on PG16 must reconcile overlong mirror DOWN to exact SQL lease_expires_at"
     );
 
-    // 2. Simulate missing leased mirror before publish (pre-cutover recovery path).
+    // 2. Simulate missing leased mirror before publish (pre-cutover recovery path):
+    // delete the mirror rows so publish must recover using the renewed SQL coding_attempts
+    // lease_expires_at (never the stale original claim payload or a leftover claim sub_event).
     runtime.block_on(async {
         let admin = cluster.connect("postgres").await.unwrap();
-        admin
-            .execute(
-                "UPDATE forge_kernel.orchestrations \
-                    SET status = 'queued', lease_holder = NULL, lease_token = NULL, lease_expires_at = NULL \
-                  WHERE correlation_id = $1",
-                &[&task_id],
-            )
-            .await
-            .unwrap();
+        for stmt in [
+            "DELETE FROM forge_kernel.outbox WHERE correlation_id = $1",
+            "DELETE FROM forge_kernel.sub_events WHERE correlation_id = $1",
+            "DELETE FROM forge_kernel.orchestrations WHERE correlation_id = $1",
+        ] {
+            admin.execute(stmt, &[&task_id]).await.unwrap();
+        }
     });
 
     let result_body = "{\"summary\":\"Item B PG16 publish recovery\"}";
@@ -211,6 +211,32 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         .unwrap()
         .expect("publish receipt");
     assert_eq!(pub_receipt.status, "awaiting_review");
+    let (pub_status, leased_events): (String, i64) = runtime.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let st: String = admin
+            .query_one(
+                "SELECT status FROM forge_kernel.orchestrations WHERE correlation_id = $1",
+                &[&task_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let cnt: i64 = admin
+            .query_one(
+                "SELECT count(*) FROM forge_kernel.sub_events \
+                  WHERE correlation_id = $1 AND node_kind = 'stage.leased'",
+                &[&task_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        (st, cnt)
+    });
+    assert_eq!(pub_status, "blocked");
+    assert_eq!(
+        leased_events, 1,
+        "Item B(1): publish recovery must commit recovered stage.leased event on PG16"
+    );
 
     // 3. Reconcile, queue review, claim review, set overlong review mirror, renew -> reconcile DOWN.
     let mut reconciler = ReconcilerApi::new(PgSession::connect(reconciler_pg.clone()).unwrap());
@@ -242,7 +268,7 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         admin
             .execute(
                 "UPDATE forge_kernel.orchestrations \
-                    SET lease_expires_at = lease_expires_at + interval '10 minutes' \
+                    SET lease_expires_at = lease_expires_at + interval '2 hours' \
                   WHERE correlation_id = $1",
                 &[&review_id],
             )
@@ -277,18 +303,18 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         "Item B(3): review_renew on PG16 must reconcile overlong mirror DOWN to exact SQL lease_expires_at"
     );
 
-    // 4. Simulate missing leased review mirror before review_finish (recovery path).
+    // 4. Simulate missing leased review mirror before review_finish (pre-cutover recovery path):
+    // delete the review mirror rows so review_finish must recover using the pre-finish SQL
+    // coding_reviews.lease_expires_at (never post-finish updated_at).
     runtime.block_on(async {
         let admin = cluster.connect("postgres").await.unwrap();
-        admin
-            .execute(
-                "UPDATE forge_kernel.orchestrations \
-                    SET status = 'queued', lease_holder = NULL, lease_token = NULL, lease_expires_at = NULL \
-                  WHERE correlation_id = $1",
-                &[&review_id],
-            )
-            .await
-            .unwrap();
+        for stmt in [
+            "DELETE FROM forge_kernel.outbox WHERE correlation_id = $1",
+            "DELETE FROM forge_kernel.sub_events WHERE correlation_id = $1",
+            "DELETE FROM forge_kernel.orchestrations WHERE correlation_id = $1",
+        ] {
+            admin.execute(stmt, &[&review_id]).await.unwrap();
+        }
     });
     let fin = rev_store
         .review_finish(
@@ -308,6 +334,32 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         )
         .unwrap();
     assert_eq!(fin["review_id"].as_str(), Some(review_id_str.as_str()));
+    let (rev_status, rev_leased_events): (String, i64) = runtime.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let st: String = admin
+            .query_one(
+                "SELECT status FROM forge_kernel.orchestrations WHERE correlation_id = $1",
+                &[&review_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let cnt: i64 = admin
+            .query_one(
+                "SELECT count(*) FROM forge_kernel.sub_events \
+                  WHERE correlation_id = $1 AND node_kind = 'stage.leased'",
+                &[&review_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        (st, cnt)
+    });
+    assert_eq!(rev_status, "succeeded");
+    assert_eq!(
+        rev_leased_events, 1,
+        "Item B(2): review_finish recovery must commit recovered stage.leased event on PG16"
+    );
 }
 
 #[test]
