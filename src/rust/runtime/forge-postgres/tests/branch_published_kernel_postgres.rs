@@ -320,7 +320,9 @@ fn publish_order_authority_requires_independent_receipt_and_settles_atomically_i
             .await
             .unwrap_err();
         assert!(
-            err.to_string().contains("missing verified publication receipt"),
+            err.as_db_error()
+                .map(|db| db.message().contains("missing verified publication receipt"))
+                .unwrap_or(false),
             "unexpected SQL error: {err}"
         );
         tx.rollback().await.unwrap();
