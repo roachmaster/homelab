@@ -147,6 +147,7 @@ impl BrokerHarness {
                 endpoint: config.endpoint.clone(),
                 credentials: admin_creds,
                 topology: Topology {
+                    guardian_streams: false,
                     task_max_bytes: 16 * 1024 * 1024,
                     task_max_deliver: Some(config.task_max_deliver),
                     task_max_age: Duration::from_secs(3600),

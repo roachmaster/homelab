@@ -20,6 +20,7 @@ fn published_workspace_wakes_fan_out_and_ack_independently() {
             endpoint: endpoint.clone(),
             credentials: broker.credentials("admin"),
             topology: Topology {
+                guardian_streams: false,
                 task_max_bytes: 8 << 20,
                 task_max_deliver: Some(2),
                 task_max_age: Duration::from_secs(600),
@@ -108,6 +109,7 @@ fn exhausted_task_emits_a_durable_advisory_with_its_original_publisher_id() {
     let mut broker = Broker::start();
     let endpoint = broker.endpoint();
     let topology = |limit| Topology {
+        guardian_streams: false,
         task_max_bytes: 8 << 20,
         task_max_deliver: limit,
         task_max_age: if limit.is_some() {
@@ -254,6 +256,7 @@ fn a_release_service_can_only_pull_and_settle_its_own_durable() {
             endpoint: endpoint.clone(),
             credentials: broker.credentials("admin"),
             topology: Topology {
+                guardian_streams: false,
                 task_max_bytes: 8 << 20,
                 task_max_deliver: None,
                 task_max_age: Duration::from_secs(600),

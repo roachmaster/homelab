@@ -141,6 +141,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(requests[0].credentials.username == "admin", "expected the broker credential")?;
             ensure(requests[0].topology.task_max_age == std::time::Duration::from_secs(604800), "task hints must expire without deleting durable tasks")?;
             ensure(requests[0].topology.task_max_bytes == 268435456, "expected the tracked task limit")?;
+            ensure(requests[0].topology.guardian_streams, "the topology must provision both guardian streams")?;
             let report = world.result.as_ref().and_then(|result| result.as_ref().ok());
             let principals: Vec<String> = serde_json::from_str(include_str!("../../../../resources/deploy/k8s/charts/forge-jetstream/files/workspace-agents.json")).unwrap();
             ensure(requests[0].topology.workspace_consumers == principals, "every proxy requires its declared broker principal")?;

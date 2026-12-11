@@ -259,6 +259,7 @@ mod jetstream_loopback {
                     password: "secret".into(),
                 },
                 topology: Topology {
+                    guardian_streams: false,
                     task_max_bytes: 1048576,
                     task_max_deliver: Some(5),
                     task_max_age: Duration::from_secs(60),

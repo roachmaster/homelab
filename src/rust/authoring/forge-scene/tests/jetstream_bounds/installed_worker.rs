@@ -53,6 +53,7 @@ impl Services {
                 endpoint: endpoint.clone(),
                 credentials: broker.credentials("admin"),
                 topology: Topology {
+                    guardian_streams: false,
                     task_max_bytes: 8 << 20,
                     task_max_deliver: Some(if wrong_owner { 2 } else { 4 }),
                     task_max_age: Duration::from_secs(600),
