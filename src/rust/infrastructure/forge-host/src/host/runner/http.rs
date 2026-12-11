@@ -33,11 +33,14 @@ const MAX_SLOTS: usize = 24;
 const DISPATCH_PATH: &str = "/v1/dispatch";
 const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 
+mod github_ingest;
 mod release_publish;
+pub use github_ingest::{load_github_observer_credentials, GitHubObserverIngress};
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
 
 pub struct Services {
     pub release_publisher: Option<ReleasePublisher>,
+    pub github_observer: Option<GitHubObserverIngress>,
     pub workspace: forge_postgres::PgConfig,
     pub work: Option<Arc<WorkApiService>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
@@ -326,6 +329,10 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
+    respond_with_allow(stream, status, body, None);
+}
+
+fn respond_with_allow(stream: &mut TcpStream, status: u16, body: &Value, allow: Option<&str>) {
     let payload = serde_json::to_string(body).unwrap_or_else(|_| "{}".to_string());
     let reason = match status {
         200 => "OK",
@@ -334,6 +341,7 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
@@ -341,8 +349,11 @@ fn respond(stream: &mut TcpStream, status: u16, body: &Value) {
         503 => "Service Unavailable",
         _ => "Response",
     };
+    let allow_line = allow
+        .map(|methods| format!("Allow: {methods}\r\n"))
+        .unwrap_or_default();
     let head = format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\n{allow_line}Content-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         payload.len()
     );
     let _ = stream.write_all(head.as_bytes());
@@ -528,6 +539,13 @@ fn handle_connection(
     {
         let (status, body) = release_publish::dispatch(services, &request, &authorization);
         respond(&mut stream, status, &body);
+        return;
+    }
+    if header_values(&request.headers, "Forge-Destination")
+        .contains(&forge_work::github_ingress::GITHUB_EVENT_INGEST_DESTINATION)
+    {
+        let (status, body, allow) = github_ingest::dispatch(services, &request, &authorization);
+        respond_with_allow(&mut stream, status, &body, allow);
         return;
     }
 

@@ -93,6 +93,7 @@ fn runner_http_rejects_bad_headers_methods_tokens_and_bodies() {
         work: None,
         usage: None,
         release_publisher: None,
+        github_observer: None,
         drive_packets: None,
     });
 

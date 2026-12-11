@@ -184,12 +184,16 @@ pub fn build_branch_published_request(
 }
 
 /// Atomically persist `branch.published` into `forge_kernel.{orchestrations,sub_events,outbox}`.
-pub fn record_branch_published(
-    store: &KernelStorePort,
+pub fn record_branch_published<S>(
+    store: &S,
     owner: &str,
     input: BranchPublishRecordInput,
     now_unix_ms: i64,
-) -> Result<BranchPublishedReceipt, KernelError> {
+) -> Result<BranchPublishedReceipt, KernelError>
+where
+    S: IoClient<Request = KernelStoreRequest, Response = KernelStoreResponse, Error = KernelError>
+        + ?Sized,
+{
     let (request, correlation_id, sub_event_id, stream_name, subject) =
         build_branch_published_request(owner, &input, now_unix_ms)?;
     let response = store.execute(request)?;

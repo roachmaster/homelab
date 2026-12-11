@@ -27,6 +27,7 @@ pub mod external_tx;
 pub mod external_workflow;
 pub mod feedback;
 pub mod flow_config;
+pub mod github_ingress;
 pub mod handoff_context;
 pub mod kernel;
 pub mod model_route;
