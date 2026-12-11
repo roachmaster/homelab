@@ -166,8 +166,9 @@ pub(crate) fn execute_claimed_worker_turn(
     if !worker.renew(claim).map_err(|e| e.to_string())? {
         return Err("worker lease renewal returned false".into());
     }
+    // Sequence 1 must be kind `plan`; `report_progress` rejects any other kind.
     worker
-        .report_progress(claim, 1, "double", "ConsumerDoubleHarness executing turn")
+        .report_progress(claim, 1, "plan", "ConsumerDoubleHarness executing turn")
         .map_err(|e| e.to_string())?;
     worker
         .checkpoint(claim, "ConsumerDoubleHarness checkpoint recorded")
@@ -186,9 +187,13 @@ pub(crate) fn execute_claimed_worker_turn(
                 chunk_count: 1,
             }),
             Some(json!({
-                "input_tokens": 256,
-                "output_tokens": 96,
-                "model": "fixture"
+                "input_tokens": "256",
+                "output_tokens": "96",
+                "cached_input_tokens": "0",
+                "total_tokens": "352",
+                "source": "grok-headless-end-v1",
+                "coverage": "complete",
+                "session_provenance": "fresh_session"
             })),
             "ConsumerDoubleHarness published result",
             &stopped_proof(claim),
@@ -239,7 +244,7 @@ pub(crate) fn settle_cancelled_claim(target: &RcSmokeTarget, claim: &Claim) -> R
             claim,
             &stopped_proof(claim),
             "ConsumerDoubleHarness observed operator cancel",
-            "cancelled",
+            "interrupted",
         )
         .map_err(|e| e.to_string())?;
     let lease = reconciler
@@ -374,6 +379,18 @@ pub(crate) fn verify_workspace_target_in_db(
         claim: format!("forge-{agent}-proxy-smoke-workspace"),
         branch: format!("feature/{agent}"),
     };
+    // `workspace_sync_namespace_claim_key` is UNIQUE (namespace, claim). The
+    // claim name is the cluster volume identity, so a previous smoke owner
+    // still holding it blocks this owner's enroll. Release only that claim.
+    let mut admin =
+        PgSession::connect(target.role_config("postgres")).map_err(|e| e.to_string())?;
+    admin
+        .execute_count(
+            "DELETE FROM forge_agent.workspace_sync \
+              WHERE namespace = $1 AND claim = $2 AND owner_id <> $3",
+            &[&assignment.namespace, &assignment.claim, &target.owner],
+        )
+        .map_err(|e| e.to_string())?;
     let group = register_workspace_store(
         target.role_config("forge_agent"),
         assignment.clone(),
@@ -389,15 +406,12 @@ pub(crate) fn verify_workspace_target_in_db(
         .1
         .create()
         .map_err(|e| e.to_string())?;
-    let lease = Uuid::new_v4();
-    if !store.acquire_feature(lease).map_err(|e| e.to_string())? {
-        return Err(format!("workspace feature lease busy for `{agent}`"));
-    }
+    // A pending merge target is observed by the sync lease. Feature writes stay
+    // closed until that target is synced (`desired != synced`).
     let observed = store
         .execute(SyncStoreRequest::Acquire(assignment.scope))
-        .map_err(|e| e.to_string());
-    let _ = store.release_feature(lease);
-    match observed? {
+        .map_err(|e| e.to_string())?;
+    match observed {
         SyncStoreResponse::Acquired(Acquire::Granted(attempt)) => {
             if attempt.main_revision != expected_revision {
                 return Err(format!(

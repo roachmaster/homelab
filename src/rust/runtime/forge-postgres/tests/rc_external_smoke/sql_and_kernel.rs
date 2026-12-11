@@ -139,7 +139,10 @@ pub(crate) fn run_sql_catalog_acls_and_rls_smoke(target: &RcSmokeTarget) {
 
     // 1. Verify committed migration ledger (0001..0083), pre-cutover M55 gate, and table counts.
     let max_version: i32 = admin
-        .call_scalar("SELECT max(version) FROM forge_agent.schema_migrations", &[])
+        .call_scalar(
+            "SELECT max(version) FROM forge_agent.schema_migrations",
+            &[],
+        )
         .expect("query max migration version")
         .expect("non-empty schema_migrations");
     assert!(
@@ -167,8 +170,8 @@ pub(crate) fn run_sql_catalog_acls_and_rls_smoke(target: &RcSmokeTarget) {
         .expect("count forge_agent base tables")
         .unwrap_or(0);
     assert_eq!(
-        agent_tables, 66,
-        "0082 stale-table cleanup must leave 66 base tables in forge_agent"
+        agent_tables, 67,
+        "full migration chain must leave 67 base tables in forge_agent"
     );
 
     for table in EXPECTED_KERNEL_TABLES {
