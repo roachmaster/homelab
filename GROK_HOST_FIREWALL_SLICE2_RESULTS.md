@@ -63,6 +63,25 @@ Exit 0. The rendered Deployment has `hostNetwork: true`, the unprivileged `stage
 - No `nft` apply and no Helm install against the live Mission Control host or the live cluster. This slice lands the component and the declaration; Muse performs the rollout.
 - Opt-in live k3s smoke (`FORGE_K8S_LIVE_SMOKE=1`), protected JetStream tests, and the other `#[ignore]` Helm renders (workbench, rc-smoke, pod-gc hygiene, workspace supervisor) were left ignored. They need a live cluster, disposable JetStream, or were outside this slice. The two contract Helm renders that now include this chart were run and passed.
 
-Working tree is clean on `feature/grok` at the results commit, parent `7edcb6306`.
+Working tree was clean on `feature/grok` at the results commit, parent `7edcb6306`.
+
+## Reconfirmation
+
+A previous run had already landed the four area commits above and a Verdict line. That Verdict line was deleted before this pass. The implementation was left as committed; the gates were re-run on toolchain rustc 1.97.1 (8bab26f4f 2026-07-14), cargo 1.97.1 (c980f4866 2026-06-30), helm v4.3.2+g8346aaa, with `CARGO_HOME=/workspace/coverage/cargo` and `RUSTUP_HOME=/usr/local/rustup`.
+
+- `cargo test --manifest-path src/rust/infrastructure/Cargo.toml -p forge-k8s` — pass, exit 0. Includes the six `host_firewall` unit tests, `mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_manifests`, and `mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_latest_tags`.
+- The two Helm contract tests marked `#[ignore]` were run again because helm is installed: `helm_renders_tag_identified_mission_control_declarations_and_rejects_foreign_latest` and `helm_renders_tag_only_mission_control_releases_without_hardcoded_shas` — both pass.
+- `cargo test --manifest-path src/rust/authoring/Cargo.toml -p forge-scene --test bdd_forge_host_firewall` — pass, 1 test, 4 scenarios (`host_firewall_reconciler_scenarios`).
+- `cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-repo-tools --bin forge-repo -- check-core-layers` — `Core layer check: 0 error(s)`.
+- `cargo run --manifest-path src/rust/authoring/Cargo.toml -p forge-repo-tools --bin forge-repo -- check-process-exec` — `Process-exec guard: 0 error(s) (2395 files scanned, 7 allowlisted sites across 6 files)`.
+- Helm render, exit 0:
+
+```
+helm template forge-host-firewall src/resources/deploy/k8s/charts/forge-host-firewall -n mission-control -f src/resources/deploy/k8s/environments/mission-control/forge-host-firewall.yaml
+```
+
+The rendered Deployment still has `hostNetwork: true`, the unprivileged `stage-reconciler` init container (`runAsUser: 10083`, `capabilities.drop: [ALL]`), the root `reconcile` container with `capabilities.drop: [ALL]` and `capabilities.add: [NET_ADMIN]`, and `automountServiceAccountToken: false`. The policy ConfigMap still has `ip saddr 192.168.4.95 tcp dport { 6443, 10250 } accept` ahead of `tcp dport { 6443, 10250 } reject`. The `host-firewall` build role still renders `-p forge-k8s --bin forge-host-firewall`. Rust under `host_firewall/` and `src/bin/forge-host-firewall.rs` still has no copy of `192.168.4.95`, `6443`, or `10250`.
+
+Nothing was applied to the live Mission Control host or the live cluster. Opt-in live k3s smoke, protected JetStream tests, and the other `#[ignore]` Helm renders stayed ignored.
 
 Verdict: PASS
