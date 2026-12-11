@@ -21,14 +21,15 @@
 {{- $mcp := eq .Values.role "mcp" -}}
 {{- $agent := eq .Values.role "source-agent" -}}
 {{- $relay := eq .Values.role "event-relay" -}}
+{{- $observer := eq .Values.role "github-observer" -}}
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- $assets := printf "%s/assets" (default "" $artifact.binaryPath | dir | dir) -}}
 {{- $agentSource := printf "%s/source" (default "" $artifact.binaryPath | dir | dir) -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
-{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081) .Values.role) -}}
-{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081) .Values.role) -}}
+{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "github-observer" 10083) .Values.role) -}}
+{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081 "github-observer" 10083) .Values.role) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -85,7 +86,7 @@ data:
       "max_retained_logs":{{ int64 .Values.ci.logging.maxRetainedLogs }},
       "token_file":"/opt/forge/private/operator.token"
     }
-  {{- else if not $relay }}
+  {{- else if and (not $relay) (not $observer) }}
   config.json: |
     {
       "listen":{"host":"127.0.0.1","port":18087},
@@ -103,7 +104,7 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
-  {{- if or $portal $endpoint $relay }}
+  {{- if or $portal $endpoint $relay $observer }}
   strategy:
     type: Recreate
   {{- end }}
@@ -163,7 +164,7 @@ spec:
             {{- if $artifact.claim }}
             - name: release
               mountPath: /source/forge-role
-              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay") .Values.role) | quote }}
+              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer") .Values.role) | quote }}
               readOnly: true
             {{- else }}
             - {name: release, mountPath: /source/forge-role, readOnly: true}
@@ -196,6 +197,19 @@ spec:
             - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: assets, mountPath: {{ $assets | quote }}, readOnly: true}
         {{- end }}
+        {{- else if $observer }}
+        - name: prepare-observer-credentials
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install"]
+          args: ["-m", "0600", "-t", "/opt/forge/private", "/input/github-observer.token", "/input/github-observer.hmac"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: observer-credentials, mountPath: /input, readOnly: true}
+            - {name: private, mountPath: /opt/forge/private}
         {{- else if not (or $endpoint $relay) }}
         - name: prepare-role-configuration
           image: {{ .Values.image | quote }}
@@ -230,7 +244,7 @@ spec:
           command: ["/opt/forge/runtime/$(FORGE_ROLE)"]
           {{- if or $portal $agent }}
           args: ["serve", "--config", "$(FORGE_ROLE_CONFIG)"]
-          {{- else if $relay }}
+          {{- else if or $relay $observer }}
           args: []
           {{- else }}
           args: ["--config", "$(FORGE_ROLE_CONFIG)"]
@@ -240,6 +254,18 @@ spec:
             {{- if $relay }}
             - {name: FORGE_RELAY_OWNER, value: {{ .Values.relay.owner | quote }}}
             - {name: FORGE_RELAY_NATS_URL, value: "nats://forge-jetstream.cicd.svc.cluster.local:4222"}
+            {{- else if $observer }}
+            - {name: FORGE_GITHUB_REPOSITORY, value: {{ .Values.observer.repository | quote }}}
+            - {name: FORGE_PROJECT_ALIAS, value: {{ .Values.observer.projectAlias | quote }}}
+            - {name: FORGE_GITHUB_API_URL, value: {{ default "https://api.github.com" .Values.observer.githubApiUrl | quote }}}
+            - {name: FORGE_DISPATCH_BASE_URL, value: {{ .Values.observer.dispatchBaseUrl | quote }}}
+            - {name: FORGE_OBSERVER_TOKEN_FILE, value: "/opt/forge/private/github-observer.token"}
+            - {name: FORGE_OBSERVER_HMAC_FILE, value: "/opt/forge/private/github-observer.hmac"}
+            - {name: FORGE_POLL_INTERVAL_SECS, value: {{ default 15 .Values.observer.pollIntervalSecs | quote }}}
+            - {name: FORGE_OBSERVER_READY_FILE, value: "/run/forge-observer-state/ready"}
+            {{- if .Values.observer.githubTokenSecret }}
+            - {name: FORGE_GITHUB_TOKEN_FILE, value: "/run/forge-github-token/token"}
+            {{- end }}
             {{- else }}
             - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else if $endpoint }}{{ $endpointConfig | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
             {{- end }}
@@ -255,7 +281,7 @@ spec:
             exec:
               command: {{ required "missing readiness command for the Forge role" (get (.Files.Get "files/role-readiness.yaml" | fromYaml) .Values.role) | toJson }}
             periodSeconds: 5
-          {{- if or $ci $endpoint $relay }}
+          {{- if or $ci $endpoint $relay $observer }}
           resources:
             requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
             limits: {cpu: 500m, memory: {{ ternary "256Mi" "128Mi" $mcp }}, ephemeral-storage: 128Mi}
@@ -289,6 +315,12 @@ spec:
             - {name: jetstream-publisher, mountPath: /run/forge-relay-nats, readOnly: true}
             - {name: database-socket, mountPath: /run/postgresql, readOnly: true}
             - {name: relay-state, mountPath: /run/forge-relay-state}
+            {{- else if $observer }}
+            - {name: private, mountPath: /opt/forge/private, readOnly: true}
+            - {name: observer-state, mountPath: /run/forge-observer-state}
+            {{- if .Values.observer.githubTokenSecret }}
+            - {name: github-token, mountPath: /run/forge-github-token, readOnly: true}
+            {{- end }}
             {{- else }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             {{- if not $ci }}
@@ -425,6 +457,30 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+        {{- else if $observer }}
+        - name: private
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: observer-state
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: observer-credentials
+          secret:
+            secretName: {{ include "forge-runtime.operatorSecret" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: github-observer.token, path: github-observer.token}
+              - {key: github-observer.hmac, path: github-observer.hmac}
+        {{- if .Values.observer.githubTokenSecret }}
+        - name: github-token
+          secret:
+            secretName: {{ .Values.observer.githubTokenSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: token, path: token}
+        {{- end }}
         {{- else }}
         - name: private
           emptyDir:

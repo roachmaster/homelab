@@ -599,3 +599,123 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         assert!(!cov_out.manifest_yaml.contains("140.82.112.0"));
     }
 }
+
+#[test]
+#[ignore = "requires the installed Helm client"]
+fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_policy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .unwrap();
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        Config::default(),
+    )));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let overlay = root.join(
+        "src/resources/deploy/k8s/environments/mission-control/forge-github-observer.yaml",
+    );
+    let out = render
+        .run(HelmTemplateInput {
+            release: "forge-github-observer".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![overlay.clone()],
+            set_values: Default::default(),
+            set_string_values: Default::default(),
+        })
+        .unwrap();
+    let docs: Vec<Value> = parse_rendered_documents(&out.manifest_yaml)
+        .unwrap()
+        .into_iter()
+        .map(|doc| serde_json::to_value(doc).unwrap())
+        .collect();
+    let get = |kind: &str, name: &str| {
+        docs.iter()
+            .find(|d| d["kind"] == kind && d["metadata"]["name"] == name)
+            .unwrap_or_else(|| panic!("missing rendered {kind}/{name}"))
+    };
+
+    // 1. Paired credential Secret provisioned with both bearer token and HMAC secret.
+    let secret = get("Secret", "forge-github-observer-credentials");
+    assert!(
+        secret["data"]["github-observer.token"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "observer Secret must provision github-observer.token"
+    );
+    assert!(
+        secret["data"]["github-observer.hmac"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "observer Secret must provision github-observer.hmac"
+    );
+
+    // 2. Deployment runs forge-github-observer confined, read-only rootfs, zero inbound ports,
+    //    zero database socket, zero workspace PVC, zero git-writer Secret.
+    let deploy = get("Deployment", "forge-github-observer");
+    let pod = &deploy["spec"]["template"]["spec"];
+    assert_eq!(pod["automountServiceAccountToken"], false);
+    assert_eq!(pod["securityContext"]["runAsUser"], 10083);
+    assert!(pod["initContainers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "prepare-observer-credentials"));
+    let container = &pod["containers"][0];
+    assert_eq!(container["command"], json!(["/opt/forge/runtime/$(FORGE_ROLE)"]));
+    assert!(container.get("ports").is_none());
+    assert_eq!(
+        container["readinessProbe"]["exec"]["command"],
+        json!(["/usr/bin/test", "-f", "/run/forge-observer-state/ready"])
+    );
+    let env = container["env"].as_array().unwrap();
+    for (k, expected) in [
+        ("FORGE_ROLE", "github-observer"),
+        ("FORGE_GITHUB_REPOSITORY", "roachmaster/homelab"),
+        ("FORGE_PROJECT_ALIAS", "homelab"),
+        ("FORGE_OBSERVER_TOKEN_FILE", "/opt/forge/private/github-observer.token"),
+        ("FORGE_OBSERVER_HMAC_FILE", "/opt/forge/private/github-observer.hmac"),
+        ("FORGE_OBSERVER_READY_FILE", "/run/forge-observer-state/ready"),
+    ] {
+        assert!(
+            env.iter().any(|e| e["name"] == k && e["value"] == expected),
+            "missing env {k}={expected}"
+        );
+    }
+    let vols = pod["volumes"].as_array().unwrap();
+    assert!(vols.iter().all(|v| v["name"] != "database-socket"));
+    assert!(pod_spec_secret_refs(pod)
+        .iter()
+        .all(|s| s == "forge-github-observer-credentials"));
+
+    // 3. NetworkPolicy enforces zero ingress and bounded GitHub 443 + runner egress.
+    let net = get("NetworkPolicy", "forge-github-observer-runtime");
+    assert_eq!(net["spec"]["ingress"], json!([]));
+    let egress = net["spec"]["egress"].as_array().unwrap();
+    assert_eq!(egress.len(), 4);
+    assert_eq!(egress[1]["to"][0]["ipBlock"]["cidr"], "140.82.112.0/20");
+    assert_eq!(egress[2]["to"][0]["ipBlock"]["cidr"], "192.30.252.0/22");
+    assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.168.4.10/32");
+    assert_eq!(egress[3]["ports"][0]["port"], 18083);
+
+    // 4. Reject overly broad or private observer.githubCidrs at render time.
+    for bad_cidr in ["0.0.0.0/0", "10.43.0.0/16", "192.168.4.0/24"] {
+        let mut set_values = BTreeMap::new();
+        set_values.insert("observer.githubCidrs[0]".into(), bad_cidr.to_string());
+        assert!(
+            render
+                .run(HelmTemplateInput {
+                    release: "forge-github-observer".into(),
+                    namespace: "cicd".into(),
+                    chart_dir: "forge-runtime".into(),
+                    values_files: vec![overlay.clone()],
+                    set_values,
+                    set_string_values: Default::default(),
+                })
+                .is_err(),
+            "unsafe observer.githubCidrs {bad_cidr} must fail Helm render"
+        );
+    }
+}

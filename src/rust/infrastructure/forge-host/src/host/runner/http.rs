@@ -25,6 +25,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use forge_work::drive_packet::{self, DrivePacketDispatchPort, DrivePacketError};
+use forge_work::github_ingress::{self, GitHubIngestError};
 use forge_work::work_api::{self, WorkApiService};
 use forge_work::WorkError;
 
@@ -119,6 +120,7 @@ enum Api {
     Work,
     Usage,
     DrivePacket,
+    GitHubIngest,
     History,
 }
 
@@ -136,6 +138,11 @@ fn select_api(headers: &Headers) -> Api {
         .any(|value| drive_packet::handles(value))
     {
         Api::DrivePacket
+    } else if destinations
+        .iter()
+        .any(|value| github_ingress::handles(value))
+    {
+        Api::GitHubIngest
     } else {
         Api::History
     }
@@ -176,6 +183,10 @@ fn failed(api: Api, correlation: Option<&str>, status: u16, code: &str) -> (u16,
         Api::DrivePacket => drive_packet::failed(
             correlation,
             &DrivePacketError::rejected(status, code_static(code), code),
+        ),
+        Api::GitHubIngest => github_ingress::failed(
+            correlation,
+            &GitHubIngestError::rejected(status, code_static(code), code),
         ),
         Api::History => history_failed(correlation, status, code),
     }
@@ -385,6 +396,7 @@ fn dispatch(
     task_submit_only: bool,
     control_only: bool,
     drive_packet_only: bool,
+    github_observer_only: bool,
 ) -> (u16, Value) {
     let api = select_api(headers);
     let correlation = request_id(headers);
@@ -394,7 +406,7 @@ fn dispatch(
     let correlation = correlation.as_str();
     match api {
         Api::Work => {
-            if drive_packet_only {
+            if drive_packet_only || github_observer_only {
                 return failed(api, Some(correlation), 403, "denied");
             }
             let (route, versions) = match work_api::destination(headers) {
@@ -440,7 +452,7 @@ fn dispatch(
             work_api::defect_metadata_response(response, versions.defect_metadata)
         }
         Api::Usage => {
-            if task_submit_only || control_only || drive_packet_only {
+            if task_submit_only || control_only || drive_packet_only || github_observer_only {
                 return failed(api, Some(correlation), 403, "denied");
             }
             let destination = match dispatch_destination(headers) {
@@ -476,7 +488,7 @@ fn dispatch(
             if !canonical_path {
                 return failed(api, Some(correlation), 404, "not_found");
             }
-            if task_submit_only || control_only {
+            if task_submit_only || control_only || github_observer_only {
                 return failed(api, Some(correlation), 403, "denied");
             }
             let destination = match dispatch_destination(headers) {
@@ -505,6 +517,24 @@ fn dispatch(
                 Ok(outcome) => drive_packet::dispatch_response(&outcome),
                 Err(error) => drive_packet::failed(Some(correlation), &error),
             }
+        }
+        Api::GitHubIngest => {
+            if !canonical_path {
+                return failed(api, Some(correlation), 404, "not_found");
+            }
+            if !github_observer_only {
+                return failed(api, Some(correlation), 403, "denied");
+            }
+            let Some(ingress) = &services.github_observer else {
+                return failed(api, Some(correlation), 403, "denied");
+            };
+            github_ingest::dispatch_registered(
+                ingress,
+                headers,
+                raw_body,
+                body_headers_ok,
+                correlation,
+            )
         }
         Api::History => failed(api, Some(correlation), 404, "not_found"),
     }
@@ -564,13 +594,6 @@ fn handle_connection(
         respond_with_allow(&mut stream, status, &body, allow);
         return;
     }
-    if header_values(&request.headers, "Forge-Destination")
-        .contains(&forge_work::github_ingress::GITHUB_EVENT_INGEST_DESTINATION)
-    {
-        let (status, body, allow) = github_ingest::dispatch(services, &request, &authorization);
-        respond_with_allow(&mut stream, status, &body, allow);
-        return;
-    }
 
     let authorized = if dispatch_path {
         authorization.len() == 1 && constant_time_eq(authorization[0], &format!("Bearer {token}"))
@@ -610,7 +633,40 @@ fn handle_connection(
         respond(&mut stream, 403, &json!({"error": "denied"}));
         return;
     }
-    if !authorized && !task_submit_only && !control_only && !drive_packet_only {
+    let github_observer_only = !authorized
+        && services
+            .github_observer
+            .as_ref()
+            .is_some_and(|ingress| ingress.matches_bearer(&authorization));
+    if github_observer_only {
+        if request.path != CANONICAL_DISPATCH {
+            respond(&mut stream, 404, &json!({"error": "not_found"}));
+            return;
+        }
+        if request.method != "POST" {
+            respond_with_allow(
+                &mut stream,
+                405,
+                &json!({"error": "method_not_allowed"}),
+                Some("POST"),
+            );
+            return;
+        }
+        if select_api(&request.headers) != Api::GitHubIngest {
+            respond(&mut stream, 403, &json!({"error": "denied"}));
+            return;
+        }
+    }
+    if !authorized
+        && !task_submit_only
+        && !control_only
+        && !drive_packet_only
+        && !github_observer_only
+    {
+        if select_api(&request.headers) == Api::GitHubIngest {
+            respond(&mut stream, 403, &json!({"error": "denied"}));
+            return;
+        }
         respond(&mut stream, 401, &json!({"error": "unauthorized"}));
         return;
     }
@@ -652,6 +708,7 @@ fn handle_connection(
             task_submit_only,
             control_only,
             drive_packet_only,
+            github_observer_only,
         );
         if serde_json::to_string(&body)
             .map(|text| text.len())

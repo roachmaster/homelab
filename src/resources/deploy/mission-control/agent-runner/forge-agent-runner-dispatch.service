@@ -11,6 +11,8 @@ Environment=FORGE_RUNNER_MODE=dispatch
 EnvironmentFile=-/etc/homelab-forge/agent-runner/runner.env
 LoadCredential=runner.token:/etc/homelab-forge/agent-runner/token
 LoadCredential=drive-packet.token:/etc/homelab-forge/agent-runner/drive-packet.token
+LoadCredential=github-observer.token:/etc/homelab-forge/agent-runner/github-observer.token
+LoadCredential=github-observer.hmac:/etc/homelab-forge/agent-runner/github-observer.hmac
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

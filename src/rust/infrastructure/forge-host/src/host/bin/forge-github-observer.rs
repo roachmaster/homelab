@@ -204,6 +204,14 @@ fn run() -> Result<(), String> {
     ctrlc::set_handler(move || stop_flag.store(true, Ordering::SeqCst))
         .map_err(|_| "failed to install shutdown handler".to_owned())?;
 
+    if let Ok(ready_path) = env::var("FORGE_OBSERVER_READY_FILE") {
+        let trimmed = ready_path.trim();
+        if !trimmed.is_empty() {
+            std::fs::write(trimmed, b"ready\n")
+                .map_err(|e| format!("cannot write observer readiness file `{trimmed}`: {e}"))?;
+        }
+    }
+
     let once = env::args().any(|arg| arg == "--once");
     loop {
         match observer.poll_once() {
