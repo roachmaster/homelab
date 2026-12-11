@@ -30,3 +30,68 @@ workspaceSupervisor:
 
 # For MCP and portal, supply {team_name, audience, jwks} or mount forge-<role>-access.
 accessPolicy: {}
+
+# Per-service owned release PVCs, cross-namespace database read-only projection,
+# and optional release-stager sidecar (sub-slice B).
+ownedRelease:
+  manageOwnedClaims: false
+  storageClass: forge-workspace-local
+  claimSize: 2Gi
+  globalBinariesClaim: forge-release-binaries
+  globalWebClaim: forge-release-web
+  services:
+    portal:
+      namespace: mission-control
+      deployment: forge-portal
+      mountsWeb: true
+      globalBinariesClaim: forge-release-binaries
+    mcp:
+      namespace: mission-control
+      deployment: forge-mcp
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries
+    source-agent:
+      namespace: mission-control
+      deployment: forge-source-agent
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries
+    ci:
+      namespace: cicd
+      deployment: forge-ci-planner
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries
+    pg-proxy:
+      namespace: database
+      deployment: forge-pg-proxy
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries-ro
+    event-relay:
+      namespace: cicd
+      deployment: forge-event-relay
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries
+    branch-guardian:
+      namespace: cicd
+      deployment: forge-branch-guardian
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries
+  databaseProjection:
+    enabled: false
+    pvName: forge-database-global-release-ro
+    pvcName: forge-release-binaries-ro
+    namespace: database
+    storageClass: forge-release-readonly
+    hostPath: /var/lib/forge-release/global-release
+    nodeName: mission-control
+    storageSize: 8Gi
+    admissionPolicy: true
+  stager:
+    enabled: false
+    image: localhost/forge-base:latest
+    binarySubPath: current/bin/forge-service-stager
+    natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
+    sourceMode: local-pvc
+    dispatchOrigin: ""
+    dispatchSecret: ""
+    natsSecret: ""
+    fetchSecret: ""
