@@ -13,6 +13,7 @@ Every file in this section:
 - [forge-agent-feedback-loop.md](forge-agent-feedback-loop.md)
 - [forge-agent-usage.md](forge-agent-usage.md)
 - [forge-autonomous-agent-workflow.md](forge-autonomous-agent-workflow.md)
+- [forge-branch-guardian-and-defects.md](forge-branch-guardian-and-defects.md)
 - [forge-coding-agent-dispatch.md](forge-coding-agent-dispatch.md)
 - [forge-game-asset-pipeline.md](forge-game-asset-pipeline.md)
 - [forge-game-debug.md](forge-game-debug.md)
