@@ -7,6 +7,7 @@ use forge_clients::process::boot::Config as ProcessConfig;
 use forge_clients::process::{ProcessOps, ProcessService};
 use forge_clients::{register as register_clients, FacadeConfig};
 use forge_core::bootstrap::Registry;
+use forge_core::bridge::DispatchError;
 use forge_core::command::{validate_descriptors, DescribeCommand};
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
@@ -35,6 +36,7 @@ use forge_k8s::bridge::{
 };
 use forge_k8s::config::K8sConfig;
 use forge_k8s::describe::K8sCommandCatalog;
+use forge_k8s::error::SCHEMA_VERIFY_INCOMPLETE_EXIT;
 use forge_k8s::helm::postgres::POSTGRES_NAMESPACE;
 use forge_k8s::helm::tasks::{
     HelmStatusInput, HelmTemplateInput, HelmUninstallInput, HelmUpgradeInstallInput,
@@ -170,14 +172,14 @@ fn header(route: &str, id: &str) -> Result<Header, String> {
     Header::new(key, id).map_err(|e| e.to_string())
 }
 
-fn run() -> Result<(), String> {
+fn run() -> Result<ExitCode, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first().map(String::as_str) else {
         return Err(usage().to_string());
     };
     if cmd == "-h" || cmd == "--help" {
         println!("{}", usage());
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     if cmd == "describe" {
         let catalog = K8sCommandCatalog;
@@ -191,7 +193,7 @@ fn run() -> Result<(), String> {
             "{}",
             serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?
         );
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let bootstrap_fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
@@ -203,7 +205,7 @@ fn run() -> Result<(), String> {
             cfg.k3s.node_name,
             cfg.helm.chart_root.display()
         );
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let config = load_config(&bootstrap_fs, flag_value(&args, "--config"))?;
@@ -451,7 +453,16 @@ fn run() -> Result<(), String> {
                 K8sPayload::PostgresSchema(path, action),
             );
             let ctx = K8sBridgeContext { caller, state };
-            let out = bridge.dispatch(env, &ctx).map_err(|e| e.to_string())?;
+            let out = match bridge.dispatch(env, &ctx) {
+                Ok(out) => out,
+                Err(ref err @ DispatchError::Handler(ref failure))
+                    if failure.cli_exit_code() == SCHEMA_VERIFY_INCOMPLETE_EXIT =>
+                {
+                    eprintln!("forge-k8s: {err}");
+                    return Ok(ExitCode::from(SCHEMA_VERIFY_INCOMPLETE_EXIT));
+                }
+                Err(err) => return Err(err.to_string()),
+            };
             if let K8sResponse::PostgresSchema(report) = out.payload {
                 if let Some(sql) = report.sql {
                     print!("{sql}");
@@ -969,13 +980,15 @@ fn run() -> Result<(), String> {
         }
         _ => return Err(usage().to_string()),
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
-    if let Err(err) = run() {
-        eprintln!("forge-k8s: {err}");
-        return ExitCode::FAILURE;
+    match run() {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("forge-k8s: {err}");
+            ExitCode::FAILURE
+        }
     }
-    ExitCode::SUCCESS
 }

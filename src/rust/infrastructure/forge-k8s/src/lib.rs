@@ -47,8 +47,8 @@ pub use mac_node::{
 };
 pub use port::{
     CliHelmClient, CliK3sClient, HelmRequest, HelmResponse, HttpProbeRequest, HttpProbeResponse,
-    K3sRequest, K3sResponse, KubectlOutput, MemoryHttpProbeClient, NoopSleeper, Sleeper,
-    StdSleeper, TcpHttpProbeClient,
+    K3sRequest, K3sResponse, KubectlOutput, MemoryHttpProbeClient, NoopSleeper,
+    PostgresSchemaBudget, Sleeper, StdSleeper, TcpHttpProbeClient,
 };
 pub use recorded::{
     RecordedHelmClient, RecordedHttpProbeClient, RecordedK3sClient, RecordedLiveSmokeCluster,

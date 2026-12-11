@@ -46,6 +46,16 @@ impl HostService {
     }
 }
 
+/// Which subprocess budget a schema `psql` invocation uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostgresSchemaBudget {
+    /// Provision, preflight, and migrate. Bounded by `command_timeout_secs`.
+    Mutate,
+    /// A post-commit verify phase. Bounded by the catalogue-sized verify budget.
+    /// `scripts` is the number of SQL files inlined into the phase.
+    Verify { scripts: u32 },
+}
+
 /// Typed requests executed through the `k3s` / `kubectl` CLI port.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K3sRequest {
@@ -176,6 +186,7 @@ pub enum K3sRequest {
         database: String,
         pod: String,
         sql: Vec<u8>,
+        budget: PostgresSchemaBudget,
     },
     PostgresSql {
         database: String,

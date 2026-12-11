@@ -4,7 +4,7 @@ use crate::config::K3sConfig;
 use crate::error::K8sError;
 use crate::helm::postgres::POSTGRES_NAMESPACE;
 use crate::k3s::postgres_sql::validate_database;
-use crate::port::{K3sRequest, WorkloadLogTarget};
+use crate::port::{K3sRequest, PostgresSchemaBudget, WorkloadLogTarget};
 use crate::validation::{
     validate_dns_label, validate_https_url, validate_k3s_version, validate_label_selector,
     validate_no_parent_traversal, validate_safe_token,
@@ -780,6 +780,13 @@ pub fn build_k3s_process_request(
         K3sRequest::PostgresSql { database, sql }
         | K3sRequest::PostgresSchema { database, sql, .. } => {
             validate_database(database)?;
+            let phase_timeout = match req {
+                K3sRequest::PostgresSchema {
+                    budget: PostgresSchemaBudget::Verify { scripts },
+                    ..
+                } => config.schema_verify_phase_timeout(u64::from(*scripts)),
+                _ => config.command_timeout_secs,
+            };
             let pod = match req {
                 K3sRequest::PostgresSchema { pod, .. } => pod.as_str(),
                 _ => "postgres-0",
@@ -792,10 +799,7 @@ pub fn build_k3s_process_request(
             }
             let mut argv = kubectl_base_argv(config)?;
             argv.pop();
-            argv.push(format!(
-                "--request-timeout={}s",
-                config.command_timeout_secs
-            ));
+            argv.push(format!("--request-timeout={phase_timeout}s"));
             argv.extend([
                 "exec".into(),
                 "--namespace".into(),
@@ -818,6 +822,7 @@ pub fn build_k3s_process_request(
             }
             argv.push("--file=-".into());
             let mut request = bounded_process(config, argv, StdinPolicy::Bytes(sql.clone()));
+            request.timeout = TimeoutPolicy::Bounded(Duration::from_secs(phase_timeout));
             request.env = EnvPolicy::Cleared {
                 retain: vec!["PATH".into(), "HOME".into(), "LANG".into(), "LC_ALL".into()],
                 set: if matches!(req, K3sRequest::PostgresSchema { .. }) {

@@ -400,7 +400,7 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
     },
     CommandDescriptor {
         name: "k3s.postgres_schema_apply",
-        help: "Apply the declared schema pipeline to the selected K3s PostgreSQL 16 instance.",
+        help: "Apply the declared schema pipeline. Verify phases use a catalogue-sized timeout. A verify timeout after commit names the committed version and exits 2.",
         arguments: &[
             ArgumentDescriptor {
                 name: "pod",

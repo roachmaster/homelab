@@ -374,7 +374,8 @@ fn k3s_args_covers_all_request_variants_and_rejects_bad_inputs() {
         &K3sRequest::PostgresSchema {
             database: "forge".into(),
             pod: "postgres16-0".into(),
-            sql: b"SELECT 1;".to_vec()
+            sql: b"SELECT 1;".to_vec(),
+            budget: forge_k8s::PostgresSchemaBudget::Mutate,
         }
     )
     .is_ok());

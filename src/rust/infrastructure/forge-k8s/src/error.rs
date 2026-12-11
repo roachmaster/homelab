@@ -19,6 +19,14 @@ pub enum K8sError {
         stderr: String,
     },
     Process(String),
+    /// Migrate's transaction committed, then a later verify phase stopped
+    /// before it could pass or fail. Distinct from drift, which stays
+    /// [`Self::CommandFailed`].
+    SchemaVerifyIncomplete {
+        committed_version: u32,
+        phase: String,
+        detail: String,
+    },
     Io(String),
     Parse(String),
     NotReady(String),
@@ -44,6 +52,14 @@ impl fmt::Display for K8sError {
                 stderr.trim()
             ),
             Self::Process(msg) => write!(f, "k8s process execution error: {msg}"),
+            Self::SchemaVerifyIncomplete {
+                committed_version,
+                phase,
+                detail,
+            } => write!(
+                f,
+                "schema apply committed version {committed_version}; verify phase {phase} did not finish: {detail}; the migration is durable; re-run apply to finish verification"
+            ),
             Self::Io(msg) => write!(f, "k8s filesystem error: {msg}"),
             Self::Parse(msg) => write!(f, "k8s output parse error: {msg}"),
             Self::NotReady(msg) => write!(f, "k8s resource not ready: {msg}"),
@@ -52,6 +68,21 @@ impl fmt::Display for K8sError {
             }
             Self::HttpProbe(msg) => write!(f, "http probe failed: {msg}"),
             Self::CleanupFailed(msg) => write!(f, "smoke cleanup failed: {msg}"),
+        }
+    }
+}
+
+/// Process exit for [`K8sError::SchemaVerifyIncomplete`].
+/// Migrate failure and verify drift stay on exit 1.
+pub const SCHEMA_VERIFY_INCOMPLETE_EXIT: u8 = 2;
+
+impl K8sError {
+    /// CLI status for this failure. Incomplete verify exits 2. Every other
+    /// failure exits 1.
+    pub fn cli_exit_code(&self) -> u8 {
+        match self {
+            Self::SchemaVerifyIncomplete { .. } => SCHEMA_VERIFY_INCOMPLETE_EXIT,
+            _ => 1,
         }
     }
 }

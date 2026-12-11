@@ -38,11 +38,18 @@ impl IoClient for Script<'_> {
         match step.expected {
             Expected::Request(expected) => assert_eq!(request, expected),
             Expected::ReloadScram => {
-                let K3sRequest::PostgresSchema { database, pod, sql } = request else {
+                let K3sRequest::PostgresSchema {
+                    database,
+                    pod,
+                    sql,
+                    budget,
+                } = request
+                else {
                     panic!("expected PostgreSQL authentication reload, received {request:?}");
                 };
                 assert_eq!(database, "postgres");
                 assert_eq!(pod, "postgres16-0");
+                assert_eq!(budget, crate::port::PostgresSchemaBudget::Mutate);
                 let sql = String::from_utf8(sql).unwrap();
                 assert!(sql.contains("pg_hba_file_rules WHERE error IS NOT NULL"));
                 assert!(sql.contains("database = ARRAY['forge_agent']"));
