@@ -13,9 +13,9 @@ BEGIN
     ) AS signatures(signature,digest) LOOP
         SELECT * INTO STRICT installed FROM pg_proc WHERE oid=p.signature::regprocedure;
         IF installed.proowner<>'forge_agent_owner'::regrole
-           OR encode(sha256(convert_to(installed.prosrc,'UTF8')),'hex')<>CASE
+           OR (encode(sha256(convert_to(installed.prosrc,'UTF8')),'hex')<>CASE
                WHEN p.signature='forge_agent.main_merge_admissible(text,text,text,uuid,uuid)' AND EXISTS
-                    (SELECT FROM forge_agent.schema_migrations WHERE version=69) THEN '2922d74698baca84a40cbf83ae8ee0b4e8e8a1373979efce3cc11d1cd9b9bf75' ELSE p.digest END
+                    (SELECT FROM forge_agent.schema_migrations WHERE version=69) THEN '2922d74698baca84a40cbf83ae8ee0b4e8e8a1373979efce3cc11d1cd9b9bf75' ELSE p.digest END)
            OR installed.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp'] THEN
             RAISE EXCEPTION 'Main merge admission authority drift for %',p.signature;
         END IF;
