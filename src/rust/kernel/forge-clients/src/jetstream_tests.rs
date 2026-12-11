@@ -6,6 +6,7 @@ use async_nats::jetstream::stream::{DiscardPolicy, RetentionPolicy};
 
 fn base_topology() -> Topology {
     Topology {
+        guardian_streams: false,
         task_max_bytes: 1_048_576,
         task_max_deliver: Some(3),
         task_max_age: Duration::from_secs(600),
@@ -368,4 +369,37 @@ fn topology_configuration_migration_drift_and_retirement_run_offline() {
     // JetStreamError Display formatting
     let err = failed("sample");
     assert_eq!(format!("{err}"), "JetStream sample failed");
+}
+
+#[test]
+fn guardian_streams_use_declared_subjects_and_bounded_file_storage() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let topology = Topology {
+        guardian_streams: true,
+        ..base_topology()
+    };
+    session.configure_topology(topology.clone()).unwrap();
+
+    for (name, subjects) in [
+        (
+            GUARDIAN_STREAM,
+            vec![
+                "forge.guardian.main.*",
+                "forge.guardian.rc.*",
+                "forge.guardian.release.*",
+            ],
+        ),
+        (
+            DEFECT_STREAM,
+            vec!["forge.defects.main.*", "forge.defects.rc.*"],
+        ),
+    ] {
+        let config = driver.get_stream_info(name).unwrap().config;
+        assert_eq!(config.subjects, subjects);
+        assert_eq!(config.retention, RetentionPolicy::Limits);
+        assert_eq!(config.storage, StorageType::File);
+        assert_eq!(config.max_bytes, topology.release_max_bytes);
+        assert_eq!(config.max_age, topology.release_max_age);
+    }
 }

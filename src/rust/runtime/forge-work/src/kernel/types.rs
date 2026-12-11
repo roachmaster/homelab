@@ -77,6 +77,8 @@ pub enum LifecycleKind {
     CodingTask,
     PeerReview,
     CiGate,
+    BranchGuardian,
+    DefectRepair,
     ReleasePromotion,
     GpuInference,
 }
@@ -87,6 +89,8 @@ impl LifecycleKind {
             Self::CodingTask => "coding_task",
             Self::PeerReview => "peer_review",
             Self::CiGate => "ci_gate",
+            Self::BranchGuardian => "branch_guardian",
+            Self::DefectRepair => "defect_repair",
             Self::ReleasePromotion => "release_promotion",
             Self::GpuInference => "gpu_inference",
         }
@@ -97,6 +101,8 @@ impl LifecycleKind {
             "coding_task" => Ok(Self::CodingTask),
             "peer_review" => Ok(Self::PeerReview),
             "ci_gate" => Ok(Self::CiGate),
+            "branch_guardian" => Ok(Self::BranchGuardian),
+            "defect_repair" => Ok(Self::DefectRepair),
             "release_promotion" => Ok(Self::ReleasePromotion),
             "gpu_inference" => Ok(Self::GpuInference),
             _ => Err(KernelError::Validation(format!(

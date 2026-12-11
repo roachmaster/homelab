@@ -31,3 +31,4 @@ workspace_consumers:
   - agy
   - grok
   - muse
+guardian_streams: true

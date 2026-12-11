@@ -33,6 +33,8 @@ struct Declaration {
     retire_empty_task_consumers: Vec<String>,
     release_consumers: Vec<String>,
     #[serde(default)]
+    guardian_streams: bool,
+    #[serde(default)]
     workspace_consumers: Vec<String>,
 }
 
@@ -72,6 +74,7 @@ impl Declaration {
         }
         Ok(Topology {
             task_max_bytes: self.task_max_bytes,
+            guardian_streams: self.guardian_streams,
             task_max_deliver: self.task_max_deliver,
             task_max_age: Duration::from_secs(self.task_max_age_seconds.unwrap_or_default()),
             release_max_bytes: self.release_max_bytes,

@@ -623,6 +623,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=86) A
 \ir migrations/0086_fsm_kernel_sub_events_artifact_entitlement.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(86,'fsm_kernel_sub_events_artifact_entitlement');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=87) AS apply_0087
+\gset
+\if :apply_0087
+\ir migrations/0087_branch_guardian_and_defects.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(87,'branch_guardian_and_defects');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

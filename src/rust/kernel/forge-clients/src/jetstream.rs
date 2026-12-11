@@ -15,6 +15,8 @@ use driver::{AsyncNatsDriver, DeliveryOps, JetStreamDriver, StreamState};
 use forge_core::io_client::IoClient;
 use std::{fmt, sync::Arc, time::Duration};
 
+pub const GUARDIAN_STREAM: &str = "FORGE_GUARDIANS";
+pub const DEFECT_STREAM: &str = "FORGE_DEFECTS";
 pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
 pub const ADVISORY_STREAM: &str = "FORGE_TASK_ADVISORIES";
@@ -33,6 +35,7 @@ pub struct Credentials {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Topology {
+    pub guardian_streams: bool,
     pub task_max_bytes: i64,
     pub task_max_deliver: Option<i64>,
     pub task_max_age: Duration,
@@ -326,6 +329,32 @@ impl JetStreamSession {
             subjects: vec![WORKSPACE_SUBJECT.into()],
             ..release_config.clone()
         };
+        if topology.guardian_streams {
+            for (name, subjects) in [
+                (
+                    GUARDIAN_STREAM,
+                    [
+                        "forge.guardian.main.*",
+                        "forge.guardian.rc.*",
+                        "forge.guardian.release.*",
+                    ]
+                    .as_slice(),
+                ),
+                (
+                    DEFECT_STREAM,
+                    ["forge.defects.main.*", "forge.defects.rc.*"].as_slice(),
+                ),
+            ] {
+                ensure_stream(
+                    self.driver.as_ref(),
+                    stream::Config {
+                        name: name.into(),
+                        subjects: subjects.iter().map(|subject| (*subject).into()).collect(),
+                        ..release_config.clone()
+                    },
+                )?;
+            }
+        }
         let _ = ensure_stream(self.driver.as_ref(), release_config)?;
         if !topology.workspace_consumers.is_empty() {
             let _ = ensure_stream(self.driver.as_ref(), workspaces)?;
