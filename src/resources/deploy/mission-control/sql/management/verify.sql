@@ -695,5 +695,6 @@ ORDER BY version;
 \ir verify-release-ref-promotion.sql
 \ir verify-workspace-verification-inputs.sql
 \ir verify-fsm-event-kernel.sql
+\ir verify-workspace-publish-authority.sql
 
 COMMIT;
