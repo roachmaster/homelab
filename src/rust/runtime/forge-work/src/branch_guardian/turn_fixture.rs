@@ -45,6 +45,8 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
     let turn = Turn {
         id: uuid::Uuid::from_u128(1),
         healthy: healthy.clone(),
+        author: "codex".to_owned(),
+        qualified: None,
     };
     let failure = GateFailure {
         repro_target: "embedded-saga".into(),
@@ -65,11 +67,12 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
             turn: claimed,
             event: published,
             decision,
-            notification,
+            notifications,
         } => {
             assert_eq!(claimed, turn);
             assert_eq!(published, event);
-            let notification = notification.unwrap();
+            assert_eq!(notifications.len(), 1);
+            let notification = &notifications[0];
             if pass {
                 assert_eq!(decision, Decision::Promoted(candidate.clone()));
                 assert_eq!(notification.stream, "FORGE_WORKSPACES");
@@ -135,6 +138,7 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
             effects.borrow_mut().push("commit-tree");
             Ok(GitResponse::Observed(commit))
         }
+        other => panic!("unexpected git request: {other:?}"),
     });
     let suite = Double::new(|verified: Verify| {
         assert_eq!(verified.candidate, candidate);

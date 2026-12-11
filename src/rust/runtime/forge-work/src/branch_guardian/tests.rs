@@ -108,3 +108,57 @@ fn branch_guardian_git_rollback_object_has_exact_tree_and_parent() {
     );
     assert_eq!(run(&["rev-parse", &format!("{}^", restored.oid)]), head);
 }
+
+#[test]
+fn branch_guardian_rc_promotes_after_order3_verification() {
+    let decision = super::tier_fixture::evaluate_rc(true);
+    assert!(matches!(decision, Decision::Promoted(_)));
+}
+
+#[test]
+fn branch_guardian_rc_resets_and_emits_defect_and_excise() {
+    let decision = super::tier_fixture::evaluate_rc(false);
+    assert!(matches!(decision, Decision::Quarantined { .. }));
+}
+
+#[test]
+fn branch_guardian_main_excises_a_tip_culprit() {
+    let decision = super::tier_fixture::evaluate_excise_tip();
+    assert!(matches!(decision, Decision::Excised { .. }));
+}
+
+#[test]
+fn branch_guardian_release_promotes_behind_a_qualifying_receipt() {
+    let qualified = Revision {
+        oid: "c".repeat(40),
+        tree: "2".repeat(40),
+    };
+    let decision = super::tier_fixture::evaluate_release(Some(qualified));
+    assert!(matches!(decision, Decision::Promoted(_)));
+}
+
+#[test]
+fn branch_guardian_release_refuses_without_a_receipt() {
+    let decision = super::tier_fixture::evaluate_release(None);
+    assert_eq!(
+        decision,
+        Decision::Refused {
+            reason: RefusalReason::NoQualifyingReceipt
+        }
+    );
+}
+
+#[test]
+fn branch_guardian_release_refuses_a_mismatched_receipt() {
+    let other = Revision {
+        oid: "9".repeat(40),
+        tree: "9".repeat(40),
+    };
+    let decision = super::tier_fixture::evaluate_release(Some(other));
+    assert_eq!(
+        decision,
+        Decision::Refused {
+            reason: RefusalReason::ReceiptMismatch
+        }
+    );
+}
