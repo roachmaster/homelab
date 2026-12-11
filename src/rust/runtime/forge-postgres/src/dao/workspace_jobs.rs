@@ -404,11 +404,42 @@ impl PublishOrders {
                         }
                     }
                     "retry" => {
-                        let reason = result["outcome"]["reason"]
+                        let job_uid = uid("job_uid")?;
+                        let pod_uid = uid("pod_uid")?;
+                        if !forge_work::worker::workspace_sync::pod_stopped(
+                            &result["pod"],
+                            &self.0.assignment.namespace,
+                            job_uid,
+                            pod_uid,
+                        ) {
+                            return Err(bad("retry result lacks exact stopped Pod evidence"));
+                        }
+                        let msg: WriterMessage = serde_json::from_value(result["outcome"].clone())
+                            .map_err(|_| bad("invalid publish retry outcome"))?;
+                        let writer_terminated = result["pod"]["status"]["containerStatuses"]
+                            .as_array()
+                            .and_then(|list| list.iter().find(|c| c["name"] == "writer"))
+                            .map(|c| &c["state"]["terminated"])
+                            .ok_or_else(|| bad("missing terminated writer container"))?;
+                        if writer_terminated["exitCode"].as_i64() != Some(0) {
+                            return Err(bad("retry writer container did not exit 0"));
+                        }
+                        let raw_msg = writer_terminated["message"]
                             .as_str()
-                            .filter(|s| !s.trim().is_empty() && s.len() <= 2048)
-                            .ok_or_else(|| bad("invalid publish retry reason"))?
-                            .to_owned();
+                            .ok_or_else(|| bad("missing writer termination message"))?;
+                        let term_msg: WriterMessage = serde_json::from_str(raw_msg)
+                            .map_err(|_| bad("invalid writer termination message"))?;
+                        if term_msg != msg {
+                            return Err(bad(
+                                "retry outcome differs from bound writer termination receipt",
+                            ));
+                        }
+                        let WriterMessage::Retry { reason } = msg else {
+                            return Err(bad("unexpected publish retry variant"));
+                        };
+                        if reason.trim().is_empty() || reason.len() > 2048 {
+                            return Err(bad("invalid publish retry reason"));
+                        }
                         Ok(PublishOrderObservation::Retry { reason })
                     }
                     _ => Err(bad("unsupported publish order disposition")),

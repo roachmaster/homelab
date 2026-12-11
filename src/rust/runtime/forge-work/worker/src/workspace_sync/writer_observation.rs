@@ -96,6 +96,7 @@ pub(super) fn observation(
         }
         WriterMessage::Conflict { conflict: c } => {
             action != "abort"
+                && action != "publish"
                 && c.main_revision == intent.main
                 && revision(&c.feature_revision)
                 && !c.paths.is_empty()

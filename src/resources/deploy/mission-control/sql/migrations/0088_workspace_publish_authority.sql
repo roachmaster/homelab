@@ -425,6 +425,10 @@ BEGIN
         ('ephemeralContainers', 'ephemeralContainerStatuses')
     ) p(declared, observed) LOOP
         names := ARRAY[]::text[];
+        IF jsonb_typeof(COALESCE(specimen->'spec'->pair.declared, '[]')) IS DISTINCT FROM 'array'
+           OR jsonb_typeof(COALESCE(specimen->'status'->pair.observed, '[]')) IS DISTINCT FROM 'array' THEN
+            RETURN NULL;
+        END IF;
         FOR item IN SELECT value FROM jsonb_array_elements(COALESCE(specimen->'spec'->pair.declared, '[]')) LOOP
             IF NULLIF(item->>'name', '') IS NULL OR item->>'name' = ANY(names) THEN RETURN NULL; END IF;
             names := array_append(names, item->>'name');
