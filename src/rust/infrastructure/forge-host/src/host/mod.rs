@@ -3,6 +3,7 @@
 //! (which itself depends on the worker/publication crates), so they
 //! cannot live inside the crates they compose.
 
+pub mod github_ingress_http;
 pub mod gpu_proxy;
 pub mod mac_drive;
 

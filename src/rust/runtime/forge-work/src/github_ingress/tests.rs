@@ -383,3 +383,129 @@ fn github_ingress_bridge_registers_destination_and_enforces_admission_policy() {
     assert_eq!(accepted.stream_name, GUARDIAN_STREAM);
     assert_eq!(accepted.subject, GUARDIAN_MAIN_EVALUATE_SUBJECT);
 }
+
+#[test]
+fn stateless_webhook_adapter_enforces_256kib_cap_replay_ring_and_204_noop_filters() {
+    let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
+    let service = Arc::new(
+        GitHubIngestService::with_clock(
+            "mission-control",
+            BTreeSet::from(["homelab".into()]),
+            BTreeSet::from(["roachmaster/homelab".into()]),
+            store.clone(),
+            Arc::new(|| 1_796_954_000_000),
+        )
+        .unwrap(),
+    );
+    let dispatches = Arc::new(Mutex::new(Vec::new()));
+    let dispatch = RecordingDispatch {
+        requests: dispatches.clone(),
+        hmac_secret: b"ingress-to-runner-hmac-secret".to_vec(),
+        service,
+    };
+    let mut cfg = GitHubWebhookConfig::single_repository(
+        "roachmaster/homelab",
+        "homelab",
+        b"github-outer-webhook-hmac-secret".to_vec(),
+        "66666666666666666666666666666666",
+        b"ingress-to-runner-hmac-secret".to_vec(),
+    );
+    cfg.replay_capacity = 16;
+    let adapter = GitHubWebhookAdapter::new(cfg, dispatch).unwrap();
+
+    // 1. Multi-commit payload > 16 KiB (~48 KiB) passes 256 KiB outer webhook cap and
+    //    projects a < 1 KiB inner `/forge/v1/dispatch` body.
+    let big_msg = "m".repeat(48 * 1024);
+    let push_body = serde_json::to_vec(&json!({
+        "ref": "refs/heads/feature/codex",
+        "before": "1".repeat(40),
+        "after": "2".repeat(40),
+        "deleted": false,
+        "repository": { "full_name": "roachmaster/homelab" },
+        "commits": [{ "id": "2".repeat(40), "message": big_msg }]
+    }))
+    .unwrap();
+    assert!(push_body.len() > MAX_GITHUB_INGEST_BYTES * 2);
+    let sig = compute_hmac_sha256_header(b"github-outer-webhook-hmac-secret", &push_body).unwrap();
+    let d1 = Uuid::new_v4().to_string();
+
+    let out = adapter
+        .handle_webhook(&push_body, Some(&sig), Some(&d1), Some("push"))
+        .unwrap();
+    assert!(matches!(out, WebhookDisposition::Forwarded { .. }));
+    assert_eq!(dispatches.lock().unwrap().len(), 1);
+    assert_eq!(adapter.replay_ring().settled_len(), 1);
+
+    // 2. Duplicate X-GitHub-Delivery UUID is rejected as an edge 204 no-op with 0 extra dispatches.
+    let dup = adapter
+        .handle_webhook(&push_body, Some(&sig), Some(&d1), Some("push"))
+        .unwrap();
+    assert_eq!(
+        dup,
+        WebhookDisposition::Ignored {
+            delivery_id: d1,
+            reason: WebhookIgnoreReason::DuplicateDelivery,
+        }
+    );
+    assert_eq!(dispatches.lock().unwrap().len(), 1);
+
+    // 3. Ping, unwatched ref, and branch deletion (`deleted: true` / `after == 0{40}`) return
+    //    Ignored (204 No Content) without touching `/forge/v1/dispatch`.
+    for (event, body_val, expected_reason) in [
+        (
+            "ping",
+            json!({ "zen": "ok", "repository": { "full_name": "roachmaster/homelab" } }),
+            WebhookIgnoreReason::Ping,
+        ),
+        (
+            "push",
+            json!({
+                "ref": "refs/heads/scratch/experiment",
+                "before": "1".repeat(40),
+                "after": "3".repeat(40),
+                "repository": { "full_name": "roachmaster/homelab" }
+            }),
+            WebhookIgnoreReason::UnwatchedRef,
+        ),
+        (
+            "push",
+            json!({
+                "ref": "refs/heads/feature/codex",
+                "before": "2".repeat(40),
+                "after": "0".repeat(40),
+                "deleted": true,
+                "repository": { "full_name": "roachmaster/homelab" }
+            }),
+            WebhookIgnoreReason::BranchDeleted,
+        ),
+    ] {
+        let raw = serde_json::to_vec(&body_val).unwrap();
+        let s = compute_hmac_sha256_header(b"github-outer-webhook-hmac-secret", &raw).unwrap();
+        let did = Uuid::new_v4().to_string();
+        let res = adapter
+            .handle_webhook(&raw, Some(&s), Some(&did), Some(event))
+            .unwrap();
+        assert_eq!(
+            res,
+            WebhookDisposition::Ignored {
+                delivery_id: did,
+                reason: expected_reason,
+            }
+        );
+    }
+    assert_eq!(dispatches.lock().unwrap().len(), 1);
+
+    // 4. Payload > 256 KiB fails closed with 413 payload_too_large before JSON parse.
+    let oversized = vec![b'x'; MAX_GITHUB_WEBHOOK_BYTES + 1];
+    let over_sig =
+        compute_hmac_sha256_header(b"github-outer-webhook-hmac-secret", &oversized).unwrap();
+    let over_id = Uuid::new_v4().to_string();
+    assert!(matches!(
+        adapter.handle_webhook(&oversized, Some(&over_sig), Some(&over_id), Some("push")),
+        Err(GitHubIngestError::Rejected {
+            status: 413,
+            code: "payload_too_large",
+            ..
+        })
+    ));
+}

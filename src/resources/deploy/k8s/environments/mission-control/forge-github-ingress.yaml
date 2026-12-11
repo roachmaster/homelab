@@ -1,0 +1,24 @@
+image: localhost/forge-base:latest
+role: github-ingress
+# Select the reviewed main release directory before applying.
+release:
+  sourceRef: "refs/heads/main"
+  commit: "cd7192f200000000000000000000000000000000"
+  binaryPath: "/opt/homelab-forge/releases/forge-runtime-cd7192f200000000000000000000000000000000/bin/forge-github-ingress"
+ingress:
+  listenPort: 18084
+  repository: "roachmaster/homelab"
+  projectAlias: "homelab"
+  dispatchBaseUrl: "http://192.168.4.162:18083"
+  dispatchPort: 18083
+  replayCapacity: 4096
+  dispatchTimeoutSecs: 10
+  # Edge-only Secret mounted strictly on forge-github-ingress alone:
+  # provisions github-webhook.hmac, github-ingress.token, and github-ingress.hmac.
+  credentialsSecret: forge-github-ingress-credentials
+  # Explicit /32 CIDR of the Cloudflare Tunnel connector reaching the Service.
+  connectorCidrs:
+    - 192.168.4.162/32
+  # Explicit /32 endpoint CIDR for the Mission Control runner front door.
+  runnerCidrs:
+    - 192.168.4.162/32

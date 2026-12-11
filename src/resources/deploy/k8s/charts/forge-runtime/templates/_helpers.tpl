@@ -5,7 +5,7 @@
 {{- end -}}
 
 {{- define "forge-runtime.validate" -}}
-{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") "github-observer" (dict "namespace" "cicd" "binary" "forge-github-observer") -}}
+{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") "github-observer" (dict "namespace" "cicd" "binary" "forge-github-observer") "github-ingress" (dict "namespace" "cicd" "binary" "forge-github-ingress") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported FORGE_ROLE" -}}
@@ -34,7 +34,7 @@
 {{- fail "the runtime release must come from main" -}}
 {{- end -}}
 {{- if $artifact.claim -}}
-{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer" -}}
+{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress" -}}
 {{- if or (ne (get $releases .Values.role) .Release.Name) (ne $artifact.claim (printf "%s-artifacts" .Release.Name)) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (default "" $artifact.claimUid))) -}}
 {{- fail "select the bound artifact PVC for the declared runtime role" -}}
 {{- end -}}
@@ -102,6 +102,44 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if eq .Values.role "github-ingress" -}}
+{{- $ing := .Values.ingress | default dict -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" (default "" $ing.repository)) -}}
+{{- fail "configure ingress.repository as owner/repo" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]{1,64}$" (default "" $ing.projectAlias)) -}}
+{{- fail "configure ingress.projectAlias" -}}
+{{- end -}}
+{{- $listenPort := int (default 0 $ing.listenPort) -}}
+{{- if ne $listenPort 18084 -}}
+{{- fail "configure ingress.listenPort as 18084 to match role-readiness.yaml" -}}
+{{- end -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9._:-]+$" (default "" $ing.dispatchBaseUrl)) -}}
+{{- fail "configure ingress.dispatchBaseUrl" -}}
+{{- end -}}
+{{- $dispPort := int (default 0 $ing.dispatchPort) -}}
+{{- if or (lt $dispPort 1) (gt $dispPort 65535) -}}
+{{- fail "configure ingress.dispatchPort between 1 and 65535" -}}
+{{- end -}}
+{{- $connCidrs := $ing.connectorCidrs | default list -}}
+{{- if eq (len $connCidrs) 0 -}}
+{{- fail "configure ingress.connectorCidrs with explicit /32 or /128 connector addresses" -}}
+{{- end -}}
+{{- range $cidr := $connCidrs -}}
+{{- if not (regexMatch "^([0-9.]+/32|[a-fA-F0-9:]+/128)$" $cidr) -}}
+{{- fail "ingress.connectorCidrs requires explicit /32 or /128 connector addresses" -}}
+{{- end -}}
+{{- end -}}
+{{- $ingRunnerCidrs := $ing.runnerCidrs | default list -}}
+{{- if eq (len $ingRunnerCidrs) 0 -}}
+{{- fail "configure ingress.runnerCidrs with explicit /32 or /128 runner endpoint addresses" -}}
+{{- end -}}
+{{- range $cidr := $ingRunnerCidrs -}}
+{{- if not (regexMatch "^([0-9.]+/32|[a-fA-F0-9:]+/128)$" $cidr) -}}
+{{- fail "ingress.runnerCidrs requires explicit /32 or /128 endpoint addresses" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if eq .Values.role "portal" -}}
 {{- if and .Values.portal.assetsManifestSha256 (not (regexMatch "^[0-9a-f]{64}$" (default "" .Values.portal.assetsManifestSha256))) -}}
 {{- fail "the portal asset manifest SHA-256 checksum is malformed" -}}
@@ -148,6 +186,8 @@
 {{- printf "%s-credentials" .Release.Name -}}
 {{- else if eq .Values.role "github-observer" -}}
 {{- default (printf "%s-credentials" .Release.Name) ((.Values.observer | default dict).credentialsSecret) -}}
+{{- else if eq .Values.role "github-ingress" -}}
+{{- default (printf "%s-credentials" .Release.Name) ((.Values.ingress | default dict).credentialsSecret) -}}
 {{- else -}}
 {{- required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret -}}
 {{- end -}}

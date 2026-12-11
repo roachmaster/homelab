@@ -8,7 +8,7 @@ description = "Work admission, native worker execution, and publication for Forg
 
 [features]
 test-doubles = []
-worker = ["dep:forge-ci-common", "dep:forge-clients", "dep:forge-usage", "dep:nix", "uuid/serde"]
+worker = ["dep:forge-clients", "dep:forge-usage", "dep:nix", "uuid/serde"]
 publication = ["worker", "dep:base64", "dep:rustpython-parser"]
 
 [lints]
@@ -20,7 +20,7 @@ forge-macros.workspace = true
 serde_json = "1"
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v5"] }
-forge-ci-common = { workspace = true, optional = true }
+forge-ci-common.workspace = true
 forge-clients = { path = "../../kernel/forge-clients", features = ["process", "process-streaming", "git", "fs"], optional = true }
 forge-usage = { workspace = true, optional = true }
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,22 @@
+# Cloudflare Tunnel path-scoped ingress rule for the peer GitHub webhook adapter.
+#
+# Security & secret boundary rules:
+#   1. Only `/webhooks/github` bypasses Cloudflare Access (GitHub.com authenticates
+#      via RFC 2104 `X-Hub-Signature-256` HMAC-SHA256 verified at the edge before
+#      JSON parsing). `/forge/v1/dispatch`, `/mcp`, and Portal origins retain full
+#      Cloudflare Access JWT verification.
+#   2. `forge-github-ingress-credentials` is mounted strictly on the `forge-github-ingress`
+#      Deployment in `cicd` alone (`github-webhook.hmac`, `github-ingress.token`,
+#      `github-ingress.hmac`) and is never co-bundled with `forge-*-git-writer`,
+#      `forge-github-observer-credentials`, `runner.token`, `task-submit.token`, or
+#      `drive-packet.token`.
+account: "00000000000000000000000000000000"
+tunnel: "00000000-0000-4000-8000-000000000000"
+ingress:
+  - hostname: hooks.example.invalid
+    path: ^/webhooks/github$
+    service: http://forge-github-ingress.cicd.svc.cluster.local:18084
+    originRequest:
+      httpHostHeader: hooks.example.invalid
+      noHappyEyeballs: true
+  - service: http_status:404

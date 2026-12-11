@@ -5,8 +5,9 @@
 //! `GitHubObserver` ETag polling + kernel outbox deduplication.
 
 use super::super::{
-    find, load_github_observer_credentials, serve_with_scoped_credentials, GitHubObserverIngress,
-    Services, CANONICAL_DISPATCH, DISPATCH_PATH,
+    find, load_github_ingress_credentials, load_github_observer_credentials,
+    serve_with_scoped_credentials, GitHubObserverIngress, Services, CANONICAL_DISPATCH,
+    DISPATCH_PATH,
 };
 use forge_core::io_client::IoClient;
 use forge_work::branch_publish::{
@@ -446,6 +447,134 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
     assert!(rows
         .iter()
         .all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = handle.join();
+}
+
+#[test]
+fn independent_observer_and_edge_ingress_callers_cannot_substitute_paired_hmac_secrets() {
+    const EDGE_TOKEN: &str = "66666666666666666666666666666666";
+    const EDGE_HMAC: &[u8] = b"edge-ingress-hmac-secret-key-0002";
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "forge-gh-dual-cred-{nanos}-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut env = HashMap::new();
+    env.insert("CREDENTIALS_DIRECTORY".into(), dir.display().to_string());
+
+    std::fs::write(dir.join("github-observer.token"), OBSERVER_TOKEN).unwrap();
+    std::fs::write(dir.join("github-observer.hmac"), OBSERVER_HMAC).unwrap();
+    std::fs::write(dir.join("github-ingress.token"), OBSERVER_TOKEN).unwrap();
+    std::fs::write(dir.join("github-ingress.hmac"), EDGE_HMAC).unwrap();
+
+    // Colliding github-ingress.token with github-observer.token fails closed.
+    let obs = load_github_observer_credentials(&env, &[Some(OPERATOR_TOKEN)])
+        .unwrap()
+        .unwrap();
+    assert!(
+        load_github_ingress_credentials(&env, &[Some(OPERATOR_TOKEN), Some(obs.0.as_str())])
+            .is_err()
+    );
+
+    std::fs::write(dir.join("github-ingress.token"), EDGE_TOKEN).unwrap();
+    let edge =
+        load_github_ingress_credentials(&env, &[Some(OPERATOR_TOKEN), Some(obs.0.as_str())])
+            .unwrap()
+            .unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
+    let service = Arc::new(
+        GitHubIngestService::with_clock(
+            "mission-control",
+            BTreeSet::from(["homelab".into()]),
+            BTreeSet::from(["roachmaster/homelab".into()]),
+            store,
+            Arc::new(|| 1_796_970_000_000),
+        )
+        .unwrap(),
+    );
+    let ingress = GitHubObserverIngress::with_service_callers(service, vec![obs, edge]);
+    let mut workspace = forge_postgres::PgConfig::new("mission-control");
+    workspace.host = "/nonexistent/runner-dual-caller-test".into();
+    let services = Arc::new(Services {
+        release_publisher: None,
+        service_stager: None,
+        artifact_fetch: None,
+        github_observer: Some(ingress),
+        workspace,
+        work: None,
+        usage: None,
+        drive_packets: None,
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let srv_stop = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        serve_with_scoped_credentials(
+            listener,
+            services,
+            Arc::new(OPERATOR_TOKEN.into()),
+            None,
+            None,
+            None,
+            Arc::new(AtomicBool::new(true)),
+            srv_stop,
+        );
+    });
+
+    let body = sample_ingest_body(
+        "req-cross-1",
+        "refs/heads/main",
+        &"1".repeat(40),
+        &"3".repeat(40),
+    );
+    let raw = body.to_string().into_bytes();
+    let obs_sig = compute_hmac_sha256_header(OBSERVER_HMAC, &raw).unwrap();
+    let edge_sig = compute_hmac_sha256_header(EDGE_HMAC, &raw).unwrap();
+
+    // Cross-signing (edge bearer token + observer HMAC, or observer bearer token + edge HMAC) -> 403!
+    let (s_cross_1, _, _) = post_github_ingest(
+        port,
+        "POST",
+        CANONICAL_DISPATCH,
+        EDGE_TOKEN,
+        "req-cross-1",
+        &body,
+        Some(&obs_sig),
+    );
+    assert_eq!(s_cross_1, 403);
+    let (s_cross_2, _, _) = post_github_ingest(
+        port,
+        "POST",
+        CANONICAL_DISPATCH,
+        OBSERVER_TOKEN,
+        "req-cross-1",
+        &body,
+        Some(&edge_sig),
+    );
+    assert_eq!(s_cross_2, 403);
+
+    // Paired edge bearer token + edge HMAC succeeds (202).
+    let (s_ok, _, _) = post_github_ingest(
+        port,
+        "POST",
+        CANONICAL_DISPATCH,
+        EDGE_TOKEN,
+        "req-cross-1",
+        &body,
+        Some(&edge_sig),
+    );
+    assert_eq!(s_ok, 202);
 
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();

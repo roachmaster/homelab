@@ -2,10 +2,11 @@
 //! `Forge-Destination: git.github.event.ingest` (`Forge-Contract-Version: 1`).
 //!
 //! Dispatches strictly through the frozen `forge_work::github_ingress::GitHubIngestBridge`
-//! after enforcing distinct observer bearer auth, canonical `/forge/v1/dispatch` path,
-//! POST-only verb (`405` + `Allow: POST`), single `X-Hub-Signature-256` HMAC-SHA256
-//! signature verification over the raw body bytes, 16 KiB body cap, strict JSON parsing,
-//! and header/body variant agreement.
+//! after enforcing distinct scoped bearer auth (`github-observer` and/or edge-isolated
+//! `github-ingress`), canonical `/forge/v1/dispatch` path, POST-only verb (`405` +
+//! `Allow: POST`), single `X-Hub-Signature-256` HMAC-SHA256 verification against that
+//! exact caller's paired HMAC secret, 16 KiB body cap, strict JSON parsing, and
+//! header/body variant agreement.
 
 use super::{
     constant_time_eq, dispatch_destination, header_values, load_scoped_token, parse_body, Headers,
@@ -25,10 +26,14 @@ thread_local! {
         github_ingress_bridge().expect("static git.github.event.ingest@1 route registration");
 }
 
-pub struct GitHubObserverIngress {
-    service: Arc<dyn GitHubIngestDispatchPort>,
+struct ScopedHmacCaller {
     token: String,
     hmac_secret: Vec<u8>,
+}
+
+pub struct GitHubObserverIngress {
+    service: Arc<dyn GitHubIngestDispatchPort>,
+    callers: Vec<ScopedHmacCaller>,
 }
 
 impl GitHubObserverIngress {
@@ -37,15 +42,22 @@ impl GitHubObserverIngress {
         token: String,
         hmac_secret: Vec<u8>,
     ) -> Self {
+        Self::with_service_callers(service, vec![(token, hmac_secret)])
+    }
+
+    pub fn with_service_callers(
+        service: Arc<dyn GitHubIngestDispatchPort>,
+        callers: Vec<(String, Vec<u8>)>,
+    ) -> Self {
         // Validate and freeze the static route table on construction as well as
         // caching it per worker thread (forge_core::bridge::Bridge is !Send).
         let _ =
             github_ingress_bridge().expect("static git.github.event.ingest@1 route registration");
-        Self {
-            service,
-            token,
-            hmac_secret,
-        }
+        let callers = callers
+            .into_iter()
+            .map(|(token, hmac_secret)| ScopedHmacCaller { token, hmac_secret })
+            .collect();
+        Self { service, callers }
     }
 
     pub fn for_postgres(
@@ -55,16 +67,72 @@ impl GitHubObserverIngress {
         token: String,
         hmac_secret: Vec<u8>,
     ) -> Result<Self, String> {
+        Self::for_postgres_callers(
+            config,
+            allowed_projects,
+            allowed_repositories,
+            vec![(token, hmac_secret)],
+        )
+    }
+
+    pub fn for_postgres_callers(
+        config: PgConfig,
+        allowed_projects: BTreeSet<String>,
+        allowed_repositories: BTreeSet<String>,
+        callers: Vec<(String, Vec<u8>)>,
+    ) -> Result<Self, String> {
+        if callers.is_empty() {
+            return Err("GitHubObserverIngress requires at least one scoped caller".into());
+        }
         let store = PgKernelStore::new(config.clone(), VisibilityBoundary::Internal);
         let service =
             GitHubIngestService::new(config.owner, allowed_projects, allowed_repositories, store)
                 .map_err(|e| e.to_string())?;
-        Ok(Self::with_service(Arc::new(service), token, hmac_secret))
+        Ok(Self::with_service_callers(Arc::new(service), callers))
+    }
+
+    fn matching_hmac_secret<'a>(&'a self, authorization: &[&str]) -> Option<&'a [u8]> {
+        if authorization.len() != 1 {
+            return None;
+        }
+        let presented = authorization[0];
+        let mut matched: Option<&'a [u8]> = None;
+        for caller in &self.callers {
+            let expected = format!("Bearer {}", caller.token);
+            if constant_time_eq(presented, &expected) {
+                matched = Some(caller.hmac_secret.as_slice());
+            }
+        }
+        matched
     }
 
     pub(super) fn matches_bearer(&self, authorization: &[&str]) -> bool {
-        authorization.len() == 1
-            && constant_time_eq(authorization[0], &format!("Bearer {}", self.token))
+        self.matching_hmac_secret(authorization).is_some()
+    }
+}
+
+fn load_paired_hmac_credentials(
+    env: &HashMap<String, String>,
+    token_file: &str,
+    hmac_file: &str,
+    label: &str,
+    reserved: &[Option<&str>],
+) -> Result<Option<(String, Vec<u8>)>, String> {
+    let reserved: Vec<&str> = reserved.iter().flatten().copied().collect();
+    let token = load_scoped_token(env, token_file, &reserved)?;
+    let directory = env
+        .get("CREDENTIALS_DIRECTORY")
+        .ok_or("CREDENTIALS_DIRECTORY is not set")?;
+    let hmac_path = std::path::Path::new(directory).join(hmac_file);
+    let hmac_raw = match std::fs::read_to_string(hmac_path) {
+        Ok(raw) => Some(raw.trim().as_bytes().to_vec()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err(format!("Unable to read {label} HMAC credential")),
+    };
+    match (token, hmac_raw) {
+        (None, None) => Ok(None),
+        (Some(tok), Some(secret)) if (16..=256).contains(&secret.len()) => Ok(Some((tok, secret))),
+        _ => Err(format!("Invalid or incomplete {label} credentials")),
     }
 }
 
@@ -75,24 +143,29 @@ pub fn load_github_observer_credentials(
     env: &HashMap<String, String>,
     reserved: &[Option<&str>],
 ) -> Result<Option<(String, Vec<u8>)>, String> {
-    let reserved: Vec<&str> = reserved.iter().flatten().copied().collect();
-    let token = load_scoped_token(env, "github-observer.token", &reserved)?;
-    let directory = env
-        .get("CREDENTIALS_DIRECTORY")
-        .ok_or("CREDENTIALS_DIRECTORY is not set")?;
-    let hmac_path = std::path::Path::new(directory).join("github-observer.hmac");
-    let hmac_raw = match std::fs::read_to_string(hmac_path) {
-        Ok(raw) => Some(raw.trim().as_bytes().to_vec()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err("Unable to read github-observer HMAC credential".into()),
-    };
-    match (token, hmac_raw) {
-        (None, None) => Ok(None),
-        (Some(tok), Some(secret)) if secret.len() >= 16 && secret.len() <= 256 => {
-            Ok(Some((tok, secret)))
-        }
-        _ => Err("Invalid or incomplete github-observer credentials".into()),
-    }
+    load_paired_hmac_credentials(
+        env,
+        "github-observer.token",
+        "github-observer.hmac",
+        "github-observer",
+        reserved,
+    )
+}
+
+/// Load independent edge-only `github-ingress.token` and `github-ingress.hmac`
+/// credentials for `forge-github-ingress`, disjoint from `github-observer` and all
+/// other runner tokens.
+pub fn load_github_ingress_credentials(
+    env: &HashMap<String, String>,
+    reserved: &[Option<&str>],
+) -> Result<Option<(String, Vec<u8>)>, String> {
+    load_paired_hmac_credentials(
+        env,
+        "github-ingress.token",
+        "github-ingress.hmac",
+        "github-ingress",
+        reserved,
+    )
 }
 
 /// Dispatch `git.github.event.ingest@1` through the shared runner front-door
@@ -104,6 +177,17 @@ pub(super) fn dispatch_registered(
     body_headers_ok: bool,
     correlation: &str,
 ) -> (u16, Value) {
+    let authorization = header_values(headers, "Authorization");
+    let Some(caller_hmac) = ingress.matching_hmac_secret(&authorization) else {
+        return github_ingress::failed(
+            Some(correlation),
+            &github_ingress::GitHubIngestError::rejected(
+                403,
+                "denied",
+                "unrecognized GitHub ingress caller credential",
+            ),
+        );
+    };
     let Ok(destination) = dispatch_destination(headers) else {
         return github_ingress::failed(
             Some(correlation),
@@ -115,7 +199,7 @@ pub(super) fn dispatch_registered(
             Some(correlation),
             &github_ingress::GitHubIngestError::invalid("invalid Content-Type or Content-Length"),
         );
-    }
+    };
     let signatures = header_values(headers, SIGNATURE_HEADER);
     if signatures.len() != 1 {
         return github_ingress::failed(
@@ -128,7 +212,7 @@ pub(super) fn dispatch_registered(
         );
     }
     if let Err(err) =
-        github_ingress::verify_hmac_sha256_header(&ingress.hmac_secret, raw_body, Some(signatures[0]))
+        github_ingress::verify_hmac_sha256_header(caller_hmac, raw_body, Some(signatures[0]))
     {
         return github_ingress::failed(Some(correlation), &err);
     }

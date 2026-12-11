@@ -5,7 +5,8 @@ pub mod boot;
 mod host;
 #[cfg(feature = "host")]
 pub use host::{
-    gpu_proxy, mac_drive, runner_http, workspace_subscription, workspace_supervisor, workspace_wake,
+    github_ingress_http, gpu_proxy, mac_drive, runner_http, workspace_subscription,
+    workspace_supervisor, workspace_wake,
 };
 
 #[cfg(feature = "hello-service")]

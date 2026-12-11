@@ -66,6 +66,11 @@ path = "src/host/bin/forge-external-delivery.rs"
 required-features = ["host"]
 
 [[bin]]
+name = "forge-github-ingress"
+path = "src/host/bin/forge-github-ingress.rs"
+required-features = ["host"]
+
+[[bin]]
 name = "forge-github-observer"
 path = "src/host/bin/forge-github-observer.rs"
 required-features = ["host"]
