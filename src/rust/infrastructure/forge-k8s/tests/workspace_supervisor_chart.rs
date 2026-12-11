@@ -137,10 +137,14 @@ fn policy_admits_writer_pod(agent: &str, pod: &Value, param_template_spec: &Valu
 /// envFrom secretRef) across containers, initContainers, and ephemeralContainers.
 fn assert_all_four_secret_vectors_guarded(expr: &str, context: &str) {
     for needle in [
+        "has(v.secret.secretName)",
         "v.secret.secretName",
         "v.projected.sources",
+        "has(s.secret.name)",
         "s.secret.name",
+        "has(e.valueFrom.secretKeyRef.name)",
         "e.valueFrom.secretKeyRef.name",
+        "has(ef.secretRef.name)",
         "ef.secretRef.name",
         ".containers",
         ".initContainers",
@@ -637,19 +641,57 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
             .unwrap_or_else(|| panic!("missing rendered {kind}/{name}"))
     };
 
-    // 1. Paired credential Secret provisioned with both bearer token and HMAC secret.
+    // 1. Paired credential Secret provisioned with hex bearer token (matching forge-runner's
+    //    load_scoped_token 32..=128 ASCII hex requirement) and HMAC secret.
     let secret = get("Secret", "forge-github-observer-credentials");
-    assert!(
+    let decode_b64 = |b64: &str| -> String {
+        let mut out = Vec::new();
+        let mut buf: u32 = 0;
+        let mut bits: u8 = 0;
+        for b in b64.bytes() {
+            if b == b'=' {
+                break;
+            }
+            let v: u32 = match b {
+                b'A'..=b'Z' => (b - b'A') as u32,
+                b'a'..=b'z' => (b - b'a' + 26) as u32,
+                b'0'..=b'9' => (b - b'0' + 52) as u32,
+                b'+' => 62,
+                b'/' => 63,
+                _ => panic!("unexpected base64 byte {b} in {b64}"),
+            };
+            buf = (buf << 6) | v;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(((buf >> bits) & 0xff) as u8);
+            }
+        }
+        String::from_utf8(out).expect("utf8 decoded secret")
+    };
+    let token_raw = decode_b64(
         secret["data"]["github-observer.token"]
             .as_str()
-            .is_some_and(|s| !s.is_empty()),
-        "observer Secret must provision github-observer.token"
+            .expect("observer Secret must provision github-observer.token"),
+    );
+    assert_eq!(
+        token_raw.len(),
+        64,
+        "github-observer.token must be 64 hex chars for forge-runner load_scoped_token"
     );
     assert!(
+        token_raw.bytes().all(|b| b.is_ascii_hexdigit()),
+        "github-observer.token must be ASCII hex to pass forge-runner load_scoped_token: {token_raw}"
+    );
+    let hmac_raw = decode_b64(
         secret["data"]["github-observer.hmac"]
             .as_str()
-            .is_some_and(|s| !s.is_empty()),
-        "observer Secret must provision github-observer.hmac"
+            .expect("observer Secret must provision github-observer.hmac"),
+    );
+    assert!(
+        (16..=256).contains(&hmac_raw.len()),
+        "github-observer.hmac must be 16..=256 bytes, got {}",
+        hmac_raw.len()
     );
 
     // 2. Deployment runs forge-github-observer confined, read-only rootfs, zero inbound ports,

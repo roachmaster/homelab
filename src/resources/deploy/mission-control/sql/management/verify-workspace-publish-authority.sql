@@ -64,11 +64,22 @@ BEGIN
         RAISE EXCEPTION 'Missing or unsafe forge_agent.record_verified_publish_receipt';
     END IF;
 
-    IF NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.orchestrations', 'SELECT, INSERT, UPDATE')
-       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.sub_events', 'SELECT, INSERT')
-       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.outbox', 'SELECT, INSERT')
+    IF NOT pg_catalog.has_schema_privilege(role_id, 'forge_kernel', 'USAGE')
+       OR pg_catalog.has_schema_privilege(role_id, 'forge_kernel', 'CREATE')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.orchestrations', 'SELECT')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.orchestrations', 'INSERT')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.orchestrations', 'UPDATE')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.sub_events', 'SELECT')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.sub_events', 'INSERT')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.outbox', 'SELECT')
+       OR NOT pg_catalog.has_table_privilege(role_id, 'forge_kernel.outbox', 'INSERT')
+       OR NOT pg_catalog.has_sequence_privilege(role_id, 'forge_kernel.outbox_outbox_seq_seq', 'USAGE')
+       OR NOT pg_catalog.has_sequence_privilege(role_id, 'forge_kernel.outbox_outbox_seq_seq', 'SELECT')
+       OR NOT pg_catalog.has_function_privilege(role_id, 'forge_kernel._sub_event_artifact_entitled(text)', 'EXECUTE')
        OR pg_catalog.has_table_privilege(role_id, 'forge_kernel.sub_events', 'UPDATE, DELETE, TRUNCATE')
-       OR pg_catalog.has_table_privilege(role_id, 'forge_kernel.orchestrations', 'DELETE, TRUNCATE') THEN
+       OR pg_catalog.has_table_privilege(role_id, 'forge_kernel.orchestrations', 'DELETE, TRUNCATE')
+       OR pg_catalog.has_table_privilege(role_id, 'forge_kernel.artifacts', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
+       OR pg_catalog.has_table_privilege(role_id, 'forge_kernel.artifact_tx_proofs', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE') THEN
         RAISE EXCEPTION 'Unexpected forge_workspace_supervisor kernel settlement privileges';
     END IF;
 END;
