@@ -1,0 +1,61 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: forge-host-firewall-shape
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: host-firewall-workload
+      expression: >-
+        (request.kind.kind == 'Pod' && has(object.metadata.labels) && object.metadata.labels['forge.thedevex.com/maintenance-role'] == 'host-firewall') ||
+        (request.kind.kind == 'Deployment' && has(object.spec.template.metadata.labels) && object.spec.template.metadata.labels['forge.thedevex.com/maintenance-role'] == 'host-firewall')
+  variables:
+    - name: podSpec
+      expression: "request.kind.kind == 'Pod' ? object.spec : object.spec.template.spec"
+  validations:
+    - expression: >-
+        variables.podSpec.hostNetwork == true &&
+        variables.podSpec.automountServiceAccountToken == false &&
+        variables.podSpec.nodeName == 'mission-control' &&
+        (!has(variables.podSpec.hostPID) || variables.podSpec.hostPID == false) &&
+        (!has(variables.podSpec.hostIPC) || variables.podSpec.hostIPC == false) &&
+        has(variables.podSpec.initContainers) && size(variables.podSpec.initContainers) == 1 &&
+        variables.podSpec.initContainers[0].name == 'stage-reconciler' &&
+        variables.podSpec.initContainers[0].securityContext.runAsNonRoot == true &&
+        variables.podSpec.initContainers[0].securityContext.runAsUser > 0 &&
+        variables.podSpec.initContainers[0].securityContext.allowPrivilegeEscalation == false &&
+        variables.podSpec.initContainers[0].securityContext.readOnlyRootFilesystem == true &&
+        variables.podSpec.initContainers[0].securityContext.capabilities.drop == ['ALL'] &&
+        (!has(variables.podSpec.initContainers[0].securityContext.capabilities.add) || size(variables.podSpec.initContainers[0].securityContext.capabilities.add) == 0) &&
+        variables.podSpec.initContainers[0].command.exists(c, c.contains('/distribution/')) &&
+        size(variables.podSpec.containers) == 1 &&
+        variables.podSpec.containers[0].name == 'reconcile' &&
+        variables.podSpec.containers[0].securityContext.runAsUser == 0 &&
+        variables.podSpec.containers[0].securityContext.allowPrivilegeEscalation == false &&
+        variables.podSpec.containers[0].securityContext.readOnlyRootFilesystem == true &&
+        variables.podSpec.containers[0].securityContext.capabilities.drop == ['ALL'] &&
+        variables.podSpec.containers[0].securityContext.capabilities.add == ['NET_ADMIN'] &&
+        (!has(variables.podSpec.containers[0].securityContext.privileged) || variables.podSpec.containers[0].securityContext.privileged == false)
+      message: host firewall workloads must stay on mission-control hostNetwork, stage the binary from /distribution in an unprivileged init container, and run the reconciler as root with only NET_ADMIN
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: forge-host-firewall-shape
+spec:
+  policyName: forge-host-firewall-shape
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
