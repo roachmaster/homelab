@@ -103,8 +103,8 @@ impl ReviewStorePort for PgReviewStore {
         let mut session = self.factory.create().map_err(store_failure)?;
         session
             .in_repeatable_read_tx_retrying(|tx| {
-                let pre_finish_lease_expires_at =
-                    crate::dao::kernel_dual_write::try_read_review_lease_expiry_tx(
+                let pre_finish_lease =
+                    crate::dao::kernel_dual_write::try_read_review_lease_snapshot_tx(
                         tx, review_id, token,
                     )?;
                 let receipt = tx
@@ -124,7 +124,7 @@ impl ReviewStorePort for PgReviewStore {
                     job,
                     &outcome,
                     &receipt,
-                    pre_finish_lease_expires_at,
+                    pre_finish_lease.as_ref(),
                 )?;
                 Ok(receipt)
             })
@@ -149,8 +149,8 @@ impl ReviewStorePort for PgReviewStore {
                     &[&review_id, &token],
                 )?;
                 if renewed {
-                    let lease_expires_at =
-                        crate::dao::kernel_dual_write::read_review_lease_expiry_tx(
+                    let (lease_expires_at, worker_id) =
+                        crate::dao::kernel_dual_write::read_review_lease_snapshot_tx(
                             tx, review_id, token,
                         )?;
                     crate::dao::kernel_dual_write::on_review_renew(
@@ -161,6 +161,7 @@ impl ReviewStorePort for PgReviewStore {
                         token,
                         job,
                         lease_expires_at,
+                        worker_id.as_deref(),
                     )?;
                 }
                 Ok(renewed)

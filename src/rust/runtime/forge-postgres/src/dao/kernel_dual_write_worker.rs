@@ -90,6 +90,7 @@ fn ensure_coding_leased_tx(
     task_id: Uuid,
     authoritative_lease_expires_at: DateTime<Utc>,
     now_unix_ms: i64,
+    allow_recovery: bool,
 ) -> Result<OrchestrationHead, KernelError> {
     let mut head = ensure_coding_head_tx(
         tx,
@@ -121,15 +122,17 @@ fn ensure_coding_leased_tx(
     let needs_requeue = head.status != OrchestrationStatus::Queued
         || head.assigned_queue.as_deref() != Some(target_queue.as_str());
     if needs_requeue && head.status != OrchestrationStatus::Succeeded {
-        let req_ev = Uuid::new_v5(
-            &Uuid::NAMESPACE_URL,
-            format!("preclaim_queue:{}", claim.attempt_id).as_bytes(),
-        );
+        let queue_key = if allow_recovery {
+            format!("preclaim_queue:{}:{}", claim.attempt_id, head.last_seq)
+        } else {
+            format!("preclaim_queue:{}", claim.attempt_id)
+        };
+        let req_ev = Uuid::new_v5(&Uuid::NAMESPACE_URL, queue_key.as_bytes());
         let cmd = TransitionCommand {
             sub_event_id: req_ev,
             node_name: "coding.queue_handoff".into(),
             actor_id: claim.worker_id.clone(),
-            idempotency_key: format!("preclaim_queue:{}", claim.attempt_id),
+            idempotency_key: queue_key,
             causation_ids: Vec::new(),
             artifact_sha256: None,
             action: TransitionAction::EnqueueStage {
@@ -163,14 +166,26 @@ fn ensure_coding_leased_tx(
         DEFAULT_CODING_LEASE_TTL_SECS,
         now_unix_ms,
     );
-    match PgKernelStore::claim_by_id_at_expiry_in_tx(
-        tx,
-        owner_id,
-        VisibilityBoundary::Internal,
-        task_id,
-        spec,
-        authoritative_lease_expires_at,
-    )? {
+    let claimed = if allow_recovery {
+        PgKernelStore::recover_claim_by_id_at_expiry_in_tx(
+            tx,
+            owner_id,
+            VisibilityBoundary::Internal,
+            task_id,
+            spec,
+            authoritative_lease_expires_at,
+        )?
+    } else {
+        PgKernelStore::claim_by_id_at_expiry_in_tx(
+            tx,
+            owner_id,
+            VisibilityBoundary::Internal,
+            task_id,
+            spec,
+            authoritative_lease_expires_at,
+        )?
+    };
+    match claimed {
         Some(c) => Ok(c.head),
         None => Ok(head),
     }
@@ -193,7 +208,7 @@ pub(crate) fn on_worker_claim(
         sql_exp = sql_exp.min(deadline);
     }
     let ts = now_ms();
-    ensure_coding_leased_tx(tx, owner_id, claim, task_id, sql_exp, ts)
+    ensure_coding_leased_tx(tx, owner_id, claim, task_id, sql_exp, ts, false)
         .map(|_| ())
         .map_err(to_adapter_err)
 }
@@ -254,6 +269,7 @@ pub(crate) fn on_worker_renew(
                 task_id,
                 authoritative_lease_expires_at,
                 ts,
+                true,
             )
             .map_err(to_adapter_err)?
         }
@@ -349,7 +365,7 @@ pub(crate) fn on_worker_checkpoint(
         }
         _ => {
             let sql_exp = read_attempt_lease_expiry_tx(tx, claim.attempt_id, claim.attempt_token)?;
-            ensure_coding_leased_tx(tx, owner_id, claim, task_id, sql_exp, ts)
+            ensure_coding_leased_tx(tx, owner_id, claim, task_id, sql_exp, ts, true)
                 .map_err(to_adapter_err)?
         }
     };
@@ -447,7 +463,7 @@ pub(crate) fn on_worker_publish(
                     claim.attempt_id
                 ))
             })?;
-            ensure_coding_leased_tx(tx, owner_id, claim, receipt.task_id, sql_exp, ts)
+            ensure_coding_leased_tx(tx, owner_id, claim, receipt.task_id, sql_exp, ts, true)
                 .map_err(to_adapter_err)?
         }
     };
