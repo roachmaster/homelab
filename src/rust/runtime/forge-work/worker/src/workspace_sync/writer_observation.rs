@@ -56,6 +56,7 @@ pub(super) fn observation(
     let valid = match &message {
         WriterMessage::Prepared { checkout: c } => {
             action != "abort"
+                && action != "publish"
                 && pod["status"]["phase"] == "Succeeded"
                 && c.attempt.scope == intent.assignment.scope
                 && c.assigned_branch == intent.assignment.branch
@@ -70,6 +71,24 @@ pub(super) fn observation(
                 ]
                 .iter()
                 .all(|s| revision(s))
+        }
+        WriterMessage::Published {
+            ref_name,
+            before_oid,
+            after_oid,
+            tree_sha,
+            verification_digest,
+        } => {
+            action == "publish"
+                && pod["status"]["phase"] == "Succeeded"
+                && ref_name == &format!("refs/heads/feature/{}", intent.assignment.scope.agent)
+                && revision(before_oid)
+                && revision(after_oid)
+                && revision(tree_sha)
+                && verification_digest.len() == 64
+                && verification_digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         }
         WriterMessage::Conflict { conflict: c } => {
             action != "abort"

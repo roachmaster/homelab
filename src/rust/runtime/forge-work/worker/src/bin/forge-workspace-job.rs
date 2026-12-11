@@ -1,5 +1,8 @@
 //! A checkout Job consumes a projected, lease-bound controller order. This
-//! process has no database credentials, release rights, or publication token.
+//! process has no database credentials or upper-branch release rights; when
+//! `FORGE_JOB_ACTION=publish` is admitted with a verified receipt grant, it
+//! pushes strictly to the assigned `refs/heads/feature/<agent>` ref using
+//! `--force-with-lease`.
 use forge_clients::{
     boot::{FsCoreMode, GitConfig, ProcessCoreMode},
     fs::FsConfig,

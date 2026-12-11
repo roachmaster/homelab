@@ -1,5 +1,5 @@
 //! Release a writer's immutable order to one registered Pod after database admission.
-use super::{Assignment, Repair, WorkspaceJobOrder};
+use super::{Assignment, PublishGrant, Repair, WorkspaceJobOrder};
 use forge_core::{io_client::IoClient, task::Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,6 +13,8 @@ pub struct WriterIntent {
     pub main: String,
     pub kind: String,
     pub repair: Option<Repair>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish: Option<PublishGrant>,
 }
 impl WriterIntent {
     pub fn action(&self) -> Result<&'static str, String> {
@@ -28,9 +30,15 @@ impl WriterIntent {
         {
             return Err("invalid controller workspace scope".into());
         }
-        match (self.kind.as_str(), &self.repair) {
-            ("Sync", None) => Ok("prepare"),
-            ("Repair", Some(r)) if !r.task_id.is_nil() && r.conflict.main_revision == self.main => {
+        match (self.kind.as_str(), &self.repair, &self.publish) {
+            ("Sync", None, None) => Ok("prepare"),
+            ("Publish", None, Some(grant)) => {
+                grant.validate_for(&self.assignment, &self.main)?;
+                Ok("publish")
+            }
+            ("Repair", Some(r), None)
+                if !r.task_id.is_nil() && r.conflict.main_revision == self.main =>
+            {
                 r.stage
                     .job_action()
                     .ok_or_else(|| "terminal repair cannot run".into())

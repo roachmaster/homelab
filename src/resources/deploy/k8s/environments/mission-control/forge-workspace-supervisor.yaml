@@ -1,2 +1,8 @@
 # Install after the protected shared image and schema capability have been qualified.
 role: workspace-supervisor
+workspaceSupervisor:
+  # Official GitHub HTTPS git/web IPv4 ranges (https://api.github.com/meta).
+  # Writer egress reaches GitHub over TCP 443 and kube-dns on 53 only.
+  gitCidrs:
+    - 140.82.112.0/20
+    - 192.30.252.0/22

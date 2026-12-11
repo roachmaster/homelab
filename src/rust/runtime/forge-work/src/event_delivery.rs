@@ -21,8 +21,12 @@ pub const TASK_STREAM: &str = "FORGE_TASKS";
 pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
 pub const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
 pub const RELEASE_STREAM: &str = "FORGE_RELEASES";
+pub const GUARDIAN_STREAM: &str = "FORGE_GUARDIANS";
 pub const TASK_SUBJECT_PREFIX: &str = "forge.tasks.dispatch";
 pub const RELEASE_SUBJECT: &str = "forge.releases.ready";
+pub const GUARDIAN_MAIN_EVALUATE_SUBJECT: &str = "forge.guardian.main.evaluate";
+pub const GUARDIAN_RC_EVALUATE_SUBJECT: &str = "forge.guardian.rc.evaluate";
+pub const GUARDIAN_RELEASE_EVALUATE_SUBJECT: &str = "forge.guardian.release.evaluate";
 pub const MAX_BATCH: usize = 256;
 const MAX_PAYLOAD_BYTES: usize = 8 * 1024;
 
@@ -39,6 +43,86 @@ pub enum DeliveryKind {
     ReleaseReady { version: String, roles: Vec<String> },
     WorkspaceWake { project: String },
     ReleaseBundlePublished(ReleaseBundleIdentity),
+    BranchPublished(BranchPublishedEvent),
+}
+
+/// Canonical `branch.published` event routed onto `FORGE_GUARDIANS`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BranchPublishedEvent {
+    pub repository: String,
+    pub ref_name: String,
+    pub before_oid: String,
+    pub after_oid: String,
+    pub source: String,
+    pub agent: Option<String>,
+}
+
+impl BranchPublishedEvent {
+    pub fn validate(&self) -> Result<(), DeliveryError> {
+        let hex40 = |value: &str| {
+            value.len() == 40
+                && value
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        let valid_repo = self.repository.len() <= 128
+            && self
+                .repository
+                .split_once('/')
+                .is_some_and(|(owner, name)| {
+                    !name.contains('/') && identifier(owner, 64) && identifier(name, 64)
+                });
+        if !valid_repo
+            || !hex40(&self.before_oid)
+            || !hex40(&self.after_oid)
+            || self.after_oid.bytes().all(|b| b == b'0')
+            || !matches!(
+                self.source.as_str(),
+                "workspace_publish" | "github_observer"
+            )
+        {
+            return Err(DeliveryError::InvalidEvent(
+                "invalid branch published event",
+            ));
+        }
+        match self.ref_name.as_str() {
+            "refs/heads/feature/agy"
+            | "refs/heads/feature/codex"
+            | "refs/heads/feature/grok"
+            | "refs/heads/feature/muse" => {
+                let expected = self
+                    .ref_name
+                    .strip_prefix("refs/heads/feature/")
+                    .unwrap_or_default();
+                if self.agent.as_deref() != Some(expected) {
+                    return Err(DeliveryError::InvalidEvent(
+                        "feature branch published event agent mismatch",
+                    ));
+                }
+            }
+            "refs/heads/main" | "refs/heads/rc" | "refs/heads/release" => {
+                if self.source == "workspace_publish" || self.agent.is_some() {
+                    return Err(DeliveryError::InvalidEvent(
+                        "upper branch cannot be published by a workspace agent",
+                    ));
+                }
+            }
+            _ => {
+                return Err(DeliveryError::InvalidEvent(
+                    "unsupported branch published ref_name",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn guardian_subject(&self) -> &'static str {
+        match self.ref_name.as_str() {
+            "refs/heads/rc" => GUARDIAN_RC_EVALUATE_SUBJECT,
+            "refs/heads/release" => GUARDIAN_RELEASE_EVALUATE_SUBJECT,
+            _ => GUARDIAN_MAIN_EVALUATE_SUBJECT,
+        }
+    }
 }
 
 /// Bundle identity required by the release stager to verify its immutable source.
@@ -113,6 +197,7 @@ impl DeliveryEvent {
                 validate_release_roles(version, roles)?
             }
             DeliveryKind::ReleaseBundlePublished(bundle) => bundle.validate()?,
+            DeliveryKind::BranchPublished(branch) => branch.validate()?,
         }
         Ok(())
     }
@@ -126,6 +211,7 @@ impl DeliveryEvent {
                 RELEASE_SUBJECT.into()
             }
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_SUBJECT.into(),
+            DeliveryKind::BranchPublished(branch) => branch.guardian_subject().into(),
         }
     }
 
@@ -136,6 +222,7 @@ impl DeliveryEvent {
                 RELEASE_STREAM
             }
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_STREAM,
+            DeliveryKind::BranchPublished(_) => GUARDIAN_STREAM,
         }
     }
 
@@ -161,6 +248,17 @@ impl DeliveryEvent {
                 payload["kind"] = json!("release.bundle.publish@1");
                 payload
             }
+            DeliveryKind::BranchPublished(branch) => json!({
+                "schema_version": schema_version,
+                "event_id": id,
+                "kind": "branch.published",
+                "repository": branch.repository,
+                "ref_name": branch.ref_name,
+                "before_oid": branch.before_oid,
+                "after_oid": branch.after_oid,
+                "source": branch.source,
+                "agent": branch.agent,
+            }),
             DeliveryKind::ReleaseReady { version, roles } => json!({
                 "schema_version": schema_version,
                 "event_id": id,
@@ -182,7 +280,7 @@ impl DeliveryEvent {
         let event = crate::strict_json::parse_strict(text).map_err(|_| invalid.clone())?;
         let fields = match event["kind"].as_str() {
             Some("workspace_wake") => 4,
-            Some("release.bundle.publish@1") => 9,
+            Some("release.bundle.publish@1" | "branch.published") => 9,
             _ => 5,
         };
         if event.as_object().map(serde_json::Map::len) != Some(fields) {
@@ -209,6 +307,36 @@ impl DeliveryEvent {
                 DeliveryKind::ReleaseBundlePublished(
                     serde_json::from_value(Value::Object(identity)).map_err(|_| invalid.clone())?,
                 )
+            }
+            Some("branch.published") => {
+                let agent = match &event["agent"] {
+                    Value::Null => None,
+                    Value::String(text) => Some(text.clone()),
+                    _ => return Err(invalid),
+                };
+                DeliveryKind::BranchPublished(BranchPublishedEvent {
+                    repository: event["repository"]
+                        .as_str()
+                        .ok_or_else(|| invalid.clone())?
+                        .to_owned(),
+                    ref_name: event["ref_name"]
+                        .as_str()
+                        .ok_or_else(|| invalid.clone())?
+                        .to_owned(),
+                    before_oid: event["before_oid"]
+                        .as_str()
+                        .ok_or_else(|| invalid.clone())?
+                        .to_owned(),
+                    after_oid: event["after_oid"]
+                        .as_str()
+                        .ok_or_else(|| invalid.clone())?
+                        .to_owned(),
+                    source: event["source"]
+                        .as_str()
+                        .ok_or_else(|| invalid.clone())?
+                        .to_owned(),
+                    agent,
+                })
             }
             Some("release_ready") => DeliveryKind::ReleaseReady {
                 version: event["version"]

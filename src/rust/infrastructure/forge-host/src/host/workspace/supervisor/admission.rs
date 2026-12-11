@@ -29,6 +29,7 @@ pub(super) fn qualify<A: IoClient<Request = ApiRequest, Response = ApiReply, Err
             main: "0".repeat(40),
             kind: "Sync".into(),
             repair: None,
+            publish: None,
         };
         let mut job = cluster.job(&intent)?;
         let positive = cluster

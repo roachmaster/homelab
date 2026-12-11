@@ -34,6 +34,7 @@ pub use gpu_worker::GpuWorkerApi;
 
 pub mod branch;
 pub mod jetstream_outbox;
+pub mod kernel_branch_publish;
 pub(crate) mod kernel_dual_write;
 #[cfg(test)]
 mod kernel_dual_write_confirm_tests;

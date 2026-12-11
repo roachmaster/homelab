@@ -13,9 +13,9 @@ pub use boot::jetstream_worker;
 pub use boot::{config, publication_composition, runner_composition, worker_composition};
 pub(crate) use dao::projection::{work_projection, work_projection_cicd, work_projection_review};
 pub use dao::{
-    branch, external_adapter, gpu_worker, jetstream_outbox, kernel_outbox, kernel_store,
-    reconciler, retry_evidence, tx, work_read_scope, work_rows, worker, worker_context,
-    workflow_adapter,
+    branch, external_adapter, gpu_worker, jetstream_outbox, kernel_branch_publish, kernel_outbox,
+    kernel_store, reconciler, retry_evidence, tx, work_read_scope, work_rows, worker,
+    worker_context, workflow_adapter,
 };
 pub(crate) use dao::{work_receipt_replay, work_transition};
 pub use io_client::error;
@@ -50,6 +50,7 @@ pub use dao::DatabaseSession;
 pub use dao::DatabaseSession as PgSession;
 pub use error::AdapterError;
 pub use factory::PgSessionFactory;
+pub use kernel_branch_publish::{record_branch_published_in_tx, record_branch_published_pg};
 pub use kernel_outbox::PgKernelOutbox;
 pub use kernel_store::PgKernelStore;
 pub use manager::{PgWorkStore, ReviewPolicy};

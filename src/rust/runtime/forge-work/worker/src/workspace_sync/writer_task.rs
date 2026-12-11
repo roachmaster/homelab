@@ -1,11 +1,88 @@
 //! Read the controller-projected assignment and execute Git only for its bound writer.
+use super::git_checkout::canonical_agent_feature_ref;
 use super::writer_fence::{WriterFence, WriterIdentity};
-use super::{Assignment, CheckoutError, Repair, SyncAttempt, WorkspaceCheckout, WriterMessage};
+use super::{
+    Assignment, CheckoutError, CheckoutReceipt, Repair, SyncAttempt, WorkspaceCheckout,
+    WriterMessage,
+};
 use forge_clients::{fs::FsOps, git::GitOps};
-use forge_core::task::Task;
-use serde::Deserialize;
+use forge_core::{io_client::IoClient, task::Task};
+use serde::{Deserialize, Serialize};
 use std::{io::Read, path::Path};
 use uuid::Uuid;
+
+/// Receipt-gated publication authority projected into a `FORGE_JOB_ACTION=publish` order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishGrant {
+    pub receipt: CheckoutReceipt,
+    pub target_ref: String,
+    pub verification_digest: String,
+}
+
+impl PublishGrant {
+    pub fn validate_for(&self, assigned: &Assignment, main: &str) -> Result<(), String> {
+        let allowed_ref = canonical_agent_feature_ref(&assigned.scope.agent)
+            .map_err(|_| "unsupported workspace publish agent".to_owned())?;
+        if self.target_ref != allowed_ref {
+            return Err(format!(
+                "refused cross-agent or non-feature publish target `{}` for `{}` (only `{allowed_ref}` is permitted)",
+                self.target_ref, assigned.scope.agent
+            ));
+        }
+        if !hex64(&self.verification_digest) || self.verification_digest.bytes().all(|b| b == b'0')
+        {
+            return Err("missing or invalid publish verification receipt digest".into());
+        }
+        let r = &self.receipt;
+        if r.attempt.scope != assigned.scope
+            || r.attempt.lease.is_nil()
+            || r.attempt.main_revision != main
+            || r.assigned_branch != assigned.branch
+            || ![
+                &r.fetched_feature,
+                &r.checkpoint,
+                &r.candidate,
+                &r.candidate_tree,
+            ]
+            .iter()
+            .all(|oid| super::coordinator::revision(oid))
+        {
+            return Err("publish receipt does not match the assigned workspace scope".into());
+        }
+        Ok(())
+    }
+}
+
+fn hex64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+struct OrderPublishGate<'a> {
+    assigned: &'a Assignment,
+    main: &'a str,
+    grant: Option<&'a PublishGrant>,
+}
+
+impl IoClient for OrderPublishGate<'_> {
+    type Request = CheckoutReceipt;
+    type Response = ();
+    type Error = String;
+
+    fn execute(&self, request: CheckoutReceipt) -> Result<(), String> {
+        let grant = self
+            .grant
+            .ok_or_else(|| "missing verified publish receipt grant".to_owned())?;
+        grant.validate_for(self.assigned, self.main)?;
+        if request != grant.receipt {
+            return Err("publish receipt differs from the admitted verification grant".into());
+        }
+        Ok(())
+    }
+}
 
 // Leave room for Kubernetes object metadata within a one-MiB projection.
 pub const MAX_PROJECTED_BYTES: usize = 960 * 1024;
@@ -21,6 +98,8 @@ pub struct WorkspaceJobOrder {
     main: String,
     lease: Uuid,
     repair: Option<Repair>,
+    #[serde(default)]
+    publish: Option<PublishGrant>,
 }
 
 impl WorkspaceJobOrder {
@@ -81,6 +160,9 @@ impl WorkspaceJobOrder {
         if !super::coordinator::revision(&order.main) {
             return Err("invalid assigned main revision".into());
         }
+        if let Some(grant) = &order.publish {
+            grant.validate_for(&order.assignment, &order.main)?;
+        }
         Ok(order)
     }
 }
@@ -92,11 +174,14 @@ pub struct WorkspaceWriterTask<'a> {
     pub remote: &'a str,
     pub action: &'a str,
 }
-impl Task for WorkspaceWriterTask<'_> {
-    type Input = WorkspaceJobOrder;
-    type Output = WriterMessage;
-    type Error = String;
-    fn run(&self, order: Self::Input) -> Result<Self::Output, Self::Error> {
+
+impl WorkspaceWriterTask<'_> {
+    /// Execute a projected writer order with an explicit receipt gate for `FORGE_JOB_ACTION=publish`.
+    pub fn run_with_publish_gate(
+        &self,
+        order: WorkspaceJobOrder,
+        gate: &impl IoClient<Request = CheckoutReceipt, Response = (), Error = String>,
+    ) -> Result<WriterMessage, String> {
         let assigned = &order.assignment;
         let checkout = WorkspaceCheckout::new(
             self.git,
@@ -106,9 +191,18 @@ impl Task for WorkspaceWriterTask<'_> {
             assigned.clone(),
         )
         .map_err(|_| "invalid checkout configuration")?;
-        let valid_action = match (order.kind.as_str(), self.action, order.repair.as_ref()) {
-            ("Sync", "prepare", None) => true,
-            ("Repair", "continue" | "abort", Some(r)) => {
+        let valid_action = match (
+            order.kind.as_str(),
+            self.action,
+            order.repair.as_ref(),
+            order.publish.as_ref(),
+        ) {
+            ("Sync", "prepare", None, None) => true,
+            ("Publish", "publish", None, Some(grant)) => {
+                grant.validate_for(assigned, &order.main)?;
+                true
+            }
+            ("Repair", "continue" | "abort", Some(r), None) => {
                 r.stage.job_action() == Some(self.action)
                     && r.conflict.main_revision == order.main
                     && !r.task_id.is_nil()
@@ -121,10 +215,14 @@ impl Task for WorkspaceWriterTask<'_> {
         let fence = WriterFence::acquire(self.evidence)?;
         let identity = order.identity();
         fence.admit(assigned, &identity)?;
-        let attempt = SyncAttempt {
-            scope: assigned.scope.clone(),
-            lease: order.repair.as_ref().map_or(order.lease, |r| r.task_id),
-            main_revision: order.main.clone(),
+        let attempt = if let Some(grant) = &order.publish {
+            grant.receipt.attempt.clone()
+        } else {
+            SyncAttempt {
+                scope: assigned.scope.clone(),
+                lease: order.repair.as_ref().map_or(order.lease, |r| r.task_id),
+                main_revision: order.main.clone(),
+            }
         };
         let source = if self.action == "prepare" {
             fence.recovery_source(self.checkout, assigned, order.stopped_predecessor.as_ref())?
@@ -167,6 +265,21 @@ impl Task for WorkspaceWriterTask<'_> {
             "abort" => checkout
                 .abort_repair(&attempt)
                 .map(|checkpoint| WriterMessage::Aborted { checkpoint }),
+            "publish" => {
+                let grant = order
+                    .publish
+                    .as_ref()
+                    .ok_or_else(|| "missing verified publish receipt grant".to_owned())?;
+                checkout
+                    .publish_verified_ref(&grant.receipt, &grant.target_ref, gate)
+                    .map(|()| WriterMessage::Published {
+                        ref_name: grant.target_ref.clone(),
+                        before_oid: grant.receipt.fetched_feature.clone(),
+                        after_oid: grant.receipt.candidate.clone(),
+                        tree_sha: grant.receipt.candidate_tree.clone(),
+                        verification_digest: grant.verification_digest.clone(),
+                    })
+            }
             _ => unreachable!("writer action was validated before acquisition"),
         };
         let mut message = classify(result)?;
@@ -179,10 +292,34 @@ impl Task for WorkspaceWriterTask<'_> {
     }
 }
 
+impl Task for WorkspaceWriterTask<'_> {
+    type Input = WorkspaceJobOrder;
+    type Output = WriterMessage;
+    type Error = String;
+    fn run(&self, order: Self::Input) -> Result<Self::Output, Self::Error> {
+        let assigned = order.assignment.clone();
+        let main = order.main.clone();
+        let grant = order.publish.clone();
+        let gate = OrderPublishGate {
+            assigned: &assigned,
+            main: &main,
+            grant: grant.as_ref(),
+        };
+        self.run_with_publish_gate(order, &gate)
+    }
+}
+
 fn classify(result: Result<WriterMessage, CheckoutError>) -> Result<WriterMessage, String> {
     match result {
         Ok(value) => Ok(value),
         Err(CheckoutError::Conflict(conflict)) => Ok(WriterMessage::Conflict { conflict }),
+        Err(CheckoutError::CrossAgentRefRefused {
+            agent,
+            attempted_ref,
+            allowed_ref,
+        }) => Err(format!(
+            "refused cross-agent or non-feature publish for {agent}: {attempted_ref} (only {allowed_ref} is permitted)"
+        )),
         Err(CheckoutError::RemoteChanged { observed }) => {
             Ok(WriterMessage::RemoteChanged { observed })
         }
@@ -201,3 +338,7 @@ fn classify(result: Result<WriterMessage, CheckoutError>) -> Result<WriterMessag
 #[cfg(test)]
 #[path = "tests/writer_task.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/publish_offline.rs"]
+mod publish_offline;

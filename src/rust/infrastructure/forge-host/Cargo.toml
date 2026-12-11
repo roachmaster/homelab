@@ -67,6 +67,11 @@ path = "src/host/bin/forge-external-delivery.rs"
 required-features = ["host"]
 
 [[bin]]
+name = "forge-github-observer"
+path = "src/host/bin/forge-github-observer.rs"
+required-features = ["host"]
+
+[[bin]]
 name = "forge-gpu-worker"
 path = "src/host/bin/forge-gpu-worker.rs"
 required-features = ["host"]
