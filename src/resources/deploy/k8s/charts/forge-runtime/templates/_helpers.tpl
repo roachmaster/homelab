@@ -139,3 +139,12 @@
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* CEL predicate matching any Kubernetes Secret reference across direct volumes,
+     projected volumes, env.valueFrom.secretKeyRef, and envFrom.secretRef on all
+     container lists (containers, initContainers, ephemeralContainers). */}}
+{{- define "forge-runtime.secretRefCheck" -}}
+{{- $spec := .spec -}}
+{{- $pred := .pred -}}
+((has({{ $spec }}.volumes) && {{ $spec }}.volumes.exists(v, (has(v.secret) && {{ replace "NAME" "v.secret.secretName" $pred }}) || (has(v.projected) && has(v.projected.sources) && v.projected.sources.exists(s, has(s.secret) && {{ replace "NAME" "s.secret.name" $pred }})))) || (has({{ $spec }}.containers) && {{ $spec }}.containers.exists(c, (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && {{ replace "NAME" "e.valueFrom.secretKeyRef.name" $pred }})) || (has(c.envFrom) && c.envFrom.exists(ef, has(ef.secretRef) && {{ replace "NAME" "ef.secretRef.name" $pred }})))) || (has({{ $spec }}.initContainers) && {{ $spec }}.initContainers.exists(c, (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && {{ replace "NAME" "e.valueFrom.secretKeyRef.name" $pred }})) || (has(c.envFrom) && c.envFrom.exists(ef, has(ef.secretRef) && {{ replace "NAME" "ef.secretRef.name" $pred }})))) || (has({{ $spec }}.ephemeralContainers) && {{ $spec }}.ephemeralContainers.exists(c, (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && {{ replace "NAME" "e.valueFrom.secretKeyRef.name" $pred }})) || (has(c.envFrom) && c.envFrom.exists(ef, has(ef.secretRef) && {{ replace "NAME" "ef.secretRef.name" $pred }})))))
+{{- end -}}

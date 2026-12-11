@@ -3,6 +3,7 @@
 {{- $sa := "system:serviceaccount:cicd:forge-workspace-supervisor" }}
 {{- $agent := "forge.thedevex.com/workspace-agent" }}
 {{- $lease := "forge.thedevex.com/workspace-lease" }}
+{{- $anyGitSecret := "NAME.matches('^forge-(codex|grok|agy|muse)-git-writer$')" }}
 {{- range $scope := prepend $agents "identity" }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
@@ -26,8 +27,8 @@ spec:
         (has(object.spec.template.spec.volumes) && object.spec.template.spec.volumes.exists(v,
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-workspace$')) ||
           (has(v.configMap) && v.configMap.name.matches('^forge-(codex|grok|agy|muse)-writer-grant$')) ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-writer-evidence$')) ||
-          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer'))) ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-writer-evidence$')))) ||
+        {{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec.template.spec" "pred" $anyGitSecret) }} ||
         (has(object.metadata.labels) && '{{ $agent }}' in object.metadata.labels) ||
         (oldObject != null && has(oldObject.metadata.labels) && '{{ $agent }}' in oldObject.metadata.labels)
   variables:
@@ -41,10 +42,10 @@ spec:
     - expression: >-
         !variables.cache || ((request.operation != 'CREATE' || authorizer.group('').resource('configmaps').namespace('cicd').name('forge-workspace-job-templates').check('update').allowed()) &&
         object.spec.template.spec.automountServiceAccountToken == false &&
-        !object.spec.template.spec.volumes.exists(v,
+        (!has(object.spec.template.spec.volumes) || !object.spec.template.spec.volumes.exists(v,
           (has(v.configMap) && v.configMap.name.matches('^forge-(codex|grok|agy|muse)-writer-grant$')) ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-writer-evidence$')) ||
-          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer')) &&
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-writer-evidence$')))) &&
+        !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec.template.spec" "pred" $anyGitSecret) }}) &&
         {{ include "forge-runtime.cacheMounts" $ | replace "SPEC" "object.spec.template.spec" | replace "RUN" "object.metadata.name" | indent 8 | trim }})
       message: Only protected coverage Jobs may write their isolated cache or login home.
     - expression: variables.cache || request.operation != 'CREATE' || request.userInfo.username == '{{ $sa }}'
