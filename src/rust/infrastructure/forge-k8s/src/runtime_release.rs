@@ -4,6 +4,7 @@ mod activation;
 mod admission;
 pub mod ci_smoke;
 pub mod distribution;
+pub mod orchestrator;
 pub mod promotion;
 
 pub use admission::{Input, Report, RuntimeRole, StageInput};

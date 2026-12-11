@@ -22,6 +22,10 @@ path = "src/bin/forge-pod-gc.rs"
 name = "forge-host-firewall"
 path = "src/bin/forge-host-firewall.rs"
 
+[[bin]]
+name = "forge-release-orchestrator"
+path = "src/bin/forge-release-orchestrator.rs"
+
 [features]
 default = []
 test-doubles = ["forge-clients/test-doubles"]
