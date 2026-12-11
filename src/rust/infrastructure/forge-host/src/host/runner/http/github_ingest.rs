@@ -1,24 +1,29 @@
 //! Scoped front-door admission adapter for `POST /forge/v1/dispatch` with
 //! `Forge-Destination: git.github.event.ingest` (`Forge-Contract-Version: 1`).
 //!
-//! Enforces canonical path, POST-only verb (`405` + `Allow: POST`), distinct
-//! observer bearer credential, single `X-Hub-Signature-256` HMAC-SHA256
-//! signature verification over the raw body bytes, 16 KiB body cap, strict
-//! JSON parsing, and header/body variant agreement before reaching `PgKernelStore`.
+//! Dispatches strictly through the frozen `forge_work::github_ingress::GitHubIngestBridge`
+//! after enforcing distinct observer bearer auth, canonical `/forge/v1/dispatch` path,
+//! POST-only verb (`405` + `Allow: POST`), single `X-Hub-Signature-256` HMAC-SHA256
+//! signature verification over the raw body bytes, 16 KiB body cap, strict JSON parsing,
+//! and header/body variant agreement.
 
 use super::{
-    constant_time_eq, dispatch_destination, header_values, load_scoped_token, parse_body,
-    request_id, Request, Services, CANONICAL_DISPATCH,
+    constant_time_eq, dispatch_destination, header_values, load_scoped_token, parse_body, Headers,
 };
 use forge_postgres::{PgConfig, PgKernelStore};
 use forge_work::github_ingress::{
-    self, GitHubIngestDispatchPort, GitHubIngestService, GITHUB_EVENT_INGEST_DESTINATION,
-    MAX_GITHUB_INGEST_BYTES, SIGNATURE_HEADER,
+    self, dispatch_via_bridge, github_ingress_bridge, GitHubIngestBridge, GitHubIngestContext,
+    GitHubIngestDispatchPort, GitHubIngestService, MAX_GITHUB_INGEST_BYTES, SIGNATURE_HEADER,
 };
 use forge_work::kernel::VisibilityBoundary;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+
+thread_local! {
+    static GITHUB_INGEST_BRIDGE: GitHubIngestBridge =
+        github_ingress_bridge().expect("static git.github.event.ingest@1 route registration");
+}
 
 pub struct GitHubObserverIngress {
     service: Arc<dyn GitHubIngestDispatchPort>,
@@ -32,6 +37,10 @@ impl GitHubObserverIngress {
         token: String,
         hmac_secret: Vec<u8>,
     ) -> Self {
+        // Validate and freeze the static route table on construction as well as
+        // caching it per worker thread (forge_core::bridge::Bridge is !Send).
+        let _ =
+            github_ingress_bridge().expect("static git.github.event.ingest@1 route registration");
         Self {
             service,
             token,
@@ -51,6 +60,11 @@ impl GitHubObserverIngress {
             GitHubIngestService::new(config.owner, allowed_projects, allowed_repositories, store)
                 .map_err(|e| e.to_string())?;
         Ok(Self::with_service(Arc::new(service), token, hmac_secret))
+    }
+
+    pub(super) fn matches_bearer(&self, authorization: &[&str]) -> bool {
+        authorization.len() == 1
+            && constant_time_eq(authorization[0], &format!("Bearer {}", self.token))
     }
 }
 
@@ -81,72 +95,58 @@ pub fn load_github_observer_credentials(
     }
 }
 
-/// Dispatch `git.github.event.ingest@1` strictly through `POST /forge/v1/dispatch`.
-/// Returns `(status, json_body, optional_allow_header)`.
-pub(super) fn dispatch(
-    services: &Services,
-    request: &Request,
-    authorization: &[&str],
-) -> (u16, Value, Option<&'static str>) {
-    let Some(ingress) = &services.github_observer else {
-        return (403, json!({"error": "denied"}), None);
+/// Dispatch `git.github.event.ingest@1` through the shared runner front-door
+/// router and frozen `GitHubIngestBridge`.
+pub(super) fn dispatch_registered(
+    ingress: &GitHubObserverIngress,
+    headers: &Headers,
+    raw_body: &[u8],
+    body_headers_ok: bool,
+    correlation: &str,
+) -> (u16, Value) {
+    let Ok(destination) = dispatch_destination(headers) else {
+        return github_ingress::failed(
+            Some(correlation),
+            &github_ingress::GitHubIngestError::invalid("invalid Forge dispatch headers"),
+        );
     };
-    if authorization.len() != 1
-        || !constant_time_eq(authorization[0], &format!("Bearer {}", ingress.token))
-    {
-        return (403, json!({"error": "denied"}), None);
+    if !body_headers_ok {
+        return github_ingress::failed(
+            Some(correlation),
+            &github_ingress::GitHubIngestError::invalid("invalid Content-Type or Content-Length"),
+        );
     }
-    if request.path != CANONICAL_DISPATCH {
-        return (404, json!({"error": "not_found"}), None);
-    }
-    if request.method != "POST" {
-        return (405, json!({"error": "method_not_allowed"}), Some("POST"));
-    }
-    if dispatch_destination(&request.headers).as_deref() != Ok(GITHUB_EVENT_INGEST_DESTINATION)
-        || !request.body_headers_ok
-    {
-        return (400, json!({"error": "invalid_request"}), None);
-    }
-    let Some(req_id) = request_id(&request.headers) else {
-        return (400, json!({"error": "invalid_request"}), None);
-    };
-    let signatures = header_values(&request.headers, SIGNATURE_HEADER);
+    let signatures = header_values(headers, SIGNATURE_HEADER);
     if signatures.len() != 1 {
-        let (status, body) = github_ingress::failed(
-            Some(&req_id),
+        return github_ingress::failed(
+            Some(correlation),
             &github_ingress::GitHubIngestError::rejected(
                 403,
                 "invalid_signature",
                 "exactly one X-Hub-Signature-256 HMAC header is required",
             ),
         );
-        return (status, body, None);
     }
-    if let Err(err) = github_ingress::verify_hmac_sha256_header(
-        &ingress.hmac_secret,
-        &request.body,
-        Some(signatures[0]),
-    ) {
-        let (status, body) = github_ingress::failed(Some(&req_id), &err);
-        return (status, body, None);
+    if let Err(err) =
+        github_ingress::verify_hmac_sha256_header(&ingress.hmac_secret, raw_body, Some(signatures[0]))
+    {
+        return github_ingress::failed(Some(correlation), &err);
     }
-    let Ok(body_json) = parse_body(&request.body, MAX_GITHUB_INGEST_BYTES) else {
-        let (status, body) = github_ingress::failed(
-            Some(&req_id),
+    let Ok(body_json) = parse_body(raw_body, MAX_GITHUB_INGEST_BYTES) else {
+        return github_ingress::failed(
+            Some(correlation),
             &github_ingress::GitHubIngestError::invalid("invalid or oversized JSON body"),
         );
-        return (status, body, None);
     };
-    let input = match github_ingress::decode(&req_id, &body_json) {
+    let input = match github_ingress::decode(correlation, &body_json) {
         Ok(input) => input,
-        Err(err) => {
-            let (status, body) = github_ingress::failed(Some(&req_id), &err);
-            return (status, body, None);
-        }
+        Err(err) => return github_ingress::failed(Some(correlation), &err),
     };
-    let (status, body) = match ingress.service.ingest(input) {
+    let context = GitHubIngestContext::new(Arc::clone(&ingress.service), true, true);
+    let outcome = GITHUB_INGEST_BRIDGE
+        .with(|bridge| dispatch_via_bridge(bridge, &destination, correlation, input, &context));
+    match outcome {
         Ok(accepted) => github_ingress::accepted_response(&accepted),
-        Err(err) => github_ingress::failed(Some(&req_id), &err),
-    };
-    (status, body, None)
+        Err(err) => github_ingress::failed(Some(correlation), &err),
+    }
 }

@@ -63,6 +63,8 @@ ensure_disjoint_token() {
 
 ensure_disjoint_token "$secrets/token"
 ensure_disjoint_token "$secrets/drive-packet.token" "$secrets/token"
+ensure_disjoint_token "$secrets/github-observer.token" "$secrets/token"
+ensure_disjoint_token "$secrets/github-observer.hmac" "$secrets/github-observer.token"
 
 runner_cfg_dir=/etc/homelab-forge/agent-runner-config
 install -d -m 0750 -o root -g forge_agent "$runner_cfg_dir"

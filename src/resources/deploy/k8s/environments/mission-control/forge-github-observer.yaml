@@ -1,0 +1,23 @@
+image: localhost/forge-base:latest
+role: github-observer
+# Select the reviewed main release directory before applying.
+release:
+  sourceRef: "refs/heads/main"
+  commit: "48f17e71533d4337de8dbbe26de58061c55f329c"
+  binaryPath: "/opt/homelab-forge/releases/forge-runtime-48f17e71533d4337de8dbbe26de58061c55f329c/bin/forge-github-observer"
+observer:
+  repository: "roachmaster/homelab"
+  projectAlias: "homelab"
+  githubApiUrl: "https://api.github.com"
+  dispatchBaseUrl: "http://192.168.4.162:18083"
+  dispatchPort: 18083
+  pollIntervalSecs: 15
+  # The chart provisions github-observer.token and github-observer.hmac in this Secret.
+  credentialsSecret: forge-github-observer-credentials
+  # Official GitHub API HTTPS IPv4 ranges (https://api.github.com/meta).
+  githubCidrs:
+    - 140.82.112.0/20
+    - 192.30.252.0/22
+  # Explicit /32 endpoint CIDR for the Mission Control runner front door.
+  runnerCidrs:
+    - 192.168.4.162/32

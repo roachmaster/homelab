@@ -81,6 +81,10 @@ pub(super) fn observation(
         } => {
             action == "publish"
                 && pod["status"]["phase"] == "Succeeded"
+                && intent.publish.as_ref().is_some_and(|grant| {
+                    ref_name == &grant.target_ref
+                        && verification_digest == &grant.verification_digest
+                })
                 && ref_name == &format!("refs/heads/feature/{}", intent.assignment.scope.agent)
                 && revision(before_oid)
                 && revision(after_oid)
@@ -92,6 +96,7 @@ pub(super) fn observation(
         }
         WriterMessage::Conflict { conflict: c } => {
             action != "abort"
+                && action != "publish"
                 && c.main_revision == intent.main
                 && revision(&c.feature_revision)
                 && !c.paths.is_empty()

@@ -1,4 +1,4 @@
-{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay") }}
+{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "github-observer") }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -28,6 +28,32 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+  {{- else if eq .Values.role "github-observer" }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- range $cidr := .Values.observer.githubCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- range $cidr := .Values.observer.runnerCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: {{ int $.Values.observer.dispatchPort }}}
+    {{- end }}
   {{- else }}
   egress: []
   {{- end }}

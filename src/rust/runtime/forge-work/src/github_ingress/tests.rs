@@ -306,3 +306,80 @@ fn webhook_translator_verifies_hmac_delivery_uuid_and_16kib_cap() {
         .unwrap());
     assert_eq!(dispatches.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn github_ingress_bridge_registers_destination_and_enforces_admission_policy() {
+    let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
+    let service: Arc<dyn GitHubIngestDispatchPort> = Arc::new(
+        GitHubIngestService::with_clock(
+            "mission-control",
+            BTreeSet::from(["homelab".into()]),
+            BTreeSet::from(["roachmaster/homelab".into()]),
+            store,
+            Arc::new(|| 1_796_953_000_000),
+        )
+        .unwrap(),
+    );
+    let bridge = github_ingress_bridge().unwrap();
+    let input = GitHubEventIngestInput {
+        request_id: "req-bridge-1".into(),
+        delivery_id: "etag-bridge-1".into(),
+        project_alias: "homelab".into(),
+        repository: "roachmaster/homelab".into(),
+        ref_name: "refs/heads/main".into(),
+        before_oid: "1".repeat(40),
+        after_oid: "2".repeat(40),
+        source: GitHubEventSource::EtagPoll,
+        etag: Some("\"etag-bridge\"".into()),
+    };
+
+    // Unverified signature or closed admission denied before handler runs.
+    let unverified = GitHubIngestContext::new(Arc::clone(&service), true, false);
+    assert!(matches!(
+        dispatch_via_bridge(
+            &bridge,
+            GITHUB_EVENT_INGEST_DESTINATION,
+            "req-bridge-1",
+            input.clone(),
+            &unverified,
+        ),
+        Err(GitHubIngestError::Rejected { status: 403, .. })
+    ));
+    let closed = GitHubIngestContext::new(Arc::clone(&service), false, true);
+    assert!(matches!(
+        dispatch_via_bridge(
+            &bridge,
+            GITHUB_EVENT_INGEST_DESTINATION,
+            "req-bridge-1",
+            input.clone(),
+            &closed,
+        ),
+        Err(GitHubIngestError::Rejected { status: 403, .. })
+    ));
+
+    // Unknown route rejected by the frozen Bridge registry (404).
+    let open = GitHubIngestContext::new(service, true, true);
+    assert!(matches!(
+        dispatch_via_bridge(
+            &bridge,
+            "git.github.event.unknown",
+            "req-bridge-1",
+            input.clone(),
+            &open,
+        ),
+        Err(GitHubIngestError::Rejected { status: 404, .. })
+    ));
+
+    // Valid registered route dispatches cleanly through the frozen Bridge.
+    let accepted = dispatch_via_bridge(
+        &bridge,
+        GITHUB_EVENT_INGEST_DESTINATION,
+        "req-bridge-1",
+        input,
+        &open,
+    )
+    .unwrap();
+    assert_eq!(accepted.request_id, "req-bridge-1");
+    assert_eq!(accepted.stream_name, GUARDIAN_STREAM);
+    assert_eq!(accepted.subject, GUARDIAN_MAIN_EVALUATE_SUBJECT);
+}

@@ -20,13 +20,18 @@ pub use termination::{pod_stopped, writer_oom_stopped};
 pub use writer_fence::{WriterFence, WriterIdentity, WriterRole};
 pub use writer_message::WriterMessage;
 pub use writer_receipt::write_termination;
-pub use writer_task::{PublishGrant, WorkspaceJobOrder, WorkspaceWriterTask, MAX_PROJECTED_BYTES};
+pub use writer_task::{
+    FilePublishReceiptAuthority, PublishAuthorityQuery, PublishGrant, VerifiedPublishReceipt,
+    WorkspaceJobOrder, WorkspaceWriterTask, MAX_PROJECTED_BYTES,
+};
 
 pub use coordinator::WorkspaceSync;
 pub use git_checkout::{
     canonical_agent_feature_ref, CheckoutError, CheckoutReceipt, WorkspaceCheckout,
 };
-pub use ledger::{Assignment, Repair, RepairLease, RepairStage, Target, WorkspaceLedger};
+pub use ledger::{
+    Assignment, PublishLease, Repair, RepairLease, RepairStage, Target, WorkspaceLedger,
+};
 pub use port::{
     Acquire, Conflict, JobError, JobOutcome, Settlement, SyncAttempt, SyncError, SyncOutcome,
     SyncResult, SyncScope, SyncStoreRequest, SyncStoreResponse, WorkspaceJobResult,

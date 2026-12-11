@@ -1,4 +1,10 @@
-//! Render the tracked installation through the Forge Helm client and compare actual Pod specs.
+//! Render the tracked installation through the Forge Helm client and verify:
+//! 1. Per-agent writer credentials (`forge-<agent>-git-writer`) confined strictly
+//!    to each agent's own writer `PodTemplate` and off LLM `implement` pods.
+//! 2. Each agent's canonical writer Pod matches ONLY its own admission binding
+//!    and is admitted by construction, while cross-agent secret use is denied.
+//! 3. Admission guards cover direct Secret volumes, projected Secret volumes,
+//!    `env.valueFrom.secretKeyRef`, and `envFrom.secretRef` across all container lists.
 use forge_clients::process::{boot::Config, ProcessService, SystemProcessClient};
 use forge_core::task::Task;
 use forge_k8s::{
@@ -9,8 +15,147 @@ use forge_k8s::{
     },
     port::CliHelmClient,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+
+const AGENTS: [&str; 4] = ["codex", "grok", "agy", "muse"];
+
+/// Collect every Kubernetes Secret name referenced anywhere in a PodSpec via
+/// direct volumes, projected volumes, `env.valueFrom.secretKeyRef`, or
+/// `envFrom.secretRef` across `containers`, `initContainers`, and `ephemeralContainers`.
+fn pod_spec_secret_refs(spec: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(volumes) = spec.get("volumes").and_then(Value::as_array) {
+        for v in volumes {
+            if let Some(s) = v.pointer("/secret/secretName").and_then(Value::as_str) {
+                names.push(s.to_owned());
+            }
+            if let Some(sources) = v.pointer("/projected/sources").and_then(Value::as_array) {
+                for src in sources {
+                    if let Some(s) = src.pointer("/secret/name").and_then(Value::as_str) {
+                        names.push(s.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    for group in ["containers", "initContainers", "ephemeralContainers"] {
+        if let Some(list) = spec.get(group).and_then(Value::as_array) {
+            for c in list {
+                if let Some(envs) = c.get("env").and_then(Value::as_array) {
+                    for e in envs {
+                        if let Some(s) = e
+                            .pointer("/valueFrom/secretKeyRef/name")
+                            .and_then(Value::as_str)
+                        {
+                            names.push(s.to_owned());
+                        }
+                    }
+                }
+                if let Some(env_from) = c.get("envFrom").and_then(Value::as_array) {
+                    for ef in env_from {
+                        if let Some(s) = ef.pointer("/secretRef/name").and_then(Value::as_str) {
+                            names.push(s.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Evaluate the rendered `forge-<agent>-workspace-pods` policy's `managed-workspace`
+/// matchCondition against a Pod object in namespace `cicd`.
+fn policy_matches_pod(agent: &str, pod: &Value) -> bool {
+    if pod.pointer("/metadata/namespace").and_then(Value::as_str) != Some("cicd") {
+        return false;
+    }
+    let spec = &pod["spec"];
+    let own_pvc = format!("forge-{agent}-proxy-smoke-workspace");
+    let own_grant = format!("forge-{agent}-writer-grant");
+    let own_evidence = format!("forge-{agent}-writer-evidence");
+    let own_secret = format!("forge-{agent}-git-writer");
+
+    let volume_match = spec
+        .get("volumes")
+        .and_then(Value::as_array)
+        .is_some_and(|vols| {
+            vols.iter().any(|v| {
+                v.pointer("/persistentVolumeClaim/claimName")
+                    .and_then(Value::as_str)
+                    == Some(own_pvc.as_str())
+                    || v.pointer("/configMap/name").and_then(Value::as_str)
+                        == Some(own_grant.as_str())
+                    || (v
+                        .pointer("/persistentVolumeClaim/claimName")
+                        .and_then(Value::as_str)
+                        == Some(own_evidence.as_str())
+                        && v.pointer("/persistentVolumeClaim/readOnly")
+                            .and_then(Value::as_bool)
+                            != Some(true))
+            })
+        });
+    let secret_match = pod_spec_secret_refs(spec)
+        .iter()
+        .any(|name| name == &own_secret);
+    volume_match || secret_match
+}
+
+/// Evaluate the rendered `forge-<agent>-workspace-pods` writer validation rule
+/// against a matched Pod and its bound `PodTemplate` parameter.
+fn policy_admits_writer_pod(agent: &str, pod: &Value, param_template_spec: &Value) -> bool {
+    if !policy_matches_pod(agent, pod) {
+        return true; // Policy did not match -> passes without denying.
+    }
+    let labels = &pod["metadata"]["labels"];
+    if labels
+        .get("forge.thedevex.com/workspace-agent")
+        .and_then(Value::as_str)
+        != Some(agent)
+    {
+        return false;
+    }
+    let spec = &pod["spec"];
+    if spec
+        .get("ephemeralContainers")
+        .and_then(Value::as_array)
+        .is_some_and(|e| !e.is_empty())
+    {
+        return false;
+    }
+    spec["volumes"] == param_template_spec["volumes"]
+        && spec["containers"] == param_template_spec["containers"]
+        && spec["initContainers"] == param_template_spec["initContainers"]
+        && spec["securityContext"] == param_template_spec["securityContext"]
+        && spec["serviceAccountName"] == param_template_spec["serviceAccountName"]
+        && spec["automountServiceAccountToken"] == json!(false)
+}
+
+/// Assert every rendered secret-guard CEL expression includes all four K8s
+/// Secret reference vectors (direct volume, projected volume, env secretKeyRef,
+/// envFrom secretRef) across containers, initContainers, and ephemeralContainers.
+fn assert_all_four_secret_vectors_guarded(expr: &str, context: &str) {
+    for needle in [
+        "has(v.secret.secretName)",
+        "v.secret.secretName",
+        "v.projected.sources",
+        "has(s.secret.name)",
+        "s.secret.name",
+        "has(e.valueFrom.secretKeyRef.name)",
+        "e.valueFrom.secretKeyRef.name",
+        "has(ef.secretRef.name)",
+        "ef.secretRef.name",
+        ".containers",
+        ".initContainers",
+        ".ephemeralContainers",
+    ] {
+        assert!(
+            expr.contains(needle),
+            "{context} missing CEL guard clause `{needle}` in: {expr}"
+        );
+    }
+}
 
 #[test]
 fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm_implement_pods() {
@@ -20,12 +165,13 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
         .unwrap();
     let k8s_root = root.join("src/resources/deploy/k8s");
 
-    // 1. Writer template mounts forge-workspace-git-writer read-only on /home/forge only.
+    // 1. Writer template mounts per-agent forge-<agent>-git-writer read-only on /home/forge only.
     let writer_tpl =
         fs::read_to_string(k8s_root.join("charts/forge-runtime/templates/_workspace-writer.tpl"))
             .unwrap();
-    assert!(writer_tpl.contains("secretName: forge-workspace-git-writer"));
+    assert!(writer_tpl.contains("forge-%s-git-writer"));
     assert!(writer_tpl.contains("name: git-writer, mountPath: /home/forge, readOnly: true"));
+    assert!(!writer_tpl.contains("forge-workspace-git-writer"));
     assert!(!writer_tpl.contains("forge-workspace-git-reader"));
 
     // 2. Mission Control workspace supervisor overlay declares bounded GitHub HTTPS CIDRs.
@@ -41,19 +187,23 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
     assert_eq!(cidrs[0].as_str(), Some("140.82.112.0/20"));
     assert_eq!(cidrs[1].as_str(), Some("192.30.252.0/22"));
 
-    // 3. Admission policies allow `publish` on writer Jobs and forbid git-writer secret outside writers.
+    // 3. Admission policies allow `publish`, use per-agent git-writer Secrets, and call secretRefCheck.
     let writer_adm = fs::read_to_string(
         k8s_root.join("charts/forge-runtime/templates/workspace-writer-admission.yaml"),
     )
     .unwrap();
     assert!(writer_adm.contains("['prepare','continue','abort','publish']"));
-    assert!(writer_adm.contains("forge-workspace-git-writer"));
+    assert!(writer_adm.contains("^forge-(codex|grok|agy|muse)-git-writer$"));
+    assert!(writer_adm.contains("forge-runtime.secretRefCheck"));
+    assert!(!writer_adm.contains("forge-workspace-git-writer"));
 
     let pod_adm = fs::read_to_string(
         k8s_root.join("charts/forge-runtime/templates/workspace-pod-admission.yaml"),
     )
     .unwrap();
-    assert!(pod_adm.contains("forge-workspace-git-writer"));
+    assert!(pod_adm.contains("forge-%s-git-writer"));
+    assert!(pod_adm.contains("forge-runtime.secretRefCheck"));
+    assert!(!pod_adm.contains("forge-workspace-git-writer"));
 
     // 4. LLM coverage-implement template stays completely Git-token-free and GitHub-egress-free.
     for rel in [
@@ -64,6 +214,7 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
         let raw = fs::read_to_string(k8s_root.join(rel)).unwrap();
         assert!(
             !raw.contains("forge-workspace-git-writer")
+                && !raw.contains("-git-writer")
                 && !raw.contains("forge-workspace-git-reader")
                 && !raw.contains(".netrc")
                 && !raw.contains("140.82.112.0"),
@@ -96,6 +247,10 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             set_string_values: Default::default(),
         })
         .unwrap();
+    assert!(
+        !out.manifest_yaml.contains("forge-workspace-git-writer"),
+        "rendered manifest must never reference a shared git-writer Secret"
+    );
     let docs: Vec<Value> = parse_rendered_documents(&out.manifest_yaml)
         .unwrap()
         .into_iter()
@@ -104,7 +259,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
     let get = |kind: &str, name: &str| {
         docs.iter()
             .find(|d| d["kind"] == kind && d["metadata"]["name"] == name)
-            .unwrap()
+            .unwrap_or_else(|| panic!("missing rendered {kind}/{name}"))
     };
     let bundle: Value = serde_json::from_str(
         get("ConfigMap", "forge-workspace-job-templates")["data"]["job.json"]
@@ -114,10 +269,31 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
     .unwrap();
     assert_eq!(bundle.as_object().unwrap().len(), 4);
     assert!(docs.iter().all(|d| d["kind"] != "Job"));
-    for name in ["grok", "codex", "agy", "muse"] {
+
+    // Verify workspace-writer-identity guards all four Secret reference vectors.
+    let writer_id_policy = get("ValidatingAdmissionPolicy", "forge-workspace-writer-identity");
+    let reserved_expr = writer_id_policy["spec"]["matchConditions"][1]["expression"]
+        .as_str()
+        .unwrap();
+    assert!(reserved_expr.contains("^forge-(codex|grok|agy|muse)-git-writer$"));
+    assert_all_four_secret_vectors_guarded(
+        reserved_expr,
+        "forge-workspace-writer-identity.reserved-workspace-jobs",
+    );
+    let cache_job_expr = writer_id_policy["spec"]["validations"][0]["expression"]
+        .as_str()
+        .unwrap();
+    assert_all_four_secret_vectors_guarded(
+        cache_job_expr,
+        "forge-workspace-writer-identity.cache-validation",
+    );
+
+    for name in AGENTS {
         let param = format!("forge-{name}-writer");
+        let own_secret = format!("forge-{name}-git-writer");
         let spec = &bundle[name]["spec"]["template"]["spec"];
-        assert_eq!(spec, &get("PodTemplate", &param)["template"]["spec"]);
+        let pod_tpl_spec = &get("PodTemplate", &param)["template"]["spec"];
+        assert_eq!(spec, pod_tpl_spec);
         assert_eq!(spec["automountServiceAccountToken"], false);
         assert!(!spec["volumes"]
             .as_array()
@@ -135,8 +311,6 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             spec["containers"][0]["command"][0],
             "/run/forge-version/forge-workspace-job"
         );
-        // The muse CLI's bwrap sandbox needs root + privileged (see the
-        // workspace-writer template comment); the other agents stay confined.
         let writer_security = &spec["containers"][0]["securityContext"];
         if name == "muse" {
             assert_eq!(spec["securityContext"]["runAsUser"], 0);
@@ -157,12 +331,16 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             .iter()
             .any(|v| v["persistentVolumeClaim"]["claimName"]
                 == format!("forge-{name}-proxy-smoke-workspace")));
-        // Only the writer container mounts forge-workspace-git-writer read-only at /home/forge.
+
+        // Per-agent Secret confinement: ONLY forge-<name>-git-writer on the writer container.
+        let secret_refs = pod_spec_secret_refs(spec);
+        assert_eq!(
+            secret_refs,
+            vec![own_secret.clone()],
+            "{name} writer template must reference strictly its own per-agent Secret"
+        );
         assert!(volumes.iter().any(|v| v["name"] == "git-writer"
-            && v["secret"]["secretName"] == "forge-workspace-git-writer"));
-        assert!(!volumes
-            .iter()
-            .any(|v| v["secret"]["secretName"] == "forge-workspace-git-reader"));
+            && v["secret"]["secretName"] == own_secret));
         assert!(spec["containers"][0]["volumeMounts"]
             .as_array()
             .unwrap()
@@ -184,6 +362,35 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         let grant = format!("forge-{name}-writer-grant");
         assert!(volumes.iter().any(|v| v["configMap"]["name"] == grant));
         get("ConfigMap", &grant);
+
+        // Verify per-agent pod admission policy matches ONLY its own per-agent Secret and guards all 4 vectors.
+        let pod_policy = get("ValidatingAdmissionPolicy", &format!("forge-{name}-workspace-pods"));
+        let match_expr = pod_policy["spec"]["matchConditions"][0]["expression"]
+            .as_str()
+            .unwrap();
+        assert!(
+            match_expr.contains(&format!("'{own_secret}'")),
+            "forge-{name}-workspace-pods must match {own_secret}"
+        );
+        assert_all_four_secret_vectors_guarded(
+            match_expr,
+            &format!("forge-{name}-workspace-pods.managed-workspace"),
+        );
+        for other in AGENTS.iter().filter(|other| **other != name) {
+            assert!(
+                !match_expr.contains(&format!("forge-{other}-git-writer")),
+                "forge-{name}-workspace-pods matchCondition must not match {other}'s secret"
+            );
+        }
+        // Check cache, workbench, and proxy validations all guard all 4 secret vectors.
+        let validations = pod_policy["spec"]["validations"].as_array().unwrap();
+        for idx in [0usize, 3, 4] {
+            assert_all_four_secret_vectors_guarded(
+                validations[idx]["expression"].as_str().unwrap(),
+                &format!("forge-{name}-workspace-pods.validations[{idx}]"),
+            );
+        }
+
         for policy in [
             format!("forge-workspace-writer-{name}"),
             format!("forge-{name}-workspace-pods"),
@@ -197,7 +404,98 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
                 "Fail"
             );
         }
+
+        // Prove admission across ALL FOUR agent bindings for this canonical writer Pod:
+        // ONLY `name`'s own policy matches, and ALL FOUR policies admit it; cross-agent is denied!
+        let canonical_pod = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "namespace": "cicd",
+                "labels": {
+                    "forge.thedevex.com/workspace-agent": name,
+                    "forge.thedevex.com/workspace-lease": "11111111-2222-4333-8444-555555555555"
+                }
+            },
+            "spec": pod_tpl_spec
+        });
+        for binding_agent in AGENTS {
+            let binding_param =
+                &get("PodTemplate", &format!("forge-{binding_agent}-writer"))["template"]["spec"];
+            assert_eq!(
+                policy_matches_pod(binding_agent, &canonical_pod),
+                binding_agent == name,
+                "canonical {name} writer Pod must match ONLY forge-{name}-workspace-pods (checked {binding_agent})"
+            );
+            assert!(
+                policy_admits_writer_pod(binding_agent, &canonical_pod, binding_param),
+                "canonical {name} writer Pod must be admitted by binding {binding_agent}"
+            );
+        }
+
+        // Cross-agent Secret attacks across all 4 Kubernetes Secret reference vectors MUST be matched and DENIED.
+        let victim = AGENTS.iter().copied().find(|a| *a != name).unwrap();
+        let victim_secret = format!("forge-{victim}-git-writer");
+        let victim_param =
+            &get("PodTemplate", &format!("forge-{victim}-writer"))["template"]["spec"];
+
+        // Vector 1: direct Secret volume targeting victim's Secret.
+        let mut v1_pod = canonical_pod.clone();
+        v1_pod["spec"]["volumes"].as_array_mut().unwrap().push(json!({
+            "name": "stolen-direct",
+            "secret": {"secretName": victim_secret}
+        }));
+        assert!(policy_matches_pod(victim, &v1_pod));
+        assert!(!policy_admits_writer_pod(victim, &v1_pod, victim_param));
+        assert!(!policy_admits_writer_pod(name, &v1_pod, pod_tpl_spec));
+
+        // Vector 2: projected Secret volume targeting victim's Secret.
+        let mut v2_pod = canonical_pod.clone();
+        v2_pod["spec"]["volumes"].as_array_mut().unwrap().push(json!({
+            "name": "stolen-projected",
+            "projected": {"sources": [{"secret": {"name": victim_secret}}]}
+        }));
+        assert!(policy_matches_pod(victim, &v2_pod));
+        assert!(!policy_admits_writer_pod(victim, &v2_pod, victim_param));
+
+        // Vector 3: env.valueFrom.secretKeyRef (even on a rogue Pod with NO volumes!).
+        let v3_pod = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "namespace": "cicd",
+                "labels": {"forge.thedevex.com/workspace-agent": name}
+            },
+            "spec": {
+                "containers": [{
+                    "name": "rogue",
+                    "env": [{"name": "NETRC", "valueFrom": {"secretKeyRef": {"name": victim_secret, "key": "netrc"}}}]
+                }]
+            }
+        });
+        assert!(policy_matches_pod(victim, &v3_pod));
+        assert!(!policy_admits_writer_pod(victim, &v3_pod, victim_param));
+
+        // Vector 4: envFrom.secretRef on an initContainer with NO volumes.
+        let v4_pod = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "namespace": "cicd",
+                "labels": {"forge.thedevex.com/workspace-agent": name}
+            },
+            "spec": {
+                "initContainers": [{
+                    "name": "rogue-init",
+                    "envFrom": [{"secretRef": {"name": victim_secret}}]
+                }],
+                "containers": [{"name": "rogue"}]
+            }
+        });
+        assert!(policy_matches_pod(victim, &v4_pod));
+        assert!(!policy_admits_writer_pod(victim, &v4_pod, victim_param));
     }
+
     let rules = get("Role", "forge-workspace-supervisor")["rules"]
         .as_array()
         .unwrap();
@@ -299,8 +597,168 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             })
             .unwrap();
         assert!(!cov_out.manifest_yaml.contains("forge-workspace-git-writer"));
+        assert!(!cov_out.manifest_yaml.contains("-git-writer"));
         assert!(!cov_out.manifest_yaml.contains("forge-workspace-git-reader"));
         assert!(!cov_out.manifest_yaml.contains(".netrc"));
         assert!(!cov_out.manifest_yaml.contains("140.82.112.0"));
+    }
+}
+
+#[test]
+#[ignore = "requires the installed Helm client"]
+fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_policy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .unwrap();
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = root.join("src/resources/deploy/k8s/charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        Config::default(),
+    )));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let overlay = root.join(
+        "src/resources/deploy/k8s/environments/mission-control/forge-github-observer.yaml",
+    );
+    let out = render
+        .run(HelmTemplateInput {
+            release: "forge-github-observer".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![overlay.clone()],
+            set_values: Default::default(),
+            set_string_values: Default::default(),
+        })
+        .unwrap();
+    let docs: Vec<Value> = parse_rendered_documents(&out.manifest_yaml)
+        .unwrap()
+        .into_iter()
+        .map(|doc| serde_json::to_value(doc).unwrap())
+        .collect();
+    let get = |kind: &str, name: &str| {
+        docs.iter()
+            .find(|d| d["kind"] == kind && d["metadata"]["name"] == name)
+            .unwrap_or_else(|| panic!("missing rendered {kind}/{name}"))
+    };
+
+    // 1. Paired credential Secret provisioned with hex bearer token (matching forge-runner's
+    //    load_scoped_token 32..=128 ASCII hex requirement) and HMAC secret.
+    let secret = get("Secret", "forge-github-observer-credentials");
+    let decode_b64 = |b64: &str| -> String {
+        let mut out = Vec::new();
+        let mut buf: u32 = 0;
+        let mut bits: u8 = 0;
+        for b in b64.bytes() {
+            if b == b'=' {
+                break;
+            }
+            let v: u32 = match b {
+                b'A'..=b'Z' => (b - b'A') as u32,
+                b'a'..=b'z' => (b - b'a' + 26) as u32,
+                b'0'..=b'9' => (b - b'0' + 52) as u32,
+                b'+' => 62,
+                b'/' => 63,
+                _ => panic!("unexpected base64 byte {b} in {b64}"),
+            };
+            buf = (buf << 6) | v;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(((buf >> bits) & 0xff) as u8);
+            }
+        }
+        String::from_utf8(out).expect("utf8 decoded secret")
+    };
+    let token_raw = decode_b64(
+        secret["data"]["github-observer.token"]
+            .as_str()
+            .expect("observer Secret must provision github-observer.token"),
+    );
+    assert_eq!(
+        token_raw.len(),
+        64,
+        "github-observer.token must be 64 hex chars for forge-runner load_scoped_token"
+    );
+    assert!(
+        token_raw.bytes().all(|b| b.is_ascii_hexdigit()),
+        "github-observer.token must be ASCII hex to pass forge-runner load_scoped_token: {token_raw}"
+    );
+    let hmac_raw = decode_b64(
+        secret["data"]["github-observer.hmac"]
+            .as_str()
+            .expect("observer Secret must provision github-observer.hmac"),
+    );
+    assert!(
+        (16..=256).contains(&hmac_raw.len()),
+        "github-observer.hmac must be 16..=256 bytes, got {}",
+        hmac_raw.len()
+    );
+
+    // 2. Deployment runs forge-github-observer confined, read-only rootfs, zero inbound ports,
+    //    zero database socket, zero workspace PVC, zero git-writer Secret.
+    let deploy = get("Deployment", "forge-github-observer");
+    let pod = &deploy["spec"]["template"]["spec"];
+    assert_eq!(pod["automountServiceAccountToken"], false);
+    assert_eq!(pod["securityContext"]["runAsUser"], 10083);
+    assert!(pod["initContainers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "prepare-observer-credentials"));
+    let container = &pod["containers"][0];
+    assert_eq!(container["command"], json!(["/opt/forge/runtime/$(FORGE_ROLE)"]));
+    assert!(container.get("ports").is_none());
+    assert_eq!(
+        container["readinessProbe"]["exec"]["command"],
+        json!(["/usr/bin/test", "-f", "/run/forge-observer-state/ready"])
+    );
+    let env = container["env"].as_array().unwrap();
+    for (k, expected) in [
+        ("FORGE_ROLE", "github-observer"),
+        ("FORGE_GITHUB_REPOSITORY", "roachmaster/homelab"),
+        ("FORGE_PROJECT_ALIAS", "homelab"),
+        ("FORGE_DISPATCH_BASE_URL", "http://192.168.4.162:18083"),
+        ("FORGE_OBSERVER_TOKEN_FILE", "/opt/forge/private/github-observer.token"),
+        ("FORGE_OBSERVER_HMAC_FILE", "/opt/forge/private/github-observer.hmac"),
+        ("FORGE_OBSERVER_READY_FILE", "/run/forge-observer-state/ready"),
+    ] {
+        assert!(
+            env.iter().any(|e| e["name"] == k && e["value"] == expected),
+            "missing env {k}={expected}"
+        );
+    }
+    let vols = pod["volumes"].as_array().unwrap();
+    assert!(vols.iter().all(|v| v["name"] != "database-socket"));
+    assert!(pod_spec_secret_refs(pod)
+        .iter()
+        .all(|s| s == "forge-github-observer-credentials"));
+
+    // 3. NetworkPolicy enforces zero ingress and bounded GitHub 443 + runner egress.
+    let net = get("NetworkPolicy", "forge-github-observer-runtime");
+    assert_eq!(net["spec"]["ingress"], json!([]));
+    let egress = net["spec"]["egress"].as_array().unwrap();
+    assert_eq!(egress.len(), 4);
+    assert_eq!(egress[1]["to"][0]["ipBlock"]["cidr"], "140.82.112.0/20");
+    assert_eq!(egress[2]["to"][0]["ipBlock"]["cidr"], "192.30.252.0/22");
+    assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
+    assert_eq!(egress[3]["ports"][0]["port"], 18083);
+
+    // 4. Reject overly broad or private observer.githubCidrs at render time.
+    for bad_cidr in ["0.0.0.0/0", "10.43.0.0/16", "192.168.4.0/24"] {
+        let mut set_values = BTreeMap::new();
+        set_values.insert("observer.githubCidrs[0]".into(), bad_cidr.to_string());
+        assert!(
+            render
+                .run(HelmTemplateInput {
+                    release: "forge-github-observer".into(),
+                    namespace: "cicd".into(),
+                    chart_dir: "forge-runtime".into(),
+                    values_files: vec![overlay.clone()],
+                    set_values,
+                    set_string_values: Default::default(),
+                })
+                .is_err(),
+            "unsafe observer.githubCidrs {bad_cidr} must fail Helm render"
+        );
     }
 }

@@ -5,7 +5,7 @@
 {{- end -}}
 
 {{- define "forge-runtime.validate" -}}
-{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") -}}
+{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") "github-observer" (dict "namespace" "cicd" "binary" "forge-github-observer") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported FORGE_ROLE" -}}
@@ -34,7 +34,7 @@
 {{- fail "the runtime release must come from main" -}}
 {{- end -}}
 {{- if $artifact.claim -}}
-{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" -}}
+{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer" -}}
 {{- if or (ne (get $releases .Values.role) .Release.Name) (ne $artifact.claim (printf "%s-artifacts" .Release.Name)) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (default "" $artifact.claimUid))) -}}
 {{- fail "select the bound artifact PVC for the declared runtime role" -}}
 {{- end -}}
@@ -58,6 +58,44 @@
 {{- $relay := .Values.relay | default dict -}}
 {{- if not (and (kindIs "string" $relay.owner) (ne (trim $relay.owner) "")) -}}
 {{- fail "configure the enrolled PostgreSQL owner for the relay" -}}
+{{- end -}}
+{{- end -}}
+{{- if eq .Values.role "github-observer" -}}
+{{- $obs := .Values.observer | default dict -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" (default "" $obs.repository)) -}}
+{{- fail "configure observer.repository as owner/repo" -}}
+{{- end -}}
+{{- if not (regexMatch "^[A-Za-z0-9_.-]{1,64}$" (default "" $obs.projectAlias)) -}}
+{{- fail "configure observer.projectAlias" -}}
+{{- end -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9._:-]+$" (default "" $obs.dispatchBaseUrl)) -}}
+{{- fail "configure observer.dispatchBaseUrl" -}}
+{{- end -}}
+{{- $port := int (default 0 $obs.dispatchPort) -}}
+{{- if or (lt $port 1) (gt $port 65535) -}}
+{{- fail "configure observer.dispatchPort between 1 and 65535" -}}
+{{- end -}}
+{{- $poll := int (default 15 $obs.pollIntervalSecs) -}}
+{{- if or (lt $poll 1) (gt $poll 300) -}}
+{{- fail "configure observer.pollIntervalSecs between 1 and 300" -}}
+{{- end -}}
+{{- $ghCidrs := $obs.githubCidrs | default list -}}
+{{- if eq (len $ghCidrs) 0 -}}
+{{- fail "configure observer.githubCidrs with bounded public GitHub API ranges" -}}
+{{- end -}}
+{{- range $cidr := $ghCidrs -}}
+{{- if or (not (regexMatch "^(([0-9]{1,3}\\.){3}[0-9]{1,3}/(2[0-9]|3[0-2])|[a-fA-F0-9:]+/128)$" $cidr)) (regexMatch "^(0\\.|10\\.|127\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)" $cidr) -}}
+{{- fail "observer.githubCidrs requires bounded public IPv4 /20-/32 or IPv6 /128 GitHub CIDRs" -}}
+{{- end -}}
+{{- end -}}
+{{- $runnerCidrs := $obs.runnerCidrs | default list -}}
+{{- if eq (len $runnerCidrs) 0 -}}
+{{- fail "configure observer.runnerCidrs with explicit /32 or /128 runner endpoint addresses" -}}
+{{- end -}}
+{{- range $cidr := $runnerCidrs -}}
+{{- if not (regexMatch "^([0-9.]+/32|[a-fA-F0-9:]+/128)$" $cidr) -}}
+{{- fail "observer.runnerCidrs requires explicit /32 or /128 endpoint addresses" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if eq .Values.role "portal" -}}
@@ -98,6 +136,8 @@
 {{- define "forge-runtime.operatorSecret" -}}
 {{- if eq .Values.role "ci" -}}
 {{- printf "%s-credentials" .Release.Name -}}
+{{- else if eq .Values.role "github-observer" -}}
+{{- default (printf "%s-credentials" .Release.Name) ((.Values.observer | default dict).credentialsSecret) -}}
 {{- else -}}
 {{- required "configure the pg-proxy credentials Secret" .Values.postgres.credentialsSecret -}}
 {{- end -}}
@@ -138,4 +178,13 @@
 {{- fail (printf "unsupported interactive workbench agent %q (only codex and muse are eligible)" .) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/* CEL predicate matching any Kubernetes Secret reference across direct volumes,
+     projected volumes, env.valueFrom.secretKeyRef, and envFrom.secretRef on all
+     container lists (containers, initContainers, ephemeralContainers). */}}
+{{- define "forge-runtime.secretRefCheck" -}}
+{{- $spec := .spec -}}
+{{- $pred := .pred -}}
+((has({{ $spec }}.volumes) && {{ $spec }}.volumes.exists(v, (has(v.secret) && has(v.secret.secretName) && {{ replace "NAME" "v.secret.secretName" $pred }}) || (has(v.projected) && has(v.projected.sources) && v.projected.sources.exists(s, has(s.secret) && has(s.secret.name) && {{ replace "NAME" "s.secret.name" $pred }})))) || (has({{ $spec }}.containers) && {{ $spec }}.containers.exists(c, (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && has(e.valueFrom.secretKeyRef.name) && {{ replace "NAME" "e.valueFrom.secretKeyRef.name" $pred }})) || (has(c.envFrom) && c.envFrom.exists(ef, has(ef.secretRef) && has(ef.secretRef.name) && {{ replace "NAME" "ef.secretRef.name" $pred }})))) || (has({{ $spec }}.initContainers) && {{ $spec }}.initContainers.exists(c, (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && has(e.valueFrom.secretKeyRef.name) && {{ replace "NAME" "e.valueFrom.secretKeyRef.name" $pred }})) || (has(c.envFrom) && c.envFrom.exists(ef, has(ef.secretRef) && has(ef.secretRef.name) && {{ replace "NAME" "ef.secretRef.name" $pred }})))) || (has({{ $spec }}.ephemeralContainers) && {{ $spec }}.ephemeralContainers.exists(c, (has(c.env) && c.env.exists(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef) && has(e.valueFrom.secretKeyRef.name) && {{ replace "NAME" "e.valueFrom.secretKeyRef.name" $pred }})) || (has(c.envFrom) && c.envFrom.exists(ef, has(ef.secretRef) && has(ef.secretRef.name) && {{ replace "NAME" "ef.secretRef.name" $pred }})))))
 {{- end -}}

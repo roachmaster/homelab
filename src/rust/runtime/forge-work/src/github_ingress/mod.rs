@@ -1,12 +1,17 @@
 //! External GitHub ref observer and `git.github.event.ingest@1` single-front-door ingress.
 
 pub mod api;
+pub mod bridge;
 pub mod hmac;
 pub mod observer;
 pub mod service;
 pub mod types;
 
 pub use api::{accepted_response, decode, failed, handles};
+pub use bridge::{
+    dispatch_via_bridge, github_ingress_bridge, route_key, GitHubIngestAdmissionPolicy,
+    GitHubIngestBridge, GitHubIngestContext, GitHubIngestKind, GitHubIngestPayload,
+};
 pub use hmac::{
     compute_hmac_sha256_header, verify_hmac_sha256_header, MAX_GITHUB_INGEST_BYTES,
     SIGNATURE_HEADER,

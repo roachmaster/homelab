@@ -1,7 +1,9 @@
 {{- if eq .Values.role "workspace-supervisor" }}
 {{- include "forge-runtime.validateInteractiveAgents" . -}}
 {{- $interactive := .Values.proxyInfrastructure.interactiveAgents | default list -}}
+{{- $anyGitSecret := "NAME.matches('^forge-(codex|grok|agy|muse)-git-writer$')" -}}
 {{- range $agent := list "codex" "grok" "agy" "muse" }}
+{{- $ownGitSecret := printf "NAME == 'forge-%s-git-writer'" $agent }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -15,11 +17,12 @@ spec:
   matchConditions:
     - name: managed-workspace
       expression: >-
-        request.namespace == 'cicd' && has(object.spec.volumes) && object.spec.volumes.exists(v,
+        request.namespace == 'cicd' && (
+        (has(object.spec.volumes) && object.spec.volumes.exists(v,
         (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace') ||
         (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence' && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly)) ||
-        (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer'))
+        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence' && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly)))) ||
+        {{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $ownGitSecret) }})
   variables:
     - name: writer
       expression: has(object.metadata.labels) && 'forge.thedevex.com/workspace-agent' in object.metadata.labels
@@ -43,9 +46,9 @@ spec:
         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,
           has(r.controller) && r.controller && r.kind == 'Job' && r.apiVersion == 'batch/v1' &&
           r.name == object.metadata.labels['forge.thedevex.com/coverage-run'] && r.uid == object.metadata.labels['batch.kubernetes.io/controller-uid']) &&
-        !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
-          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer')) &&
+        (!has(object.spec.volumes) || !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence'))) &&
+        !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyGitSecret) }}) &&
         {{ include "forge-runtime.cacheMounts" $ | replace "SPEC" "object.spec" | replace "RUN" "object.metadata.labels['forge.thedevex.com/coverage-run']" | indent 8 | trim }})
       message: Existing coverage Jobs may only write their isolated cache or login home.
     - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
@@ -78,13 +81,13 @@ spec:
         (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
         (!has(object.spec.shareProcessNamespace) || !object.spec.shareProcessNamespace) &&
-        !object.spec.volumes.exists(v,
+        (!has(object.spec.volumes) || !object.spec.volumes.exists(v,
           (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
-          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer') ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-workspace$') &&
-            v.persistentVolumeClaim.claimName != 'forge-{{ $agent }}-proxy-smoke-workspace')) &&
-        object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
+            v.persistentVolumeClaim.claimName != 'forge-{{ $agent }}-proxy-smoke-workspace'))) &&
+        !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyGitSecret) }}) &&
+        (!has(object.spec.volumes) || object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
           (!has(object.spec.initContainers) || size(object.spec.initContainers) == 0) &&
           size(object.spec.containers) == 1 &&
           object.spec.containers.all(c,
@@ -94,16 +97,16 @@ spec:
             has(c.volumeMounts) && c.volumeMounts.all(m,m.name != v.name || (
               m.subPath in ['homelab', 'coverage', 'home', 'binaries'] &&
               m.mountPath == '/workspace/' + m.subPath &&
-              (!has(m.subPathExpr) || m.subPathExpr == ''))))))
+              (!has(m.subPathExpr) || m.subPathExpr == '')))))))
       message: Only an approved interactive workbench ReplicaSet Pod may mount its own workspace subpaths without writer grants or evidence.
     - expression: >-
         variables.writer || variables.cache || variables.workbench || ((request.operation != 'CREATE' || request.userInfo.username in ['system:kube-controller-manager','system:serviceaccount:kube-system:replicaset-controller']) &&
         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,has(r.controller) && r.controller && r.kind == 'ReplicaSet' &&
         r.apiVersion == 'apps/v1' && r.name.startsWith('forge-{{ $agent }}-proxy-smoke-')) &&
-        !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
-          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer')) &&
-        object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
+        (!has(object.spec.volumes) || !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence'))) &&
+        !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyGitSecret) }}) &&
+        (!has(object.spec.volumes) || object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
           object.spec.containers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
             (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name || (has(m.readOnly) && m.readOnly)))) &&
           object.spec.initContainers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
@@ -111,7 +114,7 @@ spec:
               (c.name == 'stage-verified-bundle' && c.image == '{{ $.Values.proxyInfrastructure.image }}' &&
                c.command == ['/run/forge-tools/forge-proxy-bootstrap'] && (!has(c.args) || size(c.args) == 0) &&
                m.subPath == 'binaries' && m.mountPath == '/workspace/binaries' &&
-               (!has(m.subPathExpr) || m.subPathExpr == '')))))))
+               (!has(m.subPathExpr) || m.subPathExpr == ''))))))))
       message: The proxy may stage its binaries and may only read its checkout.
 ---
 apiVersion: admissionregistration.k8s.io/v1

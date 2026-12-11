@@ -629,6 +629,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=87) A
 \ir migrations/0087_branch_guardian_and_defects.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(87,'branch_guardian_and_defects');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=88) AS apply_0088
+\gset
+\if :apply_0088
+\ir migrations/0088_workspace_publish_authority.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(88,'workspace_publish_authority');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else
