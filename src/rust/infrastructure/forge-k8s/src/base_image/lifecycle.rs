@@ -110,7 +110,7 @@ pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(
 pub(crate) fn containerfile(base: &str, image: &str, workdir: &str) -> Result<String, K8sError> {
     validate_image(base, image, workdir)?;
     Ok(format!(
-        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\nRUN [\"apt-get\", \"update\"]\nRUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\"]\nRUN [\"apt-get\", \"clean\"]\nWORKDIR /tmp\nRUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]\nRUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nRUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nRUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]\nRUN [\"rm\", \"-f\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nWORKDIR {workdir}\n"
+        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\nRUN [\"apt-get\", \"update\"]\nRUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\"]\nRUN [\"apt-get\", \"clean\"]\nWORKDIR /tmp\nRUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]\nRUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nRUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nRUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]\nRUN [\"rm\", \"-f\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nWORKDIR {workdir}\n"
     ))
 }
 
@@ -434,7 +434,7 @@ mod tests {
         assert!(rendered.starts_with(&format!("FROM {}\n", image.from)));
         assert!(rendered.contains("WORKDIR /workspace\n"));
         assert!(rendered.contains(
-            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\"]"
+            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\"]"
         ));
         assert!(rendered.contains(
             "RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]"

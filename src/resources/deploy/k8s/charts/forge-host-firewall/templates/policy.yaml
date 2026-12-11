@@ -1,0 +1,10 @@
+{{- if not .Values.policy.ruleset -}}
+{{- fail "policy.ruleset is the declared nftables table" -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-policy
+data:
+  host-firewall.yaml: |
+{{ .Values.policy | toYaml | nindent 4 }}

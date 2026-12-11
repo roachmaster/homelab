@@ -105,6 +105,7 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
         "forge-cargo-target-gc.yaml",
         "forge-pod-gc.yaml",
         "forge-image-gc.yaml",
+        "forge-host-firewall.yaml",
         "forge-agy-coverage.yaml",
         "forge-codex-coverage.yaml",
         "forge-grok-coverage.yaml",
@@ -201,6 +202,12 @@ fn helm_renders_tag_identified_mission_control_declarations_and_rejects_foreign_
             "cicd",
             "forge-pod-gc",
             "forge-pod-gc.yaml",
+        ),
+        (
+            "forge-host-firewall",
+            "mission-control",
+            "forge-host-firewall",
+            "forge-host-firewall.yaml",
         ),
     ] {
         let out = render

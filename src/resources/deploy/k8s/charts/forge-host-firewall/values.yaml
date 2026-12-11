@@ -1,0 +1,25 @@
+# Canonical Forge base image. Upstream images stay version-tagged.
+# The policy block is the declared forge_k3s ruleset. Mission Control overrides
+# it with environments/mission-control/forge-host-firewall.yaml.
+image: localhost/forge-base:latest
+nodeName: mission-control
+hostNetwork: true
+automountServiceAccountToken: false
+readOnlyRootFilesystem: true
+distributionClaim: forge-main-binaries
+binarySubPath: current/bin/forge-host-firewall
+intervalSecs: 30
+policy:
+  ruleset: |
+    table inet forge_k3s {
+        chain input {
+            type filter hook input priority 0; policy accept;
+            iifname "lo" accept
+            iifname "cni0" accept
+            ip saddr 192.168.4.95 tcp dport { 6443, 10250 } accept
+            tcp dport { 6443, 10250 } reject
+        }
+    }
+  preserve:
+    - {name: ssh, proto: tcp, dport: 22}
+    - {name: api-server, proto: tcp, dport: 6443, iifname: lo}

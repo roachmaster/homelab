@@ -1,0 +1,5 @@
+Forge host firewall ({{ .Release.Name }}) reconciles table inet forge_k3s on {{ .Values.nodeName }}.
+
+Policy: /etc/forge/host-firewall.yaml
+Binary: /distribution/{{ .Values.binarySubPath }}
+Interval: {{ .Values.intervalSecs }}s

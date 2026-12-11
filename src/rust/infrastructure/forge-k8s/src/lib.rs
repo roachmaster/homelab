@@ -13,6 +13,7 @@ pub mod config;
 pub mod describe;
 pub mod error;
 pub mod helm;
+pub mod host_firewall;
 pub mod jetstream;
 pub mod k3s;
 pub mod mac_node;

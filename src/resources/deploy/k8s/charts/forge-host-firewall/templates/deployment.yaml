@@ -1,0 +1,119 @@
+{{- if ne .Release.Namespace "mission-control" -}}
+{{- fail "Forge host firewall belongs on the Mission Control node in mission-control" -}}
+{{- end -}}
+{{- $image := required "specify the shared Forge base image" .Values.image -}}
+{{- if or (and (hasSuffix ":latest" $image) (ne $image "localhost/forge-base:latest")) (contains "@sha256:" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- fail "image must be localhost/forge-base:latest or another localhost/forge-base tag without a digest" -}}
+{{- end -}}
+{{- if not (hasKey .Values "hostNetwork") -}}
+{{- fail "hostNetwork must be set" -}}
+{{- end -}}
+{{- if not .Values.hostNetwork -}}
+{{- fail "hostNetwork must be true so nftables sees the Mission Control host" -}}
+{{- end -}}
+{{- if not (hasKey .Values "automountServiceAccountToken") -}}
+{{- fail "automountServiceAccountToken must be set" -}}
+{{- end -}}
+{{- if .Values.automountServiceAccountToken -}}
+{{- fail "automountServiceAccountToken must remain false" -}}
+{{- end -}}
+{{- if not .Values.readOnlyRootFilesystem -}}
+{{- fail "readOnlyRootFilesystem must remain true" -}}
+{{- end -}}
+{{- $claim := required "specify distributionClaim" .Values.distributionClaim -}}
+{{- $binarySubPath := required "specify binarySubPath inside distributionClaim" .Values.binarySubPath -}}
+{{- if or (hasPrefix "/" $binarySubPath) (contains ".." $binarySubPath) -}}
+{{- fail "binarySubPath must be a clean relative path under /distribution" -}}
+{{- end -}}
+{{- $node := required "specify nodeName" .Values.nodeName -}}
+{{- if ne $node "mission-control" -}}
+{{- fail "host firewall is pinned to the mission-control node" -}}
+{{- end -}}
+{{- $interval := int .Values.intervalSecs -}}
+{{- if lt $interval 1 -}}
+{{- fail "intervalSecs must be at least 1" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name | quote }}
+    forge.thedevex.com/maintenance-role: host-firewall
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name | quote }}
+        forge.thedevex.com/maintenance-role: host-firewall
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeName: {{ $node | quote }}
+      nodeSelector:
+        kubernetes.io/hostname: {{ $node | quote }}
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: stage-reconciler
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command:
+            - /usr/bin/install
+            - -m
+            - "0555"
+            - {{ printf "/distribution/%s" $binarySubPath | quote }}
+            - /run/forge-host-firewall/forge-host-firewall
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10083
+            runAsGroup: 10083
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: distribution, mountPath: /distribution, readOnly: true}
+            - {name: reconciler-bin, mountPath: /run/forge-host-firewall}
+      containers:
+        - name: reconcile
+          image: {{ $image | quote }}
+          imagePullPolicy: Never
+          command:
+            - /run/forge-host-firewall/forge-host-firewall
+            - run
+            - --policy
+            - /etc/forge/host-firewall.yaml
+            - --interval-secs
+            - {{ printf "%d" $interval | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [NET_ADMIN]
+          volumeMounts:
+            - {name: reconciler-bin, mountPath: /run/forge-host-firewall, readOnly: true}
+            - {name: policy, mountPath: /etc/forge, readOnly: true}
+      volumes:
+        - name: distribution
+          persistentVolumeClaim: {claimName: {{ $claim | quote }}, readOnly: true}
+        - name: reconciler-bin
+          emptyDir: {sizeLimit: 32Mi}
+        - name: policy
+          configMap: {name: {{ printf "%s-policy" .Release.Name | quote }}}
