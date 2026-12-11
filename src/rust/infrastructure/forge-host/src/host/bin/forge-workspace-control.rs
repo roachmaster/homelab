@@ -3,11 +3,12 @@
 use forge_core::task::Task;
 use forge_host::workspace_wake::{CoordinatorHealth, Request, SOCKET};
 use forge_postgres::{
-    boot::{installed_workspace_proxy, installed_workspace_publish_handoff},
+    boot::{installed_workspace_proxy_with_verifier, installed_workspace_publish_handoff},
     PgConfig,
 };
 use forge_work::worker::workspace_sync::{
-    Assignment, BundleVerificationCompletion, PublishOrderObservation, SyncScope,
+    Assignment, BundleVerificationCompletion, FsVerificationReceiptReader, PublishOrderObservation,
+    SyncScope,
 };
 use std::{
     env, fs,
@@ -15,7 +16,7 @@ use std::{
         fs::{FileTypeExt, PermissionsExt},
         net::UnixListener,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::mpsc,
     time::Duration,
@@ -123,8 +124,13 @@ fn run() -> Result<(), String> {
     let (agent, assignment) = configured_assignment()?;
     // A stable logical observer can resume an existing lease after replacement.
     // Every writer is a distinct immutable Job, fenced by its recorded lease and Pod UID.
+    // Passing verifier receipts mounted read-only at FORGE_VERIFICATION_RESULTS_DIR
+    // automatically trigger WorkspacePublishHandoffTask on the next coordinator turn.
     let holder = assignment.coordinator_id()?;
-    let proxy = installed_workspace_proxy(
+    let results_dir = env::var("FORGE_VERIFICATION_RESULTS_DIR")
+        .unwrap_or_else(|_| "/run/forge-verification-results".into());
+    let verifier = FsVerificationReceiptReader::new(PathBuf::from(results_dir))?;
+    let proxy = installed_workspace_proxy_with_verifier(
         PgConfig {
             host: "/database-socket".into(),
             user: "forge_agent".into(),
@@ -132,6 +138,7 @@ fn run() -> Result<(), String> {
         },
         assignment,
         holder,
+        verifier,
     )?;
     let path = Path::new(SOCKET);
     if let Ok(meta) = fs::symlink_metadata(path) {

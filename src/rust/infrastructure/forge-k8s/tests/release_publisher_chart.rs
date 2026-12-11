@@ -78,6 +78,8 @@ fn helm_renders_publisher_and_preserves_single_role_builds() {
     assert!(publisher.contains("name: forge-release-publisher-148-aaaaaaaa"));
     assert!(publisher.contains("claimName: forge-release-binaries"));
     assert!(publisher.contains("claimName: forge-release-web"));
+    assert!(publisher.contains("\"artifact\":\"forge-github-observer\""));
+    assert!(publisher.contains("\"roles\":[\"github-observer\"]"));
     assert!(!publisher.contains("forge-proxy-main-build-"));
     input.namespace = "database".into();
     assert!(task.run(input).is_err());

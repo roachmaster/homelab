@@ -1,9 +1,10 @@
 //! One admitted proxy turn combining durable writer admission and job observation.
 
 use super::{
-    Assignment, DisabledPublishOrders, JobError, JobOutcome, PublishDisposition, PublishLease,
-    PublishOrderObservation, PublishStop, RepairLease, SyncAttempt, SyncError, SyncOutcome,
-    SyncStoreRequest, SyncStoreResponse, WorkspaceSync,
+    Assignment, BundleVerificationCompletion, DisabledPublishOrders, DisabledVerificationObserver,
+    JobError, JobOutcome, PublishDisposition, PublishLease, PublishOrderObservation, PublishStop,
+    PublishStore, RepairLease, SyncAttempt, SyncError, SyncOutcome, SyncStoreRequest,
+    SyncStoreResponse, VerificationLookup, WorkspacePublishHandoffTask, WorkspaceSync,
 };
 use forge_core::{io_client::IoClient, task::Task};
 use uuid::Uuid;
@@ -65,6 +66,27 @@ pub trait RepairStore {
     ) -> Result<RepairDisposition, String>;
     fn finish_repair(&self, lease: RepairLease, main: String) -> Result<bool, String>;
 
+    fn active_sync(&self) -> Result<Option<SyncAttempt>, String> {
+        Ok(None)
+    }
+
+    fn record_verified_publish_receipt(
+        &self,
+        _source_lease: Uuid,
+        _verification_digest: &str,
+        _verified_by: &str,
+    ) -> Result<Uuid, String> {
+        Err("verified publish receipt store is not configured".into())
+    }
+
+    fn promote_verified_publish(
+        &self,
+        _source_lease: Uuid,
+        _verification_receipt_id: Uuid,
+    ) -> Result<PublishLease, String> {
+        Err("verified publish promotion is not configured".into())
+    }
+
     fn active_publish(&self) -> Result<Option<PublishLease>, String> {
         Ok(None)
     }
@@ -82,21 +104,23 @@ pub trait RepairStore {
     }
 }
 
-pub struct Proxy<S, J, R, P = DisabledPublishOrders> {
+pub struct Proxy<S, J, R, P = DisabledPublishOrders, V = DisabledVerificationObserver> {
     assignment: Assignment,
     store: S,
     sync: J,
     repair: R,
     publish: P,
+    verifier: V,
 }
 
-impl<S, J, R, P> Proxy<S, J, R, P> {
-    pub(crate) fn with_publish(
+impl<S, J, R, P, V> Proxy<S, J, R, P, V> {
+    pub(crate) fn with_publish_and_verifier(
         assignment: Assignment,
         store: S,
         sync: J,
         repair: R,
         publish: P,
+        verifier: V,
     ) -> Self {
         Self {
             assignment,
@@ -104,17 +128,95 @@ impl<S, J, R, P> Proxy<S, J, R, P> {
             sync,
             repair,
             publish,
+            verifier,
         }
     }
 }
 
-impl<S, J, R, P> Task for Proxy<S, J, R, P>
+impl<S, J, R, P, V> Proxy<S, J, R, P, V>
+where
+    S: RepairStore,
+    P: IoClient<Request = PublishLease, Response = PublishOrderObservation, Error = String>,
+    V: IoClient<
+        Request = VerificationLookup,
+        Response = Option<BundleVerificationCompletion>,
+        Error = String,
+    >,
+{
+    fn settle_publish_observation(
+        &self,
+        lease: PublishLease,
+        observation: PublishOrderObservation,
+    ) -> Result<Turn, SyncError> {
+        match observation {
+            PublishOrderObservation::Pending { grant } => {
+                if grant.receipt_id != lease.verification_receipt_id {
+                    return Err(SyncError::Contract(
+                        "publish grant differs from the recorded verification receipt",
+                    ));
+                }
+                Ok(Turn::PublishPending(lease))
+            }
+            PublishOrderObservation::Published { .. } => {
+                let current = self
+                    .store
+                    .finish_publish(&lease)
+                    .map_err(SyncError::Store)?;
+                Ok(Turn::PublishFinished { current })
+            }
+            PublishOrderObservation::Retry { reason } => self
+                .store
+                .fail_publish(&lease, PublishStop::Retry { reason })
+                .map(Turn::PublishStopped)
+                .map_err(SyncError::Store),
+            PublishOrderObservation::OomKilled => self
+                .store
+                .fail_publish(&lease, PublishStop::OomKilled)
+                .map(Turn::PublishStopped)
+                .map_err(SyncError::Store),
+        }
+    }
+
+    fn try_complete_verification(
+        &self,
+        source_lease: Uuid,
+        main_revision: String,
+    ) -> Result<Option<Turn>, SyncError> {
+        let Some(completion) = self
+            .verifier
+            .execute(VerificationLookup {
+                assignment: self.assignment.clone(),
+                source_lease,
+                main_revision,
+            })
+            .map_err(SyncError::Store)?
+        else {
+            return Ok(None);
+        };
+        let handoff = WorkspacePublishHandoffTask::new(
+            self.assignment.clone(),
+            StorePublishRef(&self.store),
+            PublishRef(&self.publish),
+        )
+        .map_err(SyncError::Store)?;
+        let outcome = handoff.run(completion).map_err(SyncError::Store)?;
+        self.settle_publish_observation(outcome.lease, outcome.observation)
+            .map(Some)
+    }
+}
+
+impl<S, J, R, P, V> Task for Proxy<S, J, R, P, V>
 where
     S: RepairStore
         + IoClient<Request = SyncStoreRequest, Response = SyncStoreResponse, Error = String>,
     J: IoClient<Request = SyncAttempt, Response = JobOutcome, Error = JobError>,
     R: IoClient<Request = RepairLease, Response = RepairObservation, Error = String>,
     P: IoClient<Request = PublishLease, Response = PublishOrderObservation, Error = String>,
+    V: IoClient<
+        Request = VerificationLookup,
+        Response = Option<BundleVerificationCompletion>,
+        Error = String,
+    >,
 {
     type Input = ();
     type Output = Turn;
@@ -129,37 +231,11 @@ where
             {
                 return Err(SyncError::Contract("invalid workspace publish lease"));
             }
-            return match self
+            let observation = self
                 .publish
                 .execute(lease.clone())
-                .map_err(SyncError::JobUncertain)?
-            {
-                PublishOrderObservation::Pending { grant } => {
-                    if grant.receipt_id != lease.verification_receipt_id {
-                        return Err(SyncError::Contract(
-                            "publish grant differs from the recorded verification receipt",
-                        ));
-                    }
-                    Ok(Turn::PublishPending(lease))
-                }
-                PublishOrderObservation::Published { .. } => {
-                    let current = self
-                        .store
-                        .finish_publish(&lease)
-                        .map_err(SyncError::Store)?;
-                    Ok(Turn::PublishFinished { current })
-                }
-                PublishOrderObservation::Retry { reason } => self
-                    .store
-                    .fail_publish(&lease, PublishStop::Retry { reason })
-                    .map(Turn::PublishStopped)
-                    .map_err(SyncError::Store),
-                PublishOrderObservation::OomKilled => self
-                    .store
-                    .fail_publish(&lease, PublishStop::OomKilled)
-                    .map(Turn::PublishStopped)
-                    .map_err(SyncError::Store),
-            };
+                .map_err(SyncError::JobUncertain)?;
+            return self.settle_publish_observation(lease, observation);
         }
         if let Some(lease) = self.store.acquire_repair().map_err(SyncError::Store)? {
             if lease.assignment != self.assignment
@@ -173,7 +249,17 @@ where
                 .execute(lease.clone())
                 .map_err(SyncError::JobUncertain)?
             {
-                RepairObservation::Pending => Ok(Turn::RepairPending(lease)),
+                RepairObservation::Pending => {
+                    if lease.repair.stage.job_action() == Some("continue") {
+                        if let Some(turn) = self.try_complete_verification(
+                            lease.lease,
+                            lease.repair.conflict.main_revision.clone(),
+                        )? {
+                            return Ok(turn);
+                        }
+                    }
+                    Ok(Turn::RepairPending(lease))
+                }
                 RepairObservation::Verified {
                     writer_lease,
                     task_id,
@@ -205,9 +291,23 @@ where
                 }
             };
         }
-        WorkspaceSync::new(StoreRef(&self.store), JobRef(&self.sync))
-            .run(self.assignment.scope.clone())
-            .map(Turn::Sync)
+        let outcome = WorkspaceSync::new(StoreRef(&self.store), JobRef(&self.sync))
+            .run(self.assignment.scope.clone())?;
+        if outcome == SyncOutcome::Pending {
+            if let Some(attempt) = self.store.active_sync().map_err(SyncError::Store)? {
+                if attempt.scope == self.assignment.scope
+                    && !attempt.lease.is_nil()
+                    && super::coordinator::revision(&attempt.main_revision)
+                {
+                    if let Some(turn) =
+                        self.try_complete_verification(attempt.lease, attempt.main_revision)?
+                    {
+                        return Ok(turn);
+                    }
+                }
+            }
+        }
+        Ok(Turn::Sync(outcome))
     }
 }
 
@@ -238,6 +338,60 @@ where
     type Error = JobError;
 
     fn execute(&self, request: SyncAttempt) -> Result<JobOutcome, JobError> {
+        self.0.execute(request)
+    }
+}
+
+struct StorePublishRef<'a, S>(&'a S);
+
+impl<S: RepairStore> PublishStore for StorePublishRef<'_, S> {
+    fn record_verified_publish_receipt(
+        &self,
+        source_lease: Uuid,
+        verification_digest: &str,
+        verified_by: &str,
+    ) -> Result<Uuid, String> {
+        self.0
+            .record_verified_publish_receipt(source_lease, verification_digest, verified_by)
+    }
+
+    fn promote_verified_publish(
+        &self,
+        source_lease: Uuid,
+        verification_receipt_id: Uuid,
+    ) -> Result<PublishLease, String> {
+        self.0
+            .promote_verified_publish(source_lease, verification_receipt_id)
+    }
+
+    fn active_publish(&self) -> Result<Option<PublishLease>, String> {
+        self.0.active_publish()
+    }
+
+    fn finish_publish(&self, lease: &PublishLease) -> Result<bool, String> {
+        self.0.finish_publish(lease)
+    }
+
+    fn fail_publish(
+        &self,
+        lease: &PublishLease,
+        stop: PublishStop,
+    ) -> Result<PublishDisposition, String> {
+        self.0.fail_publish(lease, stop)
+    }
+}
+
+struct PublishRef<'a, P>(&'a P);
+
+impl<P> IoClient for PublishRef<'_, P>
+where
+    P: IoClient<Request = PublishLease, Response = PublishOrderObservation, Error = String>,
+{
+    type Request = PublishLease;
+    type Response = PublishOrderObservation;
+    type Error = String;
+
+    fn execute(&self, request: PublishLease) -> Result<PublishOrderObservation, String> {
         self.0.execute(request)
     }
 }

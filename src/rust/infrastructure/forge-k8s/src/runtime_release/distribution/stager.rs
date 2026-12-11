@@ -22,7 +22,7 @@ pub const RESTART_REQUEST_DESTINATION: &str = "release.service.restart_request";
 pub const ARTIFACT_FETCH_DESTINATION: &str = "release.artifact.fetch";
 pub const MAX_FETCH_CHUNK_BYTES: usize = 512 * 1024;
 pub const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
-pub const OWNED_RELEASE_ROLES: [&str; 7] = [
+pub const OWNED_RELEASE_ROLES: [&str; 8] = [
     "portal",
     "mcp",
     "source-agent",
@@ -30,6 +30,7 @@ pub const OWNED_RELEASE_ROLES: [&str; 7] = [
     "pg-proxy",
     "event-relay",
     "branch-guardian",
+    "github-observer",
 ];
 
 /// Durable `FORGE_RELEASES` (`forge.releases.ready`) message emitted by sub-slice A.
@@ -722,7 +723,9 @@ fn recover_rotation(owned_root: &Path) -> Result<(), K8sError> {
     if let Some(ref prev) = intent.from_version {
         validate_version(prev)?;
         if prev == &intent.target_version {
-            return Err(invalid("rotation intent has identical from and target versions"));
+            return Err(invalid(
+                "rotation intent has identical from and target versions",
+            ));
         }
     }
     let current_latest = read_symlink_version(&owned_root.join("latest"))?;
@@ -730,7 +733,9 @@ fn recover_rotation(owned_root: &Path) -> Result<(), K8sError> {
         ensure_active_metadata_link(owned_root)?;
         if let Some(ref prev) = intent.from_version {
             if !io(owned_root.join("versions").join(prev).try_exists())? {
-                return Err(invalid("rotation recovery missing previous version directory"));
+                return Err(invalid(
+                    "rotation recovery missing previous version directory",
+                ));
             }
             atomic_symlink(
                 owned_root,
@@ -749,7 +754,9 @@ fn recover_rotation(owned_root: &Path) -> Result<(), K8sError> {
         sync_dir(owned_root)?;
         return Ok(());
     }
-    Err(invalid("rotation intent disagrees with owned latest selector"))
+    Err(invalid(
+        "rotation intent disagrees with owned latest selector",
+    ))
 }
 
 fn rotate_selectors_with_hook<H>(

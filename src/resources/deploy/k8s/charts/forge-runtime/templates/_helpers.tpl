@@ -222,6 +222,14 @@
 {{- $subPath -}}
 {{- end -}}
 
+{{- define "forge-runtime.verificationResultsPath" -}}
+{{- $path := required "configure proxyInfrastructure.verificationResultsPath" .Values.proxyInfrastructure.verificationResultsPath -}}
+{{- if or (not (hasPrefix "/" $path)) (contains ".." $path) (contains "/mnt/data" $path) (eq $path "/") -}}
+{{- fail "verificationResultsPath must be a clean absolute host path outside /mnt/data" -}}
+{{- end -}}
+{{- $path -}}
+{{- end -}}
+
 {{- define "forge-runtime.validateInteractiveAgents" -}}
 {{- range (.Values.proxyInfrastructure.interactiveAgents | default list) -}}
 {{- if not (has . (list "codex" "muse")) -}}

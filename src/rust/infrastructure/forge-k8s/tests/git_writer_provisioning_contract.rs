@@ -200,7 +200,97 @@ fn provision_git_writer_secrets_enforces_four_distinct_operator_credentials() {
         "unexpected stderr: {stderr}"
     );
 
-    // 5. Passes on four distinct 0600 operator-supplied credentials without leaking secrets.
+    // 5. Fails closed on Codex's multi-record bypass: two agents share the FIRST
+    //    (effective) `machine github.com` credential while the second agent appends
+    //    a decoy `machine github.com` record with a unique token.
+    let multi_record = TempDir::new("multi-record-bypass");
+    multi_record.write_netrc(
+        "codex",
+        "machine github.com\n  login forge-codex-bot\n  password fixture_effective_shared_77777777\n",
+        0o600,
+    );
+    multi_record.write_netrc(
+        "grok",
+        "machine github.com\n  login forge-grok-bot\n  password fixture_grok_tok_44444444\n",
+        0o600,
+    );
+    multi_record.write_netrc(
+        "agy",
+        concat!(
+            "machine github.com\n  login forge-agy-bot\n  password fixture_effective_shared_77777777\n",
+            "machine github.com\n  login forge-agy-decoy\n  password fixture_decoy_unique_88888888\n",
+        ),
+        0o600,
+    );
+    multi_record.write_netrc(
+        "muse",
+        "machine github.com\n  login forge-muse-bot\n  password fixture_muse_tok_55555555\n",
+        0o600,
+    );
+    let (code, stdout, stderr) = run_dry_run(&script, &multi_record.0);
+    assert_ne!(
+        code, 0,
+        "multi-record netrc attempting to hide shared effective first credential must fail"
+    );
+    assert!(
+        stderr.contains("exactly one unambiguous 'machine github.com' record"),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        !stdout.contains("fixture_effective_shared_77777777")
+            && !stderr.contains("fixture_effective_shared_77777777")
+            && !stdout.contains("fixture_decoy_unique_88888888")
+            && !stderr.contains("fixture_decoy_unique_88888888"),
+        "provisioning output must never leak credential tokens"
+    );
+
+    // 6. Fails closed on `default` shadowing record or duplicate `password` field within one record.
+    for (label, agy_netrc) in [
+        (
+            "default-shadow",
+            concat!(
+                "default login forge-shared password fixture_effective_shared_77777777\n",
+                "machine github.com login forge-agy-bot password fixture_decoy_unique_88888888\n",
+            ),
+        ),
+        (
+            "dup-password-field",
+            "machine github.com login forge-agy-bot password fixture_effective_shared_77777777 password fixture_decoy_unique_88888888\n",
+        ),
+    ] {
+        let dir = TempDir::new(label);
+        dir.write_netrc(
+            "codex",
+            "machine github.com login forge-codex-bot password fixture_effective_shared_77777777\n",
+            0o600,
+        );
+        dir.write_netrc(
+            "grok",
+            "machine github.com login forge-grok-bot password fixture_grok_tok_44444444\n",
+            0o600,
+        );
+        dir.write_netrc("agy", agy_netrc, 0o600);
+        dir.write_netrc(
+            "muse",
+            "machine github.com login forge-muse-bot password fixture_muse_tok_55555555\n",
+            0o600,
+        );
+        let (code, stdout, stderr) = run_dry_run(&script, &dir.0);
+        assert_ne!(code, 0, "{label} must fail closed");
+        assert!(
+            stderr.contains("exactly one unambiguous 'machine github.com' record"),
+            "{label} unexpected stderr: {stderr}"
+        );
+        assert!(
+            !stdout.contains("fixture_effective_shared_77777777")
+                && !stderr.contains("fixture_effective_shared_77777777")
+                && !stdout.contains("fixture_decoy_unique_88888888")
+                && !stderr.contains("fixture_decoy_unique_88888888"),
+            "{label} must never leak credential tokens"
+        );
+    }
+
+    // 7. Passes on four distinct 0600 operator-supplied credentials without leaking secrets.
     let valid = TempDir::new("valid");
     let tokens = [
         ("codex", "fixture_tok_codex_aaaa1111"),

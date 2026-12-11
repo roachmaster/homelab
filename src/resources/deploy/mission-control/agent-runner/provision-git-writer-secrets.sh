@@ -52,8 +52,13 @@ done
 [[ -n "$namespace" && "$namespace" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "invalid namespace: $namespace"
 [[ ! -L "$source_dir" && -d "$source_dir" ]] || die "missing operator credential source directory: $source_dir"
 
-# Extract the normalized `password` token for `machine github.com` from a .netrc
-# file (supporting both single-line and multi-line entries and `#` comments).
+# Extract the normalized effective `password` token for `machine github.com`
+# from a .netrc file (supporting single-line and multi-line entries and `#`
+# comments). Fails closed (exit 3) on any multi-record or ambiguous file —
+# including multiple `machine` records, `default`, `macdef`, case-variant host
+# entries, unknown tokens, or duplicate `login`/`password` fields — so the
+# validated credential is always the exact effective first/only credential
+# that git/curl will use.
 extract_github_password() {
     local file="$1"
     awk '
@@ -64,25 +69,76 @@ extract_github_password() {
             }
         }
         END {
+            if (n == 0) {
+                exit 2
+            }
+            machine_count = 0
+            github_count = 0
+            login_count = 0
+            password_count = 0
+            account_count = 0
             in_github = 0
             login = ""
             password = ""
-            for (i = 1; i <= n; i++) {
+            i = 1
+            while (i <= n) {
                 t = tokens[i]
                 if (t == "machine") {
+                    machine_count++
                     i++
-                    in_github = (i <= n && tokens[i] == "github.com")
-                } else if (t == "default") {
-                    in_github = 0
+                    if (i > n) {
+                        exit 2
+                    }
+                    host = tokens[i]
+                    if (tolower(host) == "github.com") {
+                        github_count++
+                        if (github_count > 1 || machine_count > 1 || host != "github.com") {
+                            exit 3
+                        }
+                        in_github = 1
+                    } else {
+                        exit 3
+                    }
+                    i++
+                } else if (t == "default" || t == "macdef") {
+                    exit 3
                 } else if (in_github && t == "login") {
+                    login_count++
+                    if (login_count > 1) {
+                        exit 3
+                    }
                     i++
-                    if (i <= n) login = tokens[i]
+                    if (i > n) {
+                        exit 2
+                    }
+                    login = tokens[i]
+                    i++
                 } else if (in_github && t == "password") {
+                    password_count++
+                    if (password_count > 1) {
+                        exit 3
+                    }
                     i++
-                    if (i <= n) password = tokens[i]
+                    if (i > n) {
+                        exit 2
+                    }
+                    password = tokens[i]
+                    i++
+                } else if (in_github && t == "account") {
+                    account_count++
+                    if (account_count > 1) {
+                        exit 3
+                    }
+                    i++
+                    if (i > n) {
+                        exit 2
+                    }
+                    i++
+                } else {
+                    exit 3
                 }
             }
-            if (login == "" || password == "") {
+            if (machine_count != 1 || github_count != 1 || login_count != 1 || password_count != 1 || login == "" || password == "") {
                 exit 2
             }
             printf "%s", password
@@ -101,7 +157,11 @@ for agent in "${AGENTS[@]}"; do
     perms=$(stat -c %a "$file")
     (( (8#$perms & 077) == 0 )) || die "unsafe permissions ($perms) on $file; require 0600 or 0400"
 
-    if ! pw=$(extract_github_password "$file"); then
+    pw_rc=0
+    pw=$(extract_github_password "$file") || pw_rc=$?
+    if [[ "$pw_rc" -eq 3 ]]; then
+        die "credential file for agent '$agent' must contain exactly one unambiguous 'machine github.com' record with single login and password (no multiple records, default, macdef, or duplicate fields): $file"
+    elif [[ "$pw_rc" -ne 0 ]]; then
         die "credential file for agent '$agent' must declare 'machine github.com' with non-empty login and password: $file"
     fi
     case "$pw" in

@@ -1,4 +1,5 @@
 [
   {"name":"event-relay","namespace":"cicd","package":"forge-postgres","binary":"forge-event-relay","features":["jetstream"]},
-  {"name":"branch-guardian","namespace":"cicd","package":"forge-work","binary":"forge-branch-guardian"}
+  {"name":"branch-guardian","namespace":"cicd","package":"forge-work","binary":"forge-branch-guardian"},
+  {"name":"github-observer","namespace":"cicd","package":"forge-host","binary":"forge-github-observer","features":["host"]}
 ]

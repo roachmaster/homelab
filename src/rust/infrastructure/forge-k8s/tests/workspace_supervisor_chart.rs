@@ -615,6 +615,91 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         assert!(!cov_out.manifest_yaml.contains(".netrc"));
         assert!(!cov_out.manifest_yaml.contains("140.82.112.0"));
     }
+
+    // Installed workspace-control mounts verifier results read-only for automatic publish handoff
+    // while keeping the untrusted smoke container isolated from verification results and DB socket.
+    let proxy_overlay = root
+        .join("src/resources/deploy/k8s/environments/mission-control/forge-agy-proxy-smoke.yaml");
+    let proxy_out = render
+        .run(HelmTemplateInput {
+            release: "forge-agy-proxy-smoke".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![proxy_overlay.clone()],
+            set_values: Default::default(),
+            set_string_values: Default::default(),
+        })
+        .unwrap();
+    let proxy_docs: Vec<Value> = parse_rendered_documents(&proxy_out.manifest_yaml)
+        .unwrap()
+        .into_iter()
+        .map(|doc| serde_json::to_value(doc).unwrap())
+        .collect();
+    let proxy_deploy = proxy_docs
+        .iter()
+        .find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "forge-agy-proxy-smoke")
+        .expect("missing forge-agy-proxy-smoke Deployment");
+    let proxy_pod = &proxy_deploy["spec"]["template"]["spec"];
+    let control = proxy_pod["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "workspace-control")
+        .expect("missing workspace-control container");
+    let smoke = proxy_pod["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "smoke")
+        .expect("missing smoke container");
+    assert!(control["env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == "FORGE_VERIFICATION_RESULTS_DIR"
+            && e["value"] == "/run/forge-verification-results"));
+    assert!(control["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["name"] == "verification-results"
+            && m["mountPath"] == "/run/forge-verification-results"
+            && m["readOnly"] == true));
+    assert!(smoke["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["name"] != "verification-results" && m["name"] != "database-socket"));
+    assert!(proxy_pod["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "verification-results"
+            && v["hostPath"]["path"] == "/var/lib/forge-provisioning/delivery-ci-results"));
+    for bad_path in [
+        "relative/results",
+        "/var/lib/../etc",
+        "/mnt/data/forge-homelab",
+    ] {
+        let mut set_string = BTreeMap::new();
+        set_string.insert(
+            "proxyInfrastructure.verificationResultsPath".into(),
+            bad_path.into(),
+        );
+        assert!(
+            render
+                .run(HelmTemplateInput {
+                    release: "forge-agy-proxy-smoke".into(),
+                    namespace: "cicd".into(),
+                    chart_dir: "forge-runtime".into(),
+                    values_files: vec![proxy_overlay.clone()],
+                    set_values: Default::default(),
+                    set_string_values: set_string,
+                })
+                .is_err(),
+            "unsafe verificationResultsPath {bad_path} must fail Helm render"
+        );
+    }
 }
 
 #[test]
@@ -727,24 +812,62 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
     }
     let vols = pod["volumes"].as_array().unwrap();
     assert!(vols.iter().any(|v| v["name"] == "owned-release"
-        && v["persistentVolumeClaim"]["claimName"] == "forge-github-observer-owned"
+        && v["persistentVolumeClaim"]["claimName"] == "forge-github-observer-owned"));
+    assert!(vols.iter().any(|v| v["name"] == "global-release"
+        && v["persistentVolumeClaim"]["claimName"] == "forge-release-binaries"
+        && v["persistentVolumeClaim"]["readOnly"] == true));
+    assert!(vols.iter().any(|v| v["name"] == "stager-distribution"
+        && v["persistentVolumeClaim"]["claimName"] == "forge-release-binaries"
         && v["persistentVolumeClaim"]["readOnly"] == true));
     assert!(vols.iter().all(|v| v["name"] != "database-socket"));
+    assert!(container["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["name"] == "owned-release"
+            && m["mountPath"] == "/owned"
+            && m["readOnly"] == true));
+    assert!(inits.iter().any(|c| c["name"] == "stage-service-stager"));
+    let stager = pod["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "release-stager")
+        .expect("observer overlay must enable the release-stager sidecar");
     assert_eq!(
-        pod_spec_secret_refs(pod),
-        vec!["forge-github-observer-credentials".to_string()]
+        stager["command"],
+        json!(["/run/forge-stager/forge-service-stager"])
+    );
+    assert_eq!(
+        deploy["spec"]["template"]["metadata"]["labels"]["forge.thedevex.com/jetstream-client"],
+        "true"
+    );
+    let mut secret_refs = pod_spec_secret_refs(pod);
+    secret_refs.sort();
+    assert_eq!(
+        secret_refs,
+        vec![
+            "forge-github-observer-credentials".to_string(),
+            "forge-jetstream-release-github-observer".to_string(),
+            "forge-service-stager-dispatch".to_string(),
+        ]
     );
 
-    // 3. NetworkPolicy enforces zero ingress and bounded GitHub 443 + runner egress,
+    // 3. NetworkPolicy enforces zero ingress and bounded DNS + JetStream (stager) + GitHub 443 + runner egress,
     //    and cluster Service + Endpoints expose the Mission Control forwarder endpoint.
     let net = get("NetworkPolicy", "forge-github-observer-runtime");
     assert_eq!(net["spec"]["ingress"], json!([]));
     let egress = net["spec"]["egress"].as_array().unwrap();
-    assert_eq!(egress.len(), 4);
-    assert_eq!(egress[1]["to"][0]["ipBlock"]["cidr"], "140.82.112.0/20");
-    assert_eq!(egress[2]["to"][0]["ipBlock"]["cidr"], "192.30.252.0/22");
-    assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
-    assert_eq!(egress[3]["ports"][0]["port"], 18083);
+    assert_eq!(egress.len(), 5);
+    assert_eq!(
+        egress[1]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"],
+        "forge-jetstream"
+    );
+    assert_eq!(egress[1]["ports"][0]["port"], 4222);
+    assert_eq!(egress[2]["to"][0]["ipBlock"]["cidr"], "140.82.112.0/20");
+    assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.30.252.0/22");
+    assert_eq!(egress[4]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
+    assert_eq!(egress[4]["ports"][0]["port"], 18083);
 
     let svc = get("Service", "forge-runner-dispatch");
     assert_eq!(svc["spec"]["ports"][0]["port"], 18083);

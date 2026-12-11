@@ -13,8 +13,9 @@
 
 use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory, task::Task};
 use forge_postgres::boot::{
-    installed_workspace_proxy, installed_workspace_publish_handoff, register_workspace_store,
-    register_workspace_supervisor, DatabaseSessionFactory, PgWriterGrants, PublishOrderObservation,
+    installed_workspace_proxy, installed_workspace_proxy_with_verifier,
+    installed_workspace_publish_handoff, register_workspace_store, register_workspace_supervisor,
+    DatabaseSessionFactory, PgWriterGrants, PublishOrderObservation,
 };
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
 use forge_postgres::record_branch_published_pg;
@@ -28,11 +29,12 @@ use forge_work::event_delivery::{
 };
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::worker::workspace_sync::{
-    Assignment, BundleVerificationCompletion, GrantClusterRequest, GrantClusterResult,
-    GrantStoreRequest, GrantStoreResult, SyncOutcome, SyncScope, Target, Turn,
+    Assignment, BundleVerificationCompletion, FsVerificationReceiptReader, GrantClusterRequest,
+    GrantClusterResult, GrantStoreRequest, GrantStoreResult, SyncOutcome, SyncScope, Target, Turn,
     VerifiedPublishReceipt,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -667,9 +669,18 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
             .unwrap();
     });
 
-    // Compose ONLY production entry points: installed proxy, installed supervisor, installed handoff.
-    let proxy =
-        installed_workspace_proxy(agent_pg.clone(), agy_assignment.clone(), agy_holder).unwrap();
+    // Compose ONLY production entry points: installed proxy with verifier-receipt reader,
+    // installed supervisor, and installed CLI handoff task.
+    let results_dir = cluster.root.join("verification-results");
+    std::fs::create_dir_all(&results_dir).unwrap();
+    let verifier = FsVerificationReceiptReader::new(results_dir.clone()).unwrap();
+    let proxy = installed_workspace_proxy_with_verifier(
+        agent_pg.clone(),
+        agy_assignment.clone(),
+        agy_holder,
+        verifier,
+    )
+    .unwrap();
     let handoff =
         installed_workspace_publish_handoff(agent_pg.clone(), agy_assignment.clone(), agy_holder)
             .unwrap();
@@ -812,25 +823,47 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
     // Sync lease stays fenced until verification completes.
     assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
 
-    // 5. Production completion entry point records authoritative receipt in PG, promotes the
-    //    fenced Sync lease to Publish, and admits the Publish order via PublishOrders.
-    let handoff_outcome = handoff
-        .run(BundleVerificationCompletion {
-            source_lease: prep_lease,
-            verification_digest: verification_digest.clone(),
-            verified_by: "forge-ci-verifier".into(),
-        })
-        .unwrap();
-    let PublishOrderObservation::Pending { grant } = &handoff_outcome.observation else {
-        panic!("expected Pending publish order from production handoff");
+    // 5. Verifier writes a genuine v4 pass receipt file -> normal production `proxy.run(())`
+    //    turn automatically derives the verifier-produced SHA-256 digest and verifier identity,
+    //    invokes WorkspacePublishHandoffTask, promotes the fenced Sync lease to Publish, and
+    //    admits the Publish order without any manual handoff call.
+    let verifier_receipt = serde_json::to_vec(&json!({
+        "version": 4,
+        "action_id": prep_lease.to_string(),
+        "branch_scope": "feature/agy",
+        "expected_main": main_rev,
+        "verification_profile": "forge-sdlc-jenkins-v4",
+        "status": "passed",
+        "failure": null,
+        "cleanup_confirmed": true,
+        "request_sha256": "c".repeat(64),
+        "log_sha256": "d".repeat(64),
+    }))
+    .unwrap();
+    let verifier_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
+    std::fs::write(
+        results_dir.join(format!("{prep_lease}.json")),
+        &verifier_receipt,
+    )
+    .unwrap();
+    let Turn::PublishPending(pub_lease) = proxy.run(()).unwrap() else {
+        panic!("expected automatic PublishPending turn from verifier pass receipt");
     };
-    assert_eq!(grant.receipt_id, handoff_outcome.receipt_id);
-    assert_eq!(grant.target_ref, "refs/heads/feature/agy");
-    assert_eq!(grant.verification_digest, verification_digest);
-    assert_eq!(
-        proxy.run(()).unwrap(),
-        Turn::PublishPending(handoff_outcome.lease.clone())
-    );
+    assert_eq!(pub_lease.main_revision, main_rev);
+    rt.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let row = admin
+            .query_one(
+                "SELECT verification_digest, verified_by FROM forge_kernel.workspace_publish_receipts WHERE receipt_id=$1",
+                &[&pub_lease.verification_receipt_id],
+            )
+            .await
+            .unwrap();
+        let stored_digest: String = row.get(0);
+        let stored_verifier: String = row.get(1);
+        assert_eq!(stored_digest, verifier_digest);
+        assert_eq!(stored_verifier, "forge-ci-verifier:forge-sdlc-jenkins-v4");
+    });
 
     // 6. Production supervisor binds Publish Pod and delivers order.json + DB-sourced receipt.
     assert_eq!(supervisor.run(()).unwrap().delivered, 1);
@@ -843,23 +876,23 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
         assert_eq!(kind, "Publish");
         let verified: VerifiedPublishReceipt =
             serde_json::from_value(projected_receipt.clone().expect("DB-sourced receipt")).unwrap();
-        assert_eq!(verified.receipt_id, handoff_outcome.receipt_id);
+        assert_eq!(verified.receipt_id, pub_lease.verification_receipt_id);
         assert_eq!(verified.source_lease, prep_lease);
         assert_eq!(verified.receipt.candidate, candidate_oid);
-        assert_eq!(verified.verification_digest, verification_digest);
+        assert_eq!(verified.verification_digest, verifier_digest);
     }
 
     // 7. Publish Pod finishes -> production supervisor settles atomically -> production proxy
     //    observes Published and marks workspace synced -> PgKernelOutbox relays guardian wake.
     fake_cluster.complete_pod(
-        handoff_outcome.lease.lease,
+        pub_lease.lease,
         json!({
             "status": "published",
             "ref_name": "refs/heads/feature/agy",
             "before_oid": before_oid,
             "after_oid": candidate_oid,
             "tree_sha": tree_sha,
-            "verification_digest": verification_digest,
+            "verification_digest": verifier_digest,
         }),
     );
     assert_eq!(supervisor.run(()).unwrap().recorded, 1);

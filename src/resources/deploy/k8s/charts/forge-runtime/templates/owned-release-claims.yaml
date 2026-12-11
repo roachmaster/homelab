@@ -1,12 +1,12 @@
 {{- $owned := .Values.ownedRelease | default dict -}}
 {{- if $owned.manageOwnedClaims }}
 {{- $services := $owned.services | default dict -}}
-{{- range $required := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+{{- range $required := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
 {{- if not (hasKey $services $required) }}
 {{- fail (printf "ownedRelease.services must declare consuming service %q" $required) }}
 {{- end }}
 {{- end }}
-{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
 {{- $svc := get $services $role }}
 ---
 apiVersion: v1

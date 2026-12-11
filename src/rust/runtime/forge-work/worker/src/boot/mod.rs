@@ -24,6 +24,7 @@ pub use registration::{
 
 pub use workspace_sync::{
     register_workspace_proxy, register_workspace_proxy_with_publish,
-    register_workspace_publish_handoff, WorkspaceProxyFactory, WorkspaceProxyRecipe,
-    WorkspacePublishHandoffFactory, WorkspacePublishHandoffRecipe, WORKSPACE_STORE_BINDING,
+    register_workspace_proxy_with_publish_and_verifier, register_workspace_publish_handoff,
+    WorkspaceProxyFactory, WorkspaceProxyRecipe, WorkspacePublishHandoffFactory,
+    WorkspacePublishHandoffRecipe, WORKSPACE_STORE_BINDING,
 };

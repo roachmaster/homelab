@@ -374,7 +374,9 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         }
         let volumes = pod["volumes"].as_sequence().unwrap();
         assert!(volumes.iter().all(|v| v.get("hostPath").is_none()
-            || (v["name"] == "database-socket" && v["hostPath"]["path"] == "/run/postgresql")));
+            || (v["name"] == "database-socket" && v["hostPath"]["path"] == "/run/postgresql")
+            || (v["name"] == "verification-results"
+                && v["hostPath"]["path"] == "/var/lib/forge-provisioning/delivery-ci-results")));
         assert!(volumes.iter().any(|v| v["name"] == "distribution"
             && v["persistentVolumeClaim"]["claimName"] == "forge-main-binaries"
             && v["persistentVolumeClaim"]["readOnly"].as_bool() == Some(true)));
@@ -441,12 +443,21 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         assert!(mounts
             .iter()
             .any(|v| v["name"] == "database-socket" && v["readOnly"] == true));
+        assert!(mounts.iter().any(|v| v["name"] == "verification-results"
+            && v["mountPath"] == "/run/forge-verification-results"
+            && v["readOnly"] == true));
+        assert!(control["env"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "FORGE_VERIFICATION_RESULTS_DIR"
+                && e["value"] == "/run/forge-verification-results"));
         assert!(mounts.iter().all(|v| v["name"] != "distribution"));
         assert!(run["volumeMounts"]
             .as_sequence()
             .unwrap()
             .iter()
-            .all(|v| v["name"] != "database-socket"));
+            .all(|v| v["name"] != "database-socket" && v["name"] != "verification-results"));
         for (key, value) in [
             ("branch", "main"),
             ("cliSource", "/tmp/foreign"),

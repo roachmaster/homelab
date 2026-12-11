@@ -127,6 +127,7 @@ spec:
             - {name: FORGE_ROLE, value: workspace-control}
             - {name: FORGE_AGENT, value: {{ $agent | quote }}}
             - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
+            - {name: FORGE_VERIFICATION_RESULTS_DIR, value: "/run/forge-verification-results"}
           securityContext: {{ merge (dict "runAsUser" 994 "runAsGroup" 1000) $security | toJson }}
           resources:
             requests: {cpu: 10m, memory: 16Mi}
@@ -135,6 +136,7 @@ spec:
             - {name: tools, mountPath: /run/forge-tools, readOnly: true}
             - {name: workspace-broker, mountPath: /run/forge-workspace-nats, readOnly: true}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
+            - {name: verification-results, mountPath: /run/forge-verification-results, readOnly: true}
             - {name: coordination, mountPath: /run/forge-coordinator}
         - name: smoke
           image: {{ $infra.image | quote }}
@@ -167,6 +169,8 @@ spec:
             defaultMode: 0440
         - name: database-socket
           hostPath: {path: /run/postgresql, type: Directory}
+        - name: verification-results
+          hostPath: {path: {{ include "forge-runtime.verificationResultsPath" . | quote }}, type: DirectoryOrCreate}
         - name: coordination
           emptyDir: {sizeLimit: 1Mi}
         - name: selection

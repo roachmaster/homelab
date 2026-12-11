@@ -119,7 +119,17 @@ fn jetstream_provisioning_uses_scoped_ports() {
             let principals: Vec<_> = targets.iter().map(|target| target["name"].as_str().unwrap()).collect();
             ensure(
                 requests.len() == 1
-                    && principals == ["portal", "mcp", "source-agent", "ci", "pg-proxy", "event-relay", "branch-guardian"]
+                    && principals
+                        == [
+                            "portal",
+                            "mcp",
+                            "source-agent",
+                            "ci",
+                            "pg-proxy",
+                            "event-relay",
+                            "branch-guardian",
+                            "github-observer"
+                        ]
                     && requests[0].topology.release_consumers == principals,
                 "each runtime role needs its own declared durable consumer",
             )
@@ -156,7 +166,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(has_mac, "expected mac-drive-ingest task consumer")?;
             let expected = Report {
                 task_consumers: 8,
-                release_consumers: 7,
+                release_consumers: 8,
                 workspace_consumers: 4,
             };
             ensure(report == Some(&expected), "expected only consumer counts")
