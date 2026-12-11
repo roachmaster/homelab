@@ -38,6 +38,57 @@ pub enum DeliveryKind {
     TaskDispatch { task_id: Uuid, profile: String },
     ReleaseReady { version: String, roles: Vec<String> },
     WorkspaceWake { project: String },
+    ReleaseBundlePublished(ReleaseBundleIdentity),
+}
+
+/// Bundle identity required by the release stager to verify its immutable source.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseBundleIdentity {
+    pub version: String,
+    pub promotion_seq: u64,
+    pub commit: String,
+    pub abi_epoch: u32,
+    pub manifest_sha256: String,
+    pub roles: Vec<String>,
+}
+
+impl ReleaseBundleIdentity {
+    pub fn validate(&self) -> Result<(), DeliveryError> {
+        let hex = |value: &str, len| {
+            value.len() == len
+                && value
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        if !hex(&self.commit, 40)
+            || !hex(&self.manifest_sha256, 64)
+            || self.abi_epoch == 0
+            || self.promotion_seq == 0
+            || self.version != format!("{:06}-{}", self.promotion_seq, &self.commit[..8])
+        {
+            return Err(DeliveryError::InvalidEvent(
+                "invalid release bundle identity",
+            ));
+        }
+        validate_release_roles(&self.version, &self.roles)
+    }
+}
+
+fn validate_release_roles(version: &str, roles: &[String]) -> Result<(), DeliveryError> {
+    if !identifier(version, 128) || roles.is_empty() || roles.len() > 64 {
+        return Err(DeliveryError::InvalidEvent("invalid release or role count"));
+    }
+    let mut seen = BTreeSet::new();
+    if roles
+        .iter()
+        .any(|role| !identifier(role, 64) || !seen.insert(role))
+    {
+        return Err(DeliveryError::InvalidEvent(
+            "invalid or duplicate release role",
+        ));
+    }
+    Ok(())
 }
 
 impl DeliveryEvent {
@@ -59,19 +110,9 @@ impl DeliveryEvent {
                 }
             }
             DeliveryKind::ReleaseReady { version, roles } => {
-                if !identifier(version, 128) || roles.is_empty() || roles.len() > 64 {
-                    return Err(DeliveryError::InvalidEvent("invalid release or role count"));
-                }
-                let mut seen = BTreeSet::new();
-                if roles
-                    .iter()
-                    .any(|role| !identifier(role, 64) || !seen.insert(role))
-                {
-                    return Err(DeliveryError::InvalidEvent(
-                        "invalid or duplicate release role",
-                    ));
-                }
+                validate_release_roles(version, roles)?
             }
+            DeliveryKind::ReleaseBundlePublished(bundle) => bundle.validate()?,
         }
         Ok(())
     }
@@ -81,7 +122,9 @@ impl DeliveryEvent {
             DeliveryKind::TaskDispatch { profile, .. } => {
                 format!("{TASK_SUBJECT_PREFIX}.{profile}")
             }
-            DeliveryKind::ReleaseReady { .. } => RELEASE_SUBJECT.into(),
+            DeliveryKind::ReleaseReady { .. } | DeliveryKind::ReleaseBundlePublished(_) => {
+                RELEASE_SUBJECT.into()
+            }
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_SUBJECT.into(),
         }
     }
@@ -89,7 +132,9 @@ impl DeliveryEvent {
     pub fn stream(&self) -> &'static str {
         match self.kind {
             DeliveryKind::TaskDispatch { .. } => TASK_STREAM,
-            DeliveryKind::ReleaseReady { .. } => RELEASE_STREAM,
+            DeliveryKind::ReleaseReady { .. } | DeliveryKind::ReleaseBundlePublished(_) => {
+                RELEASE_STREAM
+            }
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_STREAM,
         }
     }
@@ -108,6 +153,13 @@ impl DeliveryEvent {
             }),
             DeliveryKind::WorkspaceWake { project } => {
                 json!({"schema_version":schema_version,"kind":"workspace_wake","event_id":id,"project":project})
+            }
+            DeliveryKind::ReleaseBundlePublished(bundle) => {
+                let mut payload = json!(bundle);
+                payload["schema_version"] = json!(schema_version);
+                payload["event_id"] = json!(id);
+                payload["kind"] = json!("release.bundle.publish@1");
+                payload
             }
             DeliveryKind::ReleaseReady { version, roles } => json!({
                 "schema_version": schema_version,
@@ -128,10 +180,10 @@ impl DeliveryEvent {
         }
         let text = std::str::from_utf8(payload).map_err(|_| invalid.clone())?;
         let event = crate::strict_json::parse_strict(text).map_err(|_| invalid.clone())?;
-        let fields = if event["kind"] == "workspace_wake" {
-            4
-        } else {
-            5
+        let fields = match event["kind"].as_str() {
+            Some("workspace_wake") => 4,
+            Some("release.bundle.publish@1") => 9,
+            _ => 5,
         };
         if event.as_object().map(serde_json::Map::len) != Some(fields) {
             return Err(invalid);
@@ -149,6 +201,15 @@ impl DeliveryEvent {
             Some("workspace_wake") => DeliveryKind::WorkspaceWake {
                 project: event["project"].as_str().ok_or(invalid)?.to_owned(),
             },
+            Some("release.bundle.publish@1") => {
+                let mut identity = event.as_object().cloned().ok_or(invalid.clone())?;
+                for field in ["kind", "event_id", "schema_version"] {
+                    identity.remove(field);
+                }
+                DeliveryKind::ReleaseBundlePublished(
+                    serde_json::from_value(Value::Object(identity)).map_err(|_| invalid.clone())?,
+                )
+            }
             Some("release_ready") => DeliveryKind::ReleaseReady {
                 version: event["version"]
                     .as_str()

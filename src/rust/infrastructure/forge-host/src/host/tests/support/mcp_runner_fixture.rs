@@ -120,6 +120,7 @@ pub(super) fn connect(
         workspace: pg,
         work: Some(service),
         usage: None,
+        release_publisher: None,
         drive_packets: Some(drive_packets),
     });
     let token_hex = "a".repeat(64);
