@@ -52,23 +52,38 @@ done
 [[ -n "$namespace" && "$namespace" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "invalid namespace: $namespace"
 [[ ! -L "$source_dir" && -d "$source_dir" ]] || die "missing operator credential source directory: $source_dir"
 
-# Extract the normalized effective `password` token for `machine github.com`
-# from a .netrc file (supporting single-line and multi-line entries and `#`
-# comments). Fails closed (exit 3) on any multi-record or ambiguous file —
-# including multiple `machine` records, `default`, `macdef`, case-variant host
-# entries, unknown tokens, or duplicate `login`/`password` fields — so the
-# validated credential is always the exact effective first/only credential
-# that git/curl will use.
+# Extract the effective `password` token for `machine github.com` from a .netrc
+# file (supporting single-line and multi-line entries and full-line `#`
+# comments).
+#
+# Strict bare-token grammar (raw == curl-interpreted):
+# - Fails closed (exit 3) on any multi-record or ambiguous file — including
+#   multiple `machine` records, `default`, `macdef`, case-variant host entries,
+#   unknown tokens, or duplicate `login`/`password`/`account` fields.
+# - Fails closed (exit 4) on any carriage return (`\r`), inline `#` comment,
+#   double/single quote, backslash, control byte, or non-bare token character so
+#   the hashed credential is guaranteed identical to what curl/git sends in
+#   HTTP Basic auth (rejecting `"secret"` vs `secret` and CRLF discrepancies).
+#   Allowed bare alphabets:
+#     login:    ^[A-Za-z0-9._@+-]+$
+#     password: ^[A-Za-z0-9._~+/=-]+$
+#     account:  ^[A-Za-z0-9._~+/=-]+$
 extract_github_password() {
     local file="$1"
-    awk '
+    LC_ALL=C awk '
+        /\r/ { bad_rc = 4; exit 4 }
+        /^[ \t]*#/ { next }
+        /^[ \t]*$/ { next }
+        /#/ { bad_rc = 4; exit 4 }
         {
-            sub(/#.*/, "")
             for (i = 1; i <= NF; i++) {
                 tokens[++n] = $i
             }
         }
         END {
+            if (bad_rc != 0) {
+                exit bad_rc
+            }
             if (n == 0) {
                 exit 2
             }
@@ -112,6 +127,9 @@ extract_github_password() {
                         exit 2
                     }
                     login = tokens[i]
+                    if (login !~ /^[A-Za-z0-9._@+-]+$/) {
+                        exit 4
+                    }
                     i++
                 } else if (in_github && t == "password") {
                     password_count++
@@ -123,6 +141,9 @@ extract_github_password() {
                         exit 2
                     }
                     password = tokens[i]
+                    if (password !~ /^[A-Za-z0-9._~+\/=-]+$/) {
+                        exit 4
+                    }
                     i++
                 } else if (in_github && t == "account") {
                     account_count++
@@ -132,6 +153,10 @@ extract_github_password() {
                     i++
                     if (i > n) {
                         exit 2
+                    }
+                    account = tokens[i]
+                    if (account !~ /^[A-Za-z0-9._~+\/=-]+$/) {
+                        exit 4
                     }
                     i++
                 } else {
@@ -159,7 +184,9 @@ for agent in "${AGENTS[@]}"; do
 
     pw_rc=0
     pw=$(extract_github_password "$file") || pw_rc=$?
-    if [[ "$pw_rc" -eq 3 ]]; then
+    if [[ "$pw_rc" -eq 4 ]]; then
+        die "credential file for agent '$agent' must use unambiguous bare tokens (no quotes, backslashes, inline comments, CR, or non-bare characters): $file"
+    elif [[ "$pw_rc" -eq 3 ]]; then
         die "credential file for agent '$agent' must contain exactly one unambiguous 'machine github.com' record with single login and password (no multiple records, default, macdef, or duplicate fields): $file"
     elif [[ "$pw_rc" -ne 0 ]]; then
         die "credential file for agent '$agent' must declare 'machine github.com' with non-empty login and password: $file"
