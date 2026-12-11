@@ -144,7 +144,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ .Release.Name | quote }}
         forge.thedevex.com/role: {{ .Values.role | quote }}
-        {{- if or $relay $guardian }}
+        {{- if or $relay $guardian $stagerEnabled }}
         forge.thedevex.com/jetstream-client: "true"
         {{- end }}
       annotations:

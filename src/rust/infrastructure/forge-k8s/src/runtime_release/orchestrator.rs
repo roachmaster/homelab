@@ -21,20 +21,18 @@ pub const DEFECT_STREAM: &str = "FORGE_DEFECTS";
 pub const DEFECT_TIER: &str = "release";
 
 /// `pg-proxy`, then `event-relay`, then core workers, then `mcp` / `portal`.
-pub const RESTART_ORDER: [&str; 7] = [
+pub const RESTART_ORDER: [&str; 8] = [
     "pg-proxy",
     "event-relay",
     "ci",
     "branch-guardian",
+    "github-observer",
     "source-agent",
     "mcp",
     "portal",
 ];
 
-const COUPLED_ON_EPOCH: [[&str; 2]; 2] = [
-    ["pg-proxy", "event-relay"],
-    ["portal", "source-agent"],
-];
+const COUPLED_ON_EPOCH: [[&str; 2]; 2] = [["pg-proxy", "event-relay"], ["portal", "source-agent"]];
 
 const SERVICES: &[(&str, &str, &str)] = &[
     ("portal", "mission-control", "forge-portal"),
@@ -44,6 +42,7 @@ const SERVICES: &[(&str, &str, &str)] = &[
     ("pg-proxy", "database", "forge-pg-proxy"),
     ("event-relay", "cicd", "forge-event-relay"),
     ("branch-guardian", "cicd", "forge-branch-guardian"),
+    ("github-observer", "cicd", "forge-github-observer"),
 ];
 
 /// One admitted `release.service.restart_request@1` payload.
@@ -178,7 +177,8 @@ where
             return;
         }
         if let Some(existing) = self.pending.get(&request.service_role) {
-            if existing.event_id == request.event_id || seq(&existing.target_version) > seq(&request.target_version)
+            if existing.event_id == request.event_id
+                || seq(&existing.target_version) > seq(&request.target_version)
             {
                 return;
             }
@@ -239,10 +239,9 @@ where
         let requests: Vec<RestartRequest> = roles
             .iter()
             .map(|role| {
-                self.pending
-                    .get(role)
-                    .cloned()
-                    .ok_or_else(|| K8sError::Validation(format!("missing pending request for {role}")))
+                self.pending.get(role).cloned().ok_or_else(|| {
+                    K8sError::Validation(format!("missing pending request for {role}"))
+                })
             })
             .collect::<Result<_, _>>()?;
         for request in &requests {
@@ -284,7 +283,9 @@ where
             deployment: request.deployment.clone(),
             bound: RELEASE_RESTART_BOUND,
         })? {
-            DeployResponse::Readiness { ready, startup_log } => Ok(Readiness { ready, startup_log }),
+            DeployResponse::Readiness { ready, startup_log } => {
+                Ok(Readiness { ready, startup_log })
+            }
             DeployResponse::Restarted => Err(K8sError::Validation(
                 "readiness watch returned a restart acknowledgement".into(),
             )),
@@ -338,7 +339,12 @@ where
             self.restart(request)?;
             let _ = self.watch(request)?;
         }
-        self.file_defect(request, previous_version.as_deref(), startup_log, previous_version.is_some())?;
+        self.file_defect(
+            request,
+            previous_version.as_deref(),
+            startup_log,
+            previous_version.is_some(),
+        )?;
         self.pending.remove(&request.service_role);
         Ok(OrchestratorOutcome {
             service_role: request.service_role.clone(),
@@ -413,18 +419,25 @@ pub fn parse_restart_payload(bytes: &[u8]) -> Result<RestartRequest, K8sError> {
             .get(name)
             .ok_or_else(|| K8sError::Validation(format!("missing {name}")))
     };
-    if field("schema_version")?.as_u64() != Some(1) || field("kind")?.as_str() != Some("release.service.restart_request@1")
+    if field("schema_version")?.as_u64() != Some(1)
+        || field("kind")?.as_str() != Some("release.service.restart_request@1")
     {
         return Err(K8sError::Validation("unsupported restart payload".into()));
     }
     let event_id = required_str(field("event_id")?)?;
     if !is_uuid(&event_id) {
-        return Err(K8sError::Validation("restart event_id is not a uuid".into()));
+        return Err(K8sError::Validation(
+            "restart event_id is not a uuid".into(),
+        ));
     }
     let from_version = match field("from_version")? {
         serde_json::Value::Null => None,
         serde_json::Value::String(text) => Some(text.clone()),
-        _ => return Err(K8sError::Validation("from_version must be a string or null".into())),
+        _ => {
+            return Err(K8sError::Validation(
+                "from_version must be a string or null".into(),
+            ))
+        }
     };
     let request = RestartRequest {
         event_id,
@@ -470,7 +483,9 @@ pub fn validate_request(request: &RestartRequest) -> Result<(), K8sError> {
             .as_deref()
             .is_some_and(|previous| !valid_version(previous) || previous == request.target_version)
     {
-        return Err(K8sError::Validation("invalid service restart request".into()));
+        return Err(K8sError::Validation(
+            "invalid service restart request".into(),
+        ));
     }
     Ok(())
 }
@@ -488,11 +503,10 @@ fn valid_version(value: &str) -> bool {
 fn is_uuid(value: &str) -> bool {
     let mut parts = value.split('-');
     let widths = [8, 4, 4, 4, 12];
-    widths.iter().all(|width| {
-        parts
-            .next()
-            .is_some_and(|part| is_hex(part, *width))
-    }) && parts.next().is_none()
+    widths
+        .iter()
+        .all(|width| parts.next().is_some_and(|part| is_hex(part, *width)))
+        && parts.next().is_none()
 }
 
 fn is_hex(value: &str, len: usize) -> bool {
@@ -522,8 +536,14 @@ fn coupled_partner(role: &str) -> Option<&'static str> {
 }
 
 fn ordered_pair(left: &str, right: &str) -> [&'static str; 2] {
-    let left_at = RESTART_ORDER.iter().position(|role| *role == left).unwrap_or(0);
-    let right_at = RESTART_ORDER.iter().position(|role| *role == right).unwrap_or(0);
+    let left_at = RESTART_ORDER
+        .iter()
+        .position(|role| *role == left)
+        .unwrap_or(0);
+    let right_at = RESTART_ORDER
+        .iter()
+        .position(|role| *role == right)
+        .unwrap_or(0);
     if left_at <= right_at {
         [RESTART_ORDER[left_at], RESTART_ORDER[right_at]]
     } else {
@@ -568,7 +588,9 @@ where
                     .and_then(|name| name.to_str())
                     .filter(|name| valid_version(name))
                     .ok_or_else(|| {
-                        K8sError::Validation("previous owned pointer is not a release version".into())
+                        K8sError::Validation(
+                            "previous owned pointer is not a release version".into(),
+                        )
                     })?;
                 let latest = root.join("latest");
                 if self
@@ -596,7 +618,9 @@ where
                 let entries = match self.fs.execute(FsRequest::ListDir(versions.clone())) {
                     Ok(FsResponse::Entries(entries)) => entries,
                     Ok(_) => {
-                        return Err(K8sError::Io("owned version listing was not a directory".into()))
+                        return Err(K8sError::Io(
+                            "owned version listing was not a directory".into(),
+                        ))
                     }
                     Err(FsError::NotFound(_)) => Vec::new(),
                     Err(err) => return Err(fs_err(err)),
@@ -619,9 +643,15 @@ where
 }
 
 fn read_link<F: FsOps>(fs: &F, path: &Path) -> Result<PathBuf, K8sError> {
-    match fs.execute(FsRequest::ReadLink(path.to_path_buf())).map_err(fs_err)? {
+    match fs
+        .execute(FsRequest::ReadLink(path.to_path_buf()))
+        .map_err(fs_err)?
+    {
         FsResponse::Path(target) => Ok(target),
-        _ => Err(K8sError::Io(format!("read_link {} returned no path", path.display()))),
+        _ => Err(K8sError::Io(format!(
+            "read_link {} returned no path",
+            path.display()
+        ))),
     }
 }
 

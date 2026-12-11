@@ -28,6 +28,7 @@ release_consumers:
   - pg-proxy
   - event-relay
   - branch-guardian
+  - github-observer
 workspace_consumers:
   - codex
   - agy

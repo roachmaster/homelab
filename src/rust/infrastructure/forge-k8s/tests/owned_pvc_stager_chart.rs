@@ -70,6 +70,7 @@ fn owned_pvc_and_stager_templates_declare_all_seven_services_and_zero_hardcoded_
         "pg-proxy",
         "event-relay",
         "branch-guardian",
+        "github-observer",
     ] {
         assert!(
             OWNED_CLAIMS_TEMPLATE.contains(role),
@@ -175,6 +176,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
         ("forge-pg-proxy-owned", "database"),
         ("forge-event-relay-owned", "cicd"),
         ("forge-branch-guardian-owned", "cicd"),
+        ("forge-github-observer-owned", "cicd"),
     ]
     .into_iter()
     .collect();
@@ -358,11 +360,22 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             expected_global_claim: "forge-release-binaries",
             expects_web: false,
         },
+        RoleCase {
+            role: "github-observer",
+            release: "forge-github-observer",
+            namespace: "cicd",
+            env_file: Some("forge-github-observer.yaml"),
+            extra_sets: &[],
+            extra_strings: &[],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: false,
+        },
     ];
 
     let mut verifier_script: Option<String> = None;
     for case in cases {
-        let mut set_values = BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]);
+        let mut set_values =
+            BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]);
         for (k, v) in case.extra_sets {
             set_values.insert((*k).into(), (*v).into());
         }
@@ -412,7 +425,10 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             .expect("missing stage-service-stager initContainer");
         assert_eq!(stage_init["image"], "localhost/forge-base:latest");
         assert_eq!(stage_init["imagePullPolicy"], "Never");
-        assert_eq!(stage_init["command"], serde_json::json!(["/usr/bin/node", "-e"]));
+        assert_eq!(
+            stage_init["command"],
+            serde_json::json!(["/usr/bin/node", "-e"])
+        );
         let script = stage_init["args"][0].as_str().unwrap().to_string();
         assert!(script.contains("manifest.json"));
         assert!(script.contains("sha256"));
@@ -559,7 +575,11 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
     // Tamper binary on disk: verifier must exit non-zero and leave destination absent.
     let tamper_dest = tmp.join("run-stager-tampered");
     fs::create_dir_all(&tamper_dest).unwrap();
-    fs::write(rel_dir.join("bin/forge-service-stager"), b"\x7fELF-TAMPERED").unwrap();
+    fs::write(
+        rel_dir.join("bin/forge-service-stager"),
+        b"\x7fELF-TAMPERED",
+    )
+    .unwrap();
     let bad_res = run_verifier(&tamper_dest);
     assert_ne!(
         bad_res.status.code(),

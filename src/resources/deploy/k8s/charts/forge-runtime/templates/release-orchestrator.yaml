@@ -19,7 +19,7 @@
 {{- fail "orchestrator.ownedHostRoot must be an absolute owned-slice directory outside the legacy release tree" }}
 {{- end }}
 {{- $namespaces := list }}
-{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
 {{- $svc := required (printf "ownedRelease.services.%s is required" $role) (get $services $role) }}
 {{- $namespaces = append $namespaces $svc.namespace }}
 {{- end }}
@@ -110,7 +110,7 @@ spec:
           env:
             - {name: FORGE_ORCHESTRATOR_NATS_URL, value: {{ $orch.natsUrl | quote }}}
             - {name: FORGE_ORCHESTRATOR_NATS_CREDS_DIR, value: "/run/forge-orchestrator-nats"}
-            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
             - name: {{ printf "FORGE_OWNED_ROOT_%s" (upper (replace "-" "_" $role)) }}
               value: {{ printf "/owned/%s" $role | quote }}
             {{- end }}
@@ -124,7 +124,7 @@ spec:
           volumeMounts:
             - {name: orchestrator-bin, mountPath: /run/forge-orchestrator, readOnly: true}
             - {name: orchestrator-nats, mountPath: /run/forge-orchestrator-nats, readOnly: true}
-            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
             - {name: {{ printf "owned-%s" $role }}, mountPath: {{ printf "/owned/%s" $role | quote }}}
             {{- end }}
       volumes:
@@ -141,7 +141,7 @@ spec:
             items:
               - {key: username, path: username}
               - {key: password, path: password}
-        {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" }}
+        {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
         - name: {{ printf "owned-%s" $role }}
           hostPath:
             path: {{ printf "%s/%s" $hostRoot $role | quote }}
