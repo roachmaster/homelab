@@ -2,8 +2,6 @@
 //! `PgKernelOutbox` dual-write parity tests driven by `DbTestDriver` and `ConsumerDoubleHarness`.
 
 #[cfg(feature = "test-doubles")]
-use forge_core::io_client::IoClient;
-#[cfg(feature = "test-doubles")]
 use forge_postgres::boot::rc_consumer_harness::{
     BroadcastDirective, ConsumerDoubleHarness, MemoryBrokerDouble, ReviewDirective, TaskDirective,
     TranscriptDisposition,
@@ -32,7 +30,7 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         .verify_catalog_acls_and_rls()
         .expect("verify SQL catalog, managed role admissions, ACLs, and RLS");
     assert!(catalog.max_migration_version >= 83);
-    assert_eq!(catalog.forge_agent_base_tables, 66);
+    assert_eq!(catalog.forge_agent_base_tables, 67);
     assert_eq!(catalog.forge_kernel_tables, 7);
     assert_eq!(catalog.admitted_roles.len(), 6);
 
@@ -272,15 +270,26 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
     );
 
     // Inject post-settlement duplicate wakeup and prove ExpectResolved ACKs with 0 kernel drift.
+    let cancel_event = driver
+        .task_event_id(cancel_task.task_id, 1)
+        .expect("queued event for cancelled task");
+    let duplicate = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: cancel_event,
+        kind: DeliveryKind::TaskDispatch {
+            task_id: cancel_task.task_id,
+            profile: "grok-primary".into(),
+        },
+    };
+    // A new broker id carrying the original dispatch. The duplicate window would
+    // drop the same Nats-Msg-Id; claim still resolves because the task is not queued.
     broker
-        .execute(DeliveryEvent {
-            schema_version: DELIVERY_SCHEMA_VERSION,
-            event_id: Uuid::new_v4(),
-            kind: DeliveryKind::TaskDispatch {
-                task_id: cancel_task.task_id,
-                profile: "grok-primary".into(),
-            },
-        })
+        .publish_raw(
+            duplicate.stream(),
+            &duplicate.subject(),
+            &Uuid::new_v4().to_string(),
+            duplicate.to_payload().expect("duplicate wakeup payload"),
+        )
         .unwrap();
     consumers.script_task("grok-primary", TaskDirective::ExpectResolved);
     let resolved = consumers.step_task("grok-primary").unwrap().unwrap();
@@ -380,7 +389,7 @@ fn execute_full_db_driver_and_consumer_double_suite(base_target: &RcSmokeTarget)
         workspace_digest: "3".repeat(64),
         findings: vec![json!({
             "finding_id": "rc-esc-f1",
-            "category": "architecture",
+            "category": "source",
             "summary": "Requires human architectural sign-off",
             "status": "open"
         })],

@@ -19,7 +19,9 @@ use forge_work::work_api::{decode, WorkApiService, WorkCommand, WorkDestination}
 use forge_work::work_config::{parse_work_config, WorkApiConfig};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -276,6 +278,9 @@ pub struct DbTestDriver {
     kernel_outbox: PgKernelOutbox,
     task_outbox: PgOutbox,
     workspace_outbox: PgOutbox,
+    /// Stops the workflow thread that owns native review/resume control.
+    workflow_stop: Arc<AtomicBool>,
+    workflow_thread: Option<JoinHandle<()>>,
 }
 
 impl DbTestDriver {
@@ -297,6 +302,12 @@ impl DbTestDriver {
         let runner = create_work_service(&work_config, &target.role_config("forge_agent"))
             .map_err(|e| format!("build WorkApiService: {e:?}"))?;
         let relay_pg = target.role_config("forge_event_relay");
+        // Review and resume go through the workflow thread. Dropping its
+        // receiver makes every decision `workflow thread unavailable`.
+        let workflow_stop = Arc::new(AtomicBool::new(false));
+        let workflow_thread = runner
+            .workflow_thread
+            .spawn(Arc::clone(&runner.service), Arc::clone(&workflow_stop));
         Ok(Self {
             target,
             work_config,
@@ -304,7 +315,16 @@ impl DbTestDriver {
             kernel_outbox: PgKernelOutbox::new(relay_pg.clone()),
             task_outbox: PgOutbox::new(relay_pg.clone()),
             workspace_outbox: PgOutbox::new(relay_pg).workspace_wakeups(),
+            workflow_stop,
+            workflow_thread: Some(workflow_thread),
         })
+    }
+
+    fn stop_workflow_thread(&mut self) {
+        self.workflow_stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.workflow_thread.take() {
+            let _ = handle.join();
+        }
     }
 
     /// Fence `forge_agent.jetstream_relay_owners` exclusively to `self.owner()` during
@@ -384,6 +404,59 @@ impl DbTestDriver {
             .resolve_recipe(profile, "implement")
             .and_then(|r| r.policy_digest)
             .ok_or_else(|| format!("missing policy_digest for `{profile}`"))?;
+        // `advertise` replaces the single readiness document. A smoke worker
+        // serves several profiles, so each call resubmits the profiles already
+        // recorded plus this one. Production workers send their full set themselves.
+        let owner = self.owner().to_string();
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
+        let existing: Option<Value> = admin
+            .call_scalar(
+                "SELECT profiles FROM forge_agent.coding_worker_readiness \
+                  WHERE worker_role = 'forge_coding_worker' AND owner_id = $1 AND worker_id = $2",
+                &[&owner, &worker_id],
+            )
+            .map_err(|e| e.to_string())?;
+        let mut advertised = Vec::new();
+        if let Some(rows) = existing.and_then(|value| value.as_array().cloned()) {
+            for row in rows {
+                let Some(alias) = row.get("alias").and_then(Value::as_str) else {
+                    continue;
+                };
+                if alias == profile {
+                    continue;
+                }
+                let Some(backend) = row.get("backend").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(model) = row.get("model").and_then(Value::as_str) else {
+                    continue;
+                };
+                let modes = row
+                    .get("modes")
+                    .and_then(Value::as_array)
+                    .map(|modes| {
+                        modes
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                advertised.push(AdvertisedProfile {
+                    alias: alias.to_string(),
+                    backend: backend.to_string(),
+                    model: model.to_string(),
+                    modes,
+                });
+            }
+        }
+        advertised.push(AdvertisedProfile {
+            alias: profile.to_string(),
+            backend: profile_cfg.backend.clone(),
+            model: profile_cfg.model.clone(),
+            modes: vec!["plan".into(), "implement".into(), "review".into()],
+        });
         let session = PgSession::connect(self.target.role_config("forge_coding_worker"))
             .map_err(|e| e.to_string())?;
         let mut api = WorkerApi::new(session);
@@ -394,12 +467,7 @@ impl DbTestDriver {
                 alias: "homelab".into(),
                 base_revision: Some(base_revision.to_string()),
             }],
-            &[AdvertisedProfile {
-                alias: profile.to_string(),
-                backend: profile_cfg.backend.clone(),
-                model: profile_cfg.model.clone(),
-                modes: vec!["plan".into(), "implement".into(), "review".into()],
-            }],
+            &advertised,
             &digest,
         )
         .map_err(|e| e.to_string())
@@ -496,6 +564,21 @@ impl DbTestDriver {
         idempotency_key: &str,
     ) -> Result<i64, String> {
         let req_id = format!("req-{idempotency_key}");
+        // Approval must name every open finding carried on the review ledger.
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
+        let verified: Value = admin
+            .call_scalar(
+                "SELECT coalesce(jsonb_agg(DISTINCT f->>'finding_id'), '[]'::jsonb) \
+                   FROM forge_agent.coding_reviews r \
+                   CROSS JOIN LATERAL jsonb_array_elements(coalesce(r.findings, '[]'::jsonb)) AS f \
+                  WHERE r.review_id = $1 \
+                    AND coalesce(f->>'status', 'open') = 'open' \
+                    AND f->>'finding_id' IS NOT NULL",
+                &[&review_id],
+            )
+            .map_err(|e| format!("load open findings for approve: {e}"))?
+            .unwrap_or_else(|| json!([]));
         let cmd = decode(
             WorkDestination::ReviewDecide,
             &req_id,
@@ -511,7 +594,7 @@ impl DbTestDriver {
                 "decision": "approve",
                 "agent_profile": profile,
                 "findings": [],
-                "verified_finding_ids": []
+                "verified_finding_ids": verified
             }),
         )
         .map_err(|e| format!("decode review approve: {e:?}"))?;
@@ -842,6 +925,21 @@ impl DbTestDriver {
         })
     }
 
+    /// The coding event a duplicate task wakeup must name. A fresh id is not a dispatch.
+    pub fn task_event_id(&self, task_id: Uuid, sequence: i64) -> Result<Uuid, String> {
+        let mut admin =
+            PgSession::connect(self.target.role_config("postgres")).map_err(|e| e.to_string())?;
+        let owner = self.owner();
+        admin
+            .call_scalar(
+                "SELECT event_id FROM forge_agent.coding_events \
+                 WHERE owner_id = $1 AND task_id = $2 AND sequence = $3",
+                &[&owner, &task_id, &sequence],
+            )
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("coding event sequence {sequence} missing for {task_id}"))
+    }
+
     /// Load parent `CodingTask`, child `PeerReview` timelines, and verified artifact digests.
     pub fn inspect_kernel_lineage(&self, task_id: Uuid) -> Result<KernelLineageSnapshot, String> {
         rc_kernel_verifier::inspect_kernel_lineage(&self.target, task_id)
@@ -857,6 +955,12 @@ impl DbTestDriver {
     /// Exercise `forge_kernel` (`0083`/`0084`) end-to-end `ReleasePromotion` FSM and outbox saga.
     pub fn run_kernel_release_promotion_saga(&self) -> Result<(), String> {
         rc_db_audit::run_kernel_release_promotion_saga(&self.target)
+    }
+}
+
+impl Drop for DbTestDriver {
+    fn drop(&mut self) {
+        self.stop_workflow_thread();
     }
 }
 

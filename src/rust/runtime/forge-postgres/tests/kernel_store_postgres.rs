@@ -649,3 +649,86 @@ fn pg_kernel_store_rejects_unentitled_artifact_reference_across_boundaries_on_pg
         .unwrap();
     assert!(matches!(reused, KernelStoreResponse::Committed(_)));
 }
+
+/// Regression: a scoped `INSERT ... ON CONFLICT (sha256) DO NOTHING` of a new
+/// artifact must be admitted. PostgreSQL applies `artifacts_boundary_select`
+/// to that statement's new row, and migration 0085 only matches a later
+/// sub_event, so the insert was SQLSTATE 42501 and dispatch returned 403
+/// `denied`. The same-transaction proof recorded by the 0086 BEFORE INSERT
+/// trigger is what makes the conflict check true; a second start of the same
+/// bytes must still dedup, and another owner must not observe the body.
+#[test]
+fn pg_kernel_start_admits_on_conflict_artifact_insert_for_scoped_owner() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let host = cluster.root.display().to_string();
+    let store = PgKernelStore::new(
+        PgConfig {
+            host: host.clone(),
+            user: "forge_coding_worker".into(),
+            ..PgConfig::new("mission-control")
+        },
+        VisibilityBoundary::Internal,
+    );
+    let artifact = ArtifactBlob::from_bytes(
+        "application/json",
+        br#"{"probe":"on-conflict-admission"}"#.to_vec(),
+    )
+    .unwrap();
+    let t0 = 1_796_850_000_000i64;
+    let first_id = Uuid::new_v4();
+    let mut first = make_start(
+        first_id,
+        VisibilityBoundary::Internal,
+        Some("codex:implement"),
+        "on-conflict-admit-1",
+    );
+    first.artifact_sha256 = Some(artifact.sha256.clone());
+    let started = store
+        .execute(KernelStoreRequest::Start {
+            command: first,
+            artifact: Some(artifact.clone()),
+            wakeup: None,
+            now_unix_ms: t0,
+        })
+        .unwrap_or_else(|err| panic!("scoped artifact start must be admitted, got {err:?}"));
+    assert!(matches!(started, KernelStoreResponse::Committed(_)));
+
+    let mut second = make_start(
+        Uuid::new_v4(),
+        VisibilityBoundary::Internal,
+        Some("codex:implement"),
+        "on-conflict-admit-dedup",
+    );
+    second.artifact_sha256 = Some(artifact.sha256.clone());
+    let deduped = store
+        .execute(KernelStoreRequest::Start {
+            command: second,
+            artifact: Some(artifact.clone()),
+            wakeup: None,
+            now_unix_ms: t0 + 1_000,
+        })
+        .unwrap_or_else(|err| panic!("content-addressed reinsert must be admitted, got {err:?}"));
+    assert!(matches!(deduped, KernelStoreResponse::Committed(_)));
+
+    let other = PgKernelStore::new(
+        PgConfig {
+            host,
+            user: "forge_coding_worker".into(),
+            ..PgConfig::new("other-owner")
+        },
+        VisibilityBoundary::Internal,
+    );
+    let hidden = other
+        .execute(KernelStoreRequest::LoadArtifact {
+            sha256: artifact.sha256.clone(),
+        })
+        .unwrap();
+    assert_eq!(
+        hidden,
+        KernelStoreResponse::ArtifactLoaded(None),
+        "same-transaction proof must not let another owner read the artifact"
+    );
+}

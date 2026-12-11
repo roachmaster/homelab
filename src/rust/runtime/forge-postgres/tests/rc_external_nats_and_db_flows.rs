@@ -341,14 +341,20 @@ fn rc_nats_02_direct_nats_payload_injection_dedup_inprogress_cancel_and_resolved
         .expect("kernel parity after live cancel");
     assert_eq!(cancelled.head.status, OrchestrationStatus::Cancelled);
 
+    let settled_notice = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id,
+        kind: DeliveryKind::TaskDispatch {
+            task_id: task.task_id,
+            profile: "codex-primary".into(),
+        },
+    };
     broker
-        .publish_event(&DeliveryEvent {
-            schema_version: DELIVERY_SCHEMA_VERSION,
-            event_id: Uuid::new_v4(),
-            kind: DeliveryKind::TaskDispatch {
-                task_id: task.task_id,
-                profile: "codex-primary".into(),
-            },
+        .publish_direct(PublishRequest {
+            stream: TASK_STREAM.into(),
+            subject: settled_notice.subject(),
+            message_id: Uuid::new_v4().to_string(),
+            payload: settled_notice.to_payload().expect("settled wakeup payload"),
         })
         .expect("publish post-settlement notification");
     consumers.script_task("codex-primary", TaskDirective::ExpectResolved);
@@ -370,42 +376,45 @@ fn rc_nats_03_poison_nats_delivery_exhausts_max_deliver_into_db_task_delivery_al
     let poison_task = db
         .submit_task("plan", "grok-primary", &base_rev, "rc-nats-poison-1", false)
         .expect("submit task for dead-letter advisory proof");
-    let mut admin =
-        forge_postgres::PgSession::connect(db.target().role_config("postgres")).unwrap();
-    let event_id: Uuid = admin
-        .call_scalar(
-            "SELECT event_id FROM forge_agent.coding_events \
-             WHERE owner_id = $1 AND task_id = $2 AND sequence = 1",
-            &[&db.owner(), &poison_task.task_id],
-        )
-        .unwrap()
-        .unwrap();
-
-    broker
-        .publish_event(&DeliveryEvent {
-            schema_version: DELIVERY_SCHEMA_VERSION,
-            event_id,
-            kind: DeliveryKind::TaskDispatch {
-                task_id: poison_task.task_id,
-                profile: "agy-primary".into(),
-            },
-        })
-        .expect("publish dispatch to agy-primary");
+    // The alert binds only to an outbox publication: advisory stream_seq must
+    // match jetstream_outbox (owner, event, profile, sequence). A direct publish
+    // never records that receipt, so the row stays unlinked.
+    let poison_relay = db
+        .pump_dual_task_outbox(broker.publisher_adapter(), 16)
+        .expect("pump poison dispatch through the dual outbox");
+    assert_eq!(poison_relay.kernel_published, 1);
+    assert_eq!(poison_relay.legacy_published, 1);
 
     for attempt in 1..=2 {
         consumers.script_task(
-            "agy-primary",
+            "grok-primary",
             TaskDirective::NakForPoisonExhaustion {
                 retry_after: Duration::from_millis(40),
             },
         );
         let step = consumers
-            .step_task(&broker, "agy-primary")
+            .step_task(&broker, "grok-primary")
             .unwrap()
             .unwrap_or_else(|| panic!("expected poison delivery attempt {attempt}"));
         assert_eq!(step.disposition, TranscriptDisposition::Naked);
         thread::sleep(Duration::from_millis(60));
     }
+    // nats-server 2.15 evaluates max_deliver on the next pull
+    // (`getNextMsg`), not when the last allowed delivery is NAK'd. That pull
+    // publishes `$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES` and yields nothing.
+    consumers.script_task(
+        "grok-primary",
+        TaskDirective::NakForPoisonExhaustion {
+            retry_after: Duration::from_millis(40),
+        },
+    );
+    assert!(
+        consumers
+            .step_task(&broker, "grok-primary")
+            .expect("pull past max_deliver")
+            .is_none(),
+        "delivery past max_deliver must not be handed to the worker"
+    );
 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -578,7 +587,7 @@ fn rc_nats_05_dual_outbox_dedup_review_retry_and_escalation_kernel_lineage_round
         workspace_digest: "5".repeat(64),
         findings: vec![json!({
             "finding_id": "rc-nats-esc-f1",
-            "category": "security",
+            "category": "source",
             "summary": "Escalate policy exception to human operator",
             "status": "open"
         })],

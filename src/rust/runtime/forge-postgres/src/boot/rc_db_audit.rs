@@ -50,9 +50,9 @@ pub(crate) fn verify_catalog_acls_and_rls(
         )
         .map_err(|e| e.to_string())?
         .unwrap_or(0);
-    if agent_tables != 66 {
+    if agent_tables != 67 {
         return Err(format!(
-            "expected 66 forge_agent base tables after 0082, found {agent_tables}"
+            "expected 67 forge_agent base tables on the full migration chain, found {agent_tables}"
         ));
     }
 
