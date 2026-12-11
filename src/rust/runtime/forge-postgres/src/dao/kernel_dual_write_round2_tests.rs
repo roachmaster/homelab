@@ -800,3 +800,59 @@ fn round2_item_b_overlong_pre_fix_mirror_reconciles_down_on_worker_and_review_cl
         "Item B(3): same-token review_claim must reconcile an overlong mirror DOWN to authoritative SQL expiry"
     );
 }
+
+#[test]
+fn round2_item_d_migration_0086_closes_direct_sub_events_artifact_bypass_without_mutating_0083_0085(
+) {
+    let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .unwrap();
+    let sql_dir = repo_root.join("src/resources/deploy/mission-control/sql");
+    let apply_sql = std::fs::read_to_string(sql_dir.join("apply.sql")).unwrap();
+    let grant_sql = std::fs::read_to_string(sql_dir.join("management/grant-runner.sql")).unwrap();
+    let verify_sql =
+        std::fs::read_to_string(sql_dir.join("management/verify-fsm-event-kernel.sql")).unwrap();
+    let mig_86_path =
+        sql_dir.join("migrations/0086_fsm_kernel_sub_events_artifact_entitlement.sql");
+    let mig_86 = std::fs::read_to_string(&mig_86_path).unwrap_or_else(|e| {
+        panic!(
+            "Item D: expected additive migration 0086 at {}: {e}",
+            mig_86_path.display()
+        )
+    });
+
+    // Wired in apply.sql strictly after 0085; REQUIRED_MIGRATION stays at 83 (additive DB hardening).
+    let pos_85 = apply_sql
+        .find("migrations/0085_fsm_kernel_artifact_boundary_rls.sql")
+        .expect("0085 in apply.sql");
+    let pos_86 = apply_sql
+        .find("migrations/0086_fsm_kernel_sub_events_artifact_entitlement.sql")
+        .expect("0086 wired in apply.sql");
+    assert!(pos_86 > pos_85, "0086 must execute after 0085");
+    assert!(apply_sql.contains("VALUES(86,'fsm_kernel_sub_events_artifact_entitlement')"));
+    assert_eq!(crate::dao::schema_admission::REQUIRED_MIGRATION, 83);
+
+    // Migration 0086 enforces hash-matching proof on artifacts BEFORE INSERT (even across ON CONFLICT DO NOTHING)
+    // and enforces a RESTRICTIVE INSERT RLS policy on sub_events via SECURITY DEFINER helper (avoiding RLS recursion).
+    assert!(mig_86.contains("CREATE TABLE forge_kernel.artifact_tx_proofs"));
+    assert!(mig_86.contains("REVOKE ALL ON TABLE forge_kernel.artifact_tx_proofs FROM PUBLIC"));
+    assert!(mig_86.contains("pg_catalog.encode(pg_catalog.sha256(NEW.body), 'hex')"));
+    assert!(mig_86.contains("BEFORE INSERT ON forge_kernel.artifacts"));
+    assert!(
+        mig_86.contains("CREATE POLICY sub_events_artifact_entitlement ON forge_kernel.sub_events")
+    );
+    assert!(mig_86.contains("AS RESTRICTIVE"));
+    assert!(mig_86.contains("FOR INSERT"));
+    assert!(mig_86.contains("forge_kernel._sub_event_artifact_entitled(artifact_sha256)"));
+    assert!(mig_86.contains("SECURITY DEFINER"));
+    assert!(mig_86.contains("SET search_path = pg_catalog, pg_temp"));
+
+    // Verify script and grant-runner.sql both cover migration 86.
+    assert!(verify_sql.contains("version = 86"));
+    assert!(verify_sql.contains("sub_events_artifact_entitlement"));
+    assert!(verify_sql.contains("artifact_tx_proofs"));
+    assert!(verify_sql.contains("artifacts_record_insert_proof"));
+    assert!(grant_sql.contains("version=86"));
+    assert!(grant_sql.contains("_sub_event_artifact_entitled"));
+}

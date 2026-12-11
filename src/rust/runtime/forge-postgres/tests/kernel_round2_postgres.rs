@@ -309,3 +309,352 @@ fn round2_item_b_overlong_mirror_reconciles_down_and_publish_and_review_finish_r
         .unwrap();
     assert_eq!(fin["review_id"].as_str(), Some(review_id_str.as_str()));
 }
+
+#[test]
+fn round2_item_d_direct_sql_sub_events_insert_enforces_artifact_entitlement_on_pg16() {
+    if !pg16_available() {
+        return;
+    }
+    use forge_core::io_client::IoClient;
+    use forge_postgres::PgKernelStore;
+    use forge_work::kernel::{
+        ArtifactBlob, KernelStoreRequest, KernelStoreResponse, LifecycleKind,
+        StartOrchestrationCommand, VisibilityBoundary,
+    };
+    use std::collections::BTreeMap;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let owner = "mission-control";
+    let worker_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new(owner)
+    };
+    let other_owner_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("other-owner")
+    };
+    let internal_store = PgKernelStore::new(worker_cfg.clone(), VisibilityBoundary::Internal);
+    let external_store = PgKernelStore::new(worker_cfg, VisibilityBoundary::External);
+    let other_store = PgKernelStore::new(other_owner_cfg, VisibilityBoundary::Internal);
+
+    let t0 = 1_796_870_000_000i64;
+    let int_art =
+        ArtifactBlob::from_bytes("text/plain", b"top secret internal artifact".to_vec()).unwrap();
+    let int_id = Uuid::new_v4();
+    let ext_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
+
+    // Seed internal orchestration + secret artifact, external orchestration, and cross-owner orchestration.
+    internal_store
+        .execute(KernelStoreRequest::Start {
+            command: StartOrchestrationCommand {
+                correlation_id: int_id,
+                parent_correlation_id: None,
+                sub_event_id: Uuid::new_v4(),
+                owner_id: owner.into(),
+                project_alias: "homelab".into(),
+                lifecycle_kind: LifecycleKind::CodingTask,
+                visibility_boundary: VisibilityBoundary::Internal,
+                initial_stage: "implement".into(),
+                initial_queue: Some("q:r2d".into()),
+                policy_digest: None,
+                overview: json!({}),
+                node_name: "task_admitted".into(),
+                actor_id: "operator".into(),
+                idempotency_key: "r2d-int-start".into(),
+                causation_ids: Vec::new(),
+                artifact_sha256: Some(int_art.sha256.clone()),
+                title: "Internal secret task".into(),
+                base_revision: None,
+                metadata: BTreeMap::new(),
+            },
+            artifact: Some(int_art.clone()),
+            wakeup: None,
+            now_unix_ms: t0,
+        })
+        .unwrap();
+
+    external_store
+        .execute(KernelStoreRequest::Start {
+            command: StartOrchestrationCommand {
+                correlation_id: ext_id,
+                parent_correlation_id: None,
+                sub_event_id: Uuid::new_v4(),
+                owner_id: owner.into(),
+                project_alias: "homelab".into(),
+                lifecycle_kind: LifecycleKind::CodingTask,
+                visibility_boundary: VisibilityBoundary::External,
+                initial_stage: "implement".into(),
+                initial_queue: Some("q:r2d".into()),
+                policy_digest: None,
+                overview: json!({}),
+                node_name: "task_admitted".into(),
+                actor_id: "operator".into(),
+                idempotency_key: "r2d-ext-start".into(),
+                causation_ids: Vec::new(),
+                artifact_sha256: None,
+                title: "External visible task".into(),
+                base_revision: None,
+                metadata: BTreeMap::new(),
+            },
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0 + 1_000,
+        })
+        .unwrap();
+
+    other_store
+        .execute(KernelStoreRequest::Start {
+            command: StartOrchestrationCommand {
+                correlation_id: other_id,
+                parent_correlation_id: None,
+                sub_event_id: Uuid::new_v4(),
+                owner_id: "other-owner".into(),
+                project_alias: "homelab".into(),
+                lifecycle_kind: LifecycleKind::CodingTask,
+                visibility_boundary: VisibilityBoundary::Internal,
+                initial_stage: "implement".into(),
+                initial_queue: Some("q:r2d".into()),
+                policy_digest: None,
+                overview: json!({}),
+                node_name: "task_admitted".into(),
+                actor_id: "operator".into(),
+                idempotency_key: "r2d-other-start".into(),
+                causation_ids: Vec::new(),
+                artifact_sha256: None,
+                title: "Other owner task".into(),
+                base_revision: None,
+                metadata: BTreeMap::new(),
+            },
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: t0 + 2_000,
+        })
+        .unwrap();
+
+    let stage_payload = json!({
+        "kind": "stage.blocked",
+        "stage": "implement",
+        "blocker_code": "direct_sql_test",
+        "detail": "testing migration 0086"
+    });
+
+    runtime.block_on(async {
+        let mut client = cluster.connect("forge_coding_worker").await.unwrap();
+
+        // 1. Direct SQL bypass: external writer links internal artifact to its own external orchestration -> REJECTED!
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'external', true)",
+                &[&owner],
+            )
+            .await
+            .unwrap();
+            let bypass = tx
+                .execute(
+                    "INSERT INTO forge_kernel.sub_events ( \
+                        correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                        actor_id, idempotency_key, causation_ids, artifact_sha256, payload \
+                     ) VALUES ($1, 2, $2, 'stage', 'stage.blocked', 'bypass', 'ext', 'bypass-1', '{}', $3, $4)",
+                    &[&ext_id, &Uuid::new_v4(), &int_art.sha256, &stage_payload],
+                )
+                .await;
+            assert!(
+                bypass.is_err(),
+                "Item D: direct INSERT into sub_events linking unentitled internal artifact must be rejected"
+            );
+            tx.rollback().await.unwrap();
+        }
+
+        // 2. Decoy bytes + ON CONFLICT DO NOTHING must be rejected by BEFORE INSERT trigger on artifacts.
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'external', true)",
+                &[&owner],
+            )
+            .await
+            .unwrap();
+            let decoy = b"decoy".to_vec();
+            let decoy_ins = tx
+                .execute(
+                    "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
+                     VALUES ($1, 'text/plain', $2, $3) ON CONFLICT (sha256) DO NOTHING",
+                    &[&int_art.sha256, &(decoy.len() as i32), &decoy],
+                )
+                .await;
+            assert!(
+                decoy_ins.is_err(),
+                "Item D: decoy bytes with mismatched sha256 must be rejected even with ON CONFLICT DO NOTHING"
+            );
+            tx.rollback().await.unwrap();
+        }
+
+        // 3. Cross-owner direct SQL bypass -> REJECTED!
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', 'other-owner', true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'internal', true)",
+                &[],
+            )
+            .await
+            .unwrap();
+            let cross = tx
+                .execute(
+                    "INSERT INTO forge_kernel.sub_events ( \
+                        correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                        actor_id, idempotency_key, causation_ids, artifact_sha256, payload \
+                     ) VALUES ($1, 2, $2, 'stage', 'stage.blocked', 'cross', 'other', 'cross-1', '{}', $3, $4)",
+                    &[&other_id, &Uuid::new_v4(), &int_art.sha256, &stage_payload],
+                )
+                .await;
+            assert!(
+                cross.is_err(),
+                "Item D: cross-owner direct INSERT linking another owner's artifact must be rejected"
+            );
+            tx.rollback().await.unwrap();
+        }
+
+        // 4. Direct write to private proof table -> REJECTED (zero runtime privileges)!
+        {
+            let tx = client.transaction().await.unwrap();
+            let forge_proof = tx
+                .execute(
+                    "INSERT INTO forge_kernel.artifact_tx_proofs (xact_id, owner_id, visibility_boundary, sha256) \
+                     VALUES (pg_catalog.pg_current_xact_id(), $1, 'external', $2)",
+                    &[&owner, &int_art.sha256],
+                )
+                .await;
+            assert!(
+                forge_proof.is_err(),
+                "Item D: runtime roles must have zero privileges on forge_kernel.artifact_tx_proofs"
+            );
+            tx.rollback().await.unwrap();
+        }
+
+        // Confirm internal artifact is STILL completely invisible to external readers after all bypass attempts.
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'external', true)",
+                &[&owner],
+            )
+            .await
+            .unwrap();
+            let leaked = tx
+                .query(
+                    "SELECT body FROM forge_kernel.artifacts WHERE sha256 = $1",
+                    &[&int_art.sha256],
+                )
+                .await
+                .unwrap();
+            assert!(
+                leaked.is_empty(),
+                "Item D: internal artifact must remain invisible externally after blocked direct-SQL attacks"
+            );
+            tx.rollback().await.unwrap();
+        }
+
+        // 5. Legitimate direct SQL insert #1: writer supplies hash-matching bytes in the same tx -> SUCCEEDS!
+        let ext_art = ArtifactBlob::from_bytes("text/plain", b"legitimate external direct artifact".to_vec()).unwrap();
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'external', true)",
+                &[&owner],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (sha256) DO NOTHING",
+                &[&ext_art.sha256, &ext_art.media_type, &(ext_art.body.len() as i32), &ext_art.body],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "INSERT INTO forge_kernel.sub_events ( \
+                    correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                    actor_id, idempotency_key, causation_ids, artifact_sha256, payload \
+                 ) VALUES ($1, 2, $2, 'stage', 'stage.blocked', 'legit_new', 'ext', 'legit-new-1', '{}', $3, $4)",
+                &[&ext_id, &Uuid::new_v4(), &ext_art.sha256, &stage_payload],
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        // 6. Legitimate direct SQL insert #2: entitled writer re-references already-visible artifact without bytes -> SUCCEEDS!
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'external', true)",
+                &[&owner],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "INSERT INTO forge_kernel.sub_events ( \
+                    correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                    actor_id, idempotency_key, causation_ids, artifact_sha256, payload \
+                 ) VALUES ($1, 3, $2, 'stage', 'stage.blocked', 'legit_reuse', 'ext', 'legit-reuse-1', '{}', $3, $4)",
+                &[&ext_id, &Uuid::new_v4(), &ext_art.sha256, &stage_payload],
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        // 7. Legitimate direct SQL insert #3: content-addressed deduplication (exact hash-matching bytes for existing artifact) -> SUCCEEDS!
+        {
+            let tx = client.transaction().await.unwrap();
+            tx.execute(
+                "SELECT pg_catalog.set_config('forge.kernel_owner', $1, true), \
+                        pg_catalog.set_config('forge.kernel_boundary', 'external', true)",
+                &[&owner],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (sha256) DO NOTHING",
+                &[&int_art.sha256, &int_art.media_type, &(int_art.body.len() as i32), &int_art.body],
+            )
+            .await
+            .unwrap();
+            tx.execute(
+                "INSERT INTO forge_kernel.sub_events ( \
+                    correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                    actor_id, idempotency_key, causation_ids, artifact_sha256, payload \
+                 ) VALUES ($1, 4, $2, 'stage', 'stage.blocked', 'legit_dedup', 'ext', 'legit-dedup-1', '{}', $3, $4)",
+                &[&ext_id, &Uuid::new_v4(), &int_art.sha256, &stage_payload],
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+    });
+
+    // External store loads ext_art cleanly; store paths remain unaffected.
+    assert_eq!(
+        external_store
+            .execute(KernelStoreRequest::LoadArtifact {
+                sha256: int_art.sha256.clone(),
+            })
+            .unwrap(),
+        KernelStoreResponse::ArtifactLoaded(Some(int_art))
+    );
+}

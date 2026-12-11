@@ -251,6 +251,15 @@ GRANT SELECT, UPDATE, DELETE ON forge_kernel.outbox TO forge_event_relay;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA forge_kernel
     TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy, forge_event_relay;
 \endif
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=86 AND name='fsm_kernel_sub_events_artifact_entitlement') AS has_fsm_kernel_sub_events_artifact_entitlement
+\gset
+\if :has_fsm_kernel_sub_events_artifact_entitlement
+REVOKE ALL ON TABLE forge_kernel.artifact_tx_proofs FROM PUBLIC;
+REVOKE ALL ON FUNCTION forge_kernel._record_artifact_insert_proof() FROM PUBLIC;
+REVOKE ALL ON FUNCTION forge_kernel._sub_event_artifact_entitled(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_kernel._sub_event_artifact_entitled(text)
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in

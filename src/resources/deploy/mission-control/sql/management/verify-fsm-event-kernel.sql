@@ -164,5 +164,67 @@ BEGIN
     IF pg_catalog.to_regclass('forge_kernel.sub_events_artifact_sha256_idx') IS NULL THEN
         RAISE EXCEPTION 'Missing index forge_kernel.sub_events_artifact_sha256_idx';
     END IF;
+
+    -- Verify migration 0086 direct-SQL sub_events artifact entitlement guard.
+    IF NOT EXISTS (
+        SELECT FROM forge_agent.schema_migrations
+         WHERE version = 86 AND name = 'fsm_kernel_sub_events_artifact_entitlement'
+    ) THEN
+        RAISE EXCEPTION 'Missing or unexpected migration 0086 (fsm_kernel_sub_events_artifact_entitlement)';
+    END IF;
+
+    IF pg_catalog.to_regclass('forge_kernel.artifact_tx_proofs') IS NULL THEN
+        RAISE EXCEPTION 'Missing relation forge_kernel.artifact_tx_proofs';
+    END IF;
+    IF EXISTS (
+        SELECT FROM pg_catalog.pg_class c
+         WHERE c.oid = 'forge_kernel.artifact_tx_proofs'::regclass
+           AND c.relowner <> 'forge_agent_owner'::regrole
+    ) OR pg_catalog.has_table_privilege(
+        'public',
+        'forge_kernel.artifact_tx_proofs',
+        'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+    ) THEN
+        RAISE EXCEPTION 'Unexpected owner or PUBLIC privilege on forge_kernel.artifact_tx_proofs';
+    END IF;
+    FOREACH runtime_writer IN ARRAY ARRAY[
+        'forge_agent',
+        'forge_coding_worker',
+        'forge_coding_reconciler',
+        'forge_gpu_worker',
+        'forge_event_relay',
+        'forge_pg_proxy',
+        'muse_proxy_writer',
+        'forge_workspace_supervisor'
+    ] LOOP
+        IF pg_catalog.has_table_privilege(
+            runtime_writer,
+            'forge_kernel.artifact_tx_proofs',
+            'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'
+        ) THEN
+            RAISE EXCEPTION 'Unexpected runtime privilege on forge_kernel.artifact_tx_proofs for role %', runtime_writer;
+        END IF;
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT FROM pg_catalog.pg_trigger t
+         WHERE t.tgrelid = 'forge_kernel.artifacts'::regclass
+           AND t.tgname = 'artifacts_record_insert_proof'
+           AND NOT t.tgisinternal
+    ) THEN
+        RAISE EXCEPTION 'Missing BEFORE INSERT trigger artifacts_record_insert_proof on forge_kernel.artifacts';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT FROM pg_catalog.pg_policies
+         WHERE schemaname = 'forge_kernel'
+           AND tablename = 'sub_events'
+           AND policyname = 'sub_events_artifact_entitlement'
+           AND permissive = 'RESTRICTIVE'
+           AND cmd = 'INSERT'
+           AND with_check LIKE '%_sub_event_artifact_entitled%'
+    ) THEN
+        RAISE EXCEPTION 'Missing or incomplete restrictive INSERT policy sub_events_artifact_entitlement on forge_kernel.sub_events';
+    END IF;
 END;
 $verify$;
