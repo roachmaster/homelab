@@ -5,6 +5,7 @@
 {{- $roles := dict "pg-proxy" (dict "job" (printf "forge-proxy-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" (printf "forge-ci-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-ci" "binary" "forge-ci-service") "event-relay" (dict "job" (printf "forge-relay-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-event-relay")
     "proxy-bootstrap" (dict "job" (printf "forge-boot-build-%s" .Values.sourceCommit) "package" "forge-k8s" "binary" "forge-proxy-bootstrap")
     "workspace-control" (dict "job" (printf "forge-control-build-%s" .Values.sourceCommit) "package" "forge-host" "binary" "forge-workspace-control")
+    "github-observer" (dict "job" (printf "forge-github-observer-build-%s" (default "" .Values.sourceCommit)) "package" "forge-host" "binary" "forge-github-observer")
     "pod-gc" (dict "job" (printf "forge-pod-gc-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-pod-gc")
     "host-firewall" (dict "job" (printf "forge-host-firewall-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-host-firewall") -}}
 {{- $layout := default "single" .Values.workspaceLayout -}}
@@ -64,7 +65,7 @@ spec:
           {{- if $peers }}
           workingDir: {{ printf "%s/source" $active | quote }}
           {{- end }}
-          args: ["build", "--manifest-path", {{ $manifest | quote }}, "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}{{ if eq .Values.role "event-relay" }}, "--features", "jetstream"{{ else if eq .Values.role "workspace-control" }}, "--no-default-features", "--features", "host"{{ end }}]
+          args: ["build", "--manifest-path", {{ $manifest | quote }}, "--locked", "--offline", "--release", "-p", {{ $role.package | quote }}, "--bin", {{ $role.binary | quote }}{{ if eq .Values.role "event-relay" }}, "--features", "jetstream"{{ else if or (eq .Values.role "workspace-control") (eq .Values.role "github-observer") }}, "--no-default-features", "--features", "host"{{ end }}]
           env:
             - {name: CARGO_HOME, value: {{ ternary (printf "%s/scratch/cargo-home" $active) "/out/cargo" $peers | quote }}}
             - {name: CARGO_TARGET_DIR, value: {{ ternary (printf "%s/scratch/target" $active) "/out/target" $peers | quote }}}

@@ -18,7 +18,8 @@ spec:
         request.namespace == 'cicd' && has(object.spec.volumes) && object.spec.volumes.exists(v,
         (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace') ||
         (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence' && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly)))
+        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence' && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly)) ||
+        (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer'))
   variables:
     - name: writer
       expression: has(object.metadata.labels) && 'forge.thedevex.com/workspace-agent' in object.metadata.labels
@@ -43,7 +44,8 @@ spec:
           has(r.controller) && r.controller && r.kind == 'Job' && r.apiVersion == 'batch/v1' &&
           r.name == object.metadata.labels['forge.thedevex.com/coverage-run'] && r.uid == object.metadata.labels['batch.kubernetes.io/controller-uid']) &&
         !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence')) &&
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer')) &&
         {{ include "forge-runtime.cacheMounts" $ | replace "SPEC" "object.spec" | replace "RUN" "object.metadata.labels['forge.thedevex.com/coverage-run']" | indent 8 | trim }})
       message: Existing coverage Jobs may only write their isolated cache or login home.
     - expression: "!has(object.spec.ephemeralContainers) || size(object.spec.ephemeralContainers) == 0"
@@ -79,6 +81,7 @@ spec:
         !object.spec.volumes.exists(v,
           (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer') ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-workspace$') &&
             v.persistentVolumeClaim.claimName != 'forge-{{ $agent }}-proxy-smoke-workspace')) &&
         object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
@@ -98,7 +101,8 @@ spec:
         has(object.metadata.ownerReferences) && object.metadata.ownerReferences.exists(r,has(r.controller) && r.controller && r.kind == 'ReplicaSet' &&
         r.apiVersion == 'apps/v1' && r.name.startsWith('forge-{{ $agent }}-proxy-smoke-')) &&
         !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence')) &&
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.secret) && v.secret.secretName == 'forge-workspace-git-writer')) &&
         object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace').all(v,
           object.spec.containers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
             (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name || (has(m.readOnly) && m.readOnly)))) &&
