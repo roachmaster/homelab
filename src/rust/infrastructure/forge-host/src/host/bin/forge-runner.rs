@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use forge_host::runner_http::{
     configured_listener, load_artifact_fetch_token, load_drive_packet_token,
-    load_github_observer_credentials, load_release_publish_token, load_service_stager_token,
-    load_task_control_token, load_task_submit_token, load_token, load_work_config,
-    serve_with_scoped_credentials, GitHubObserverIngress, ReleaseArtifactFetchIngress,
-    ReleasePublisher, ServiceStagerIngress, Services,
+    load_github_ingress_credentials, load_github_observer_credentials, load_release_publish_token,
+    load_service_stager_token, load_task_control_token, load_task_submit_token, load_token,
+    load_work_config, serve_with_scoped_credentials, GitHubObserverIngress,
+    ReleaseArtifactFetchIngress, ReleasePublisher, ServiceStagerIngress, Services,
 };
 use forge_postgres::runner_composition::{
     create_drive_packet_service, create_usage_service, create_work_service, runner_pg_config,
@@ -149,6 +149,21 @@ fn main() {
     let github_obs_tok = github_observer_creds
         .as_ref()
         .map(|(obs_tok, _)| obs_tok.clone());
+    let github_ingress_creds = load_github_ingress_credentials(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let github_ing_tok = github_ingress_creds
+        .as_ref()
+        .map(|(ing_tok, _)| ing_tok.clone());
     let service_stager_token = load_service_stager_token(
         &environ,
         &[
@@ -158,6 +173,7 @@ fn main() {
             drive_packet_token.as_deref().map(String::as_str),
             release_publish_token.as_deref(),
             github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
         ],
     )
     .unwrap_or_else(|error| fail(&error));
@@ -170,22 +186,33 @@ fn main() {
             drive_packet_token.as_deref().map(String::as_str),
             release_publish_token.as_deref(),
             github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
             service_stager_token.as_deref(),
         ],
     )
     .unwrap_or_else(|error| fail(&error));
-    let github_observer = github_observer_creds.map(|(obs_token, hmac_secret)| {
+    let mut github_callers = Vec::new();
+    if let Some(obs) = github_observer_creds {
+        github_callers.push(obs);
+    }
+    if let Some(ing) = github_ingress_creds {
+        github_callers.push(ing);
+    }
+    let github_observer = if github_callers.is_empty() {
+        None
+    } else {
         let projects = std::collections::BTreeSet::from(["homelab".to_string()]);
         let repos = std::collections::BTreeSet::from(["roachmaster/homelab".to_string()]);
-        GitHubObserverIngress::for_postgres(
-            workspace.clone(),
-            projects,
-            repos,
-            obs_token,
-            hmac_secret,
+        Some(
+            GitHubObserverIngress::for_postgres_callers(
+                workspace.clone(),
+                projects,
+                repos,
+                github_callers,
+            )
+            .unwrap_or_else(|error| fail(&error)),
         )
-        .unwrap_or_else(|error| fail(&error))
-    });
+    };
     let service_stager = service_stager_token
         .map(|credential| ServiceStagerIngress::for_postgres(workspace.clone(), credential));
     let global_release_root = environ

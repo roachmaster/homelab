@@ -1,5 +1,10 @@
 image: localhost/forge-base:latest
 role: github-observer
+# The role binary is selected from the owned release PVC (/owned/latest),
+# staged by forge-service-stager from the published release manifest.
+release:
+  sourceRef: "refs/heads/main"
+  owned: true
 observer:
   repository: "roachmaster/homelab"
   projectAlias: "homelab"

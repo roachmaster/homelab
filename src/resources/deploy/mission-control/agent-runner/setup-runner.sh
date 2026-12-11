@@ -41,30 +41,38 @@ secrets=/etc/homelab-forge/agent-runner
 install -d -m 0700 -o root -g root "$secrets"
 ensure_disjoint_token() {
     local target="$1"
-    local peer="${2:-}"
+    shift
+    local peers=("$@")
     if [[ ! -e "$target" ]]; then
-        local temporary
+        local temporary peer
         temporary=$(mktemp "$secrets/.token.XXXXXXXX")
         trap 'rm -f -- "$temporary"' RETURN
         openssl rand -hex 32 > "$temporary"
-        if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$temporary" "$peer"; then
-            openssl rand -hex 32 > "$temporary"
-        fi
+        for peer in "${peers[@]}"; do
+            if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$temporary" "$peer"; then
+                openssl rand -hex 32 > "$temporary"
+            fi
+        done
         # Concurrent provisioners may only install the first token.
         ln -- "$temporary" "$target" || [[ -s "$target" ]]
         rm -f -- "$temporary"
         trap - RETURN
     fi
     [[ ! -L "$target" && -s "$target" ]] || die "Invalid credential $target."
-    if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$target" "$peer"; then
-        die "Credential $target must be disjoint from $peer."
-    fi
+    local peer
+    for peer in "${peers[@]}"; do
+        if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$target" "$peer"; then
+            die "Credential $target must be disjoint from $peer."
+        fi
+    done
 }
 
 ensure_disjoint_token "$secrets/token"
 ensure_disjoint_token "$secrets/drive-packet.token" "$secrets/token"
-ensure_disjoint_token "$secrets/github-observer.token" "$secrets/token"
+ensure_disjoint_token "$secrets/github-observer.token" "$secrets/token" "$secrets/drive-packet.token"
 ensure_disjoint_token "$secrets/github-observer.hmac" "$secrets/github-observer.token"
+ensure_disjoint_token "$secrets/github-ingress.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token"
+ensure_disjoint_token "$secrets/github-ingress.hmac" "$secrets/github-ingress.token" "$secrets/github-observer.hmac"
 
 runner_cfg_dir=/etc/homelab-forge/agent-runner-config
 install -d -m 0750 -o root -g forge_agent "$runner_cfg_dir"

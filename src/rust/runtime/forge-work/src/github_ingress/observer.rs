@@ -4,7 +4,7 @@
 //! strictly through `POST /forge/v1/dispatch`.
 
 use super::hmac::{
-    compute_hmac_sha256_header, verify_hmac_sha256_header, MAX_GITHUB_INGEST_BYTES,
+    compute_hmac_sha256_header, verify_webhook_hmac_sha256_header, MAX_GITHUB_INGEST_BYTES,
     SIGNATURE_HEADER,
 };
 use super::types::{
@@ -184,8 +184,9 @@ where
     }
 
     /// Optional private-tunnel webhook translator: verifies GitHub's HMAC-SHA256
-    /// (`X-Hub-Signature-256`), `X-GitHub-Delivery` UUID, 16 KiB body cap, and
-    /// watched ref before forwarding through `POST /forge/v1/dispatch`.
+    /// (`X-Hub-Signature-256`) over up to 256 KiB, `X-GitHub-Delivery` UUID,
+    /// branch-deletion no-ops, and watched ref before forwarding through
+    /// `POST /forge/v1/dispatch`.
     pub fn translate_and_emit_webhook(
         &mut self,
         webhook_secret: &[u8],
@@ -194,7 +195,7 @@ where
         delivery_id: Option<&str>,
         event_type: Option<&str>,
     ) -> Result<bool, GitHubIngestError> {
-        verify_hmac_sha256_header(webhook_secret, raw_body, signature_header)?;
+        verify_webhook_hmac_sha256_header(webhook_secret, raw_body, signature_header)?;
         let delivery = delivery_id
             .filter(|id| Uuid::parse_str(id).is_ok())
             .ok_or_else(|| {
@@ -203,11 +204,8 @@ where
         if event_type != Some("push") {
             return Ok(false);
         }
-        let payload = crate::strict_json::parse_strict(
-            std::str::from_utf8(raw_body)
-                .map_err(|_| GitHubIngestError::invalid("non-UTF-8 webhook payload"))?,
-        )
-        .map_err(|_| GitHubIngestError::invalid("malformed JSON webhook payload"))?;
+        let payload = forge_ci_common::strict_json::strict_parse(raw_body)
+            .map_err(|_| GitHubIngestError::invalid("malformed JSON webhook payload"))?;
 
         let repo = payload
             .pointer("/repository/full_name")
@@ -227,6 +225,11 @@ where
         if !WATCHED_REFS.contains(&ref_name) {
             return Ok(false);
         }
+        let deleted = match payload.get("deleted") {
+            None => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => return Err(GitHubIngestError::invalid("deleted must be boolean")),
+        };
         let before_oid = payload
             .get("before")
             .and_then(Value::as_str)
@@ -235,8 +238,17 @@ where
         let after_oid = payload
             .get("after")
             .and_then(Value::as_str)
-            .filter(|s| valid_non_zero_oid(s))
-            .ok_or_else(|| GitHubIngestError::invalid("invalid or zero after OID"))?;
+            .filter(|s| valid_oid(s))
+            .ok_or_else(|| GitHubIngestError::invalid("invalid after OID"))?;
+        let after_is_zero = !valid_non_zero_oid(after_oid);
+        if deleted && !after_is_zero {
+            return Err(GitHubIngestError::invalid(
+                "deleted push event carried a non-zero after OID",
+            ));
+        }
+        if deleted || after_is_zero {
+            return Ok(false);
+        }
 
         let request_id = format!("gh-wh-{delivery}");
         self.emit_front_door(
@@ -321,14 +333,14 @@ where
     }
 }
 
-fn valid_oid(value: &str) -> bool {
+pub(super) fn valid_oid(value: &str) -> bool {
     value.len() == 40
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn valid_non_zero_oid(value: &str) -> bool {
+pub(super) fn valid_non_zero_oid(value: &str) -> bool {
     valid_oid(value) && !value.bytes().all(|b| b == b'0')
 }
 

@@ -37,7 +37,9 @@ const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 mod github_ingest;
 mod release_publish;
 mod release_staging;
-pub use github_ingest::{load_github_observer_credentials, GitHubObserverIngress};
+pub use github_ingest::{
+    load_github_ingress_credentials, load_github_observer_credentials, GitHubObserverIngress,
+};
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
 pub use release_staging::{
     load_artifact_fetch_token, load_service_stager_token, GlobalReleaseDirReader,

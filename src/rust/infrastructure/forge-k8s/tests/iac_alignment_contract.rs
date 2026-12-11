@@ -103,6 +103,7 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
         "forge-pg-proxy.yaml",
         "forge-ci.yaml",
         "forge-github-observer.yaml",
+        "forge-github-ingress.yaml",
         "forge-cargo-target-gc.yaml",
         "forge-pod-gc.yaml",
         "forge-image-gc.yaml",
@@ -191,6 +192,12 @@ fn helm_renders_tag_identified_mission_control_declarations_and_rejects_foreign_
             "cicd",
             "forge-runtime",
             "forge-github-observer.yaml",
+        ),
+        (
+            "forge-github-ingress",
+            "cicd",
+            "forge-runtime",
+            "forge-github-ingress.yaml",
         ),
         (
             "forge-codex-workbench",

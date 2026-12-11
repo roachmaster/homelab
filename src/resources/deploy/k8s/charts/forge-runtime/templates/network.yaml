@@ -1,4 +1,4 @@
-{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "github-observer") }}
+{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "github-observer" "github-ingress") }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -9,7 +9,18 @@ spec:
       app.kubernetes.io/name: {{ .Release.Name | quote }}
       forge.thedevex.com/role: {{ .Values.role | quote }}
   policyTypes: [Ingress, Egress]
+  {{- if eq .Values.role "github-ingress" }}
+  ingress:
+    {{- range $cidr := .Values.ingress.connectorCidrs }}
+    - from:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: {{ int $.Values.ingress.listenPort }}}
+    {{- end }}
+  {{- else }}
   ingress: []
+  {{- end }}
   {{- if eq .Values.role "event-relay" }}
   egress:
     - to:
@@ -53,6 +64,25 @@ spec:
             cidr: {{ $cidr | quote }}
       ports:
         - {protocol: TCP, port: {{ int $.Values.observer.dispatchPort }}}
+    {{- end }}
+  {{- else if eq .Values.role "github-ingress" }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- range $cidr := .Values.ingress.runnerCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: {{ int $.Values.ingress.dispatchPort }}}
     {{- end }}
   {{- else }}
   egress: []

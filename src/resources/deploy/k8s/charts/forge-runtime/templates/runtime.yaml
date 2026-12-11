@@ -22,6 +22,7 @@
 {{- $agent := eq .Values.role "source-agent" -}}
 {{- $relay := eq .Values.role "event-relay" -}}
 {{- $observer := eq .Values.role "github-observer" -}}
+{{- $ingress := eq .Values.role "github-ingress" -}}
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- $ownedBoot := and (not .Values.preview) $artifact.owned -}}
@@ -38,8 +39,8 @@
 {{- end -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
-{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "github-observer" 10083) .Values.role) -}}
-{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081 "github-observer" 10083) .Values.role) -}}
+{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
+{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -96,6 +97,18 @@ data:
       "max_retained_logs":{{ int64 .Values.ci.logging.maxRetainedLogs }},
       "token_file":"/opt/forge/private/operator.token"
     }
+  {{- else if $ingress }}
+  config.json: |
+    {
+      "bind_addr":{{ printf "0.0.0.0:%d" (int .Values.ingress.listenPort) | quote }},
+      "dispatch_base_url":{{ .Values.ingress.dispatchBaseUrl | quote }},
+      "repositories":{ {{ .Values.ingress.repository | quote }}:{{ .Values.ingress.projectAlias | quote }} },
+      "webhook_hmac_file":"/opt/forge/private/github-webhook.hmac",
+      "dispatch_token_file":"/opt/forge/private/github-ingress.token",
+      "dispatch_hmac_file":"/opt/forge/private/github-ingress.hmac",
+      "replay_capacity":{{ int (default 4096 .Values.ingress.replayCapacity) }},
+      "dispatch_timeout_secs":{{ int (default 10 .Values.ingress.dispatchTimeoutSecs) }}
+    }
   {{- else if and (not $relay) (not $observer) }}
   config.json: |
     {
@@ -114,7 +127,7 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
-  {{- if or $portal $endpoint $relay $observer $ownedBoot }}
+  {{- if or $portal $endpoint $relay $observer $ownedBoot $ingress }}
   strategy:
     type: Recreate
   {{- end }}
@@ -204,7 +217,7 @@ spec:
             {{- if $artifact.claim }}
             - name: release
               mountPath: /source/forge-role
-              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer") .Values.role) | quote }}
+              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress") .Values.role) | quote }}
               readOnly: true
             {{- else }}
             - {name: release, mountPath: /source/forge-role, readOnly: true}
@@ -254,6 +267,20 @@ spec:
             capabilities: {drop: [ALL]}
           volumeMounts:
             - {name: observer-credentials, mountPath: /input, readOnly: true}
+            - {name: private, mountPath: /opt/forge/private}
+        {{- else if $ingress }}
+        - name: prepare-ingress-credentials
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install"]
+          args: ["-m", "0600", "-t", "/opt/forge/private", "/declaration/config.json", "/input/github-webhook.hmac", "/input/github-ingress.token", "/input/github-ingress.hmac"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: declaration, mountPath: /declaration, readOnly: true}
+            - {name: ingress-credentials, mountPath: /input, readOnly: true}
             - {name: private, mountPath: /opt/forge/private}
         {{- else if not (or $endpoint $relay) }}
         - name: prepare-role-configuration
@@ -331,7 +358,11 @@ spec:
             exec:
               command: {{ required "missing readiness command for the Forge role" (get (.Files.Get "files/role-readiness.yaml" | fromYaml) .Values.role) | toJson }}
             periodSeconds: 5
-          {{- if or $ci $endpoint $relay $observer }}
+          {{- if $ingress }}
+          ports:
+            - {name: webhook, containerPort: {{ int .Values.ingress.listenPort }}, protocol: TCP}
+          {{- end }}
+          {{- if or $ci $endpoint $relay $observer $ingress }}
           resources:
             requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
             limits: {cpu: 500m, memory: {{ ternary "256Mi" "128Mi" $mcp }}, ephemeral-storage: 128Mi}
@@ -373,6 +404,8 @@ spec:
             {{- if .Values.observer.githubTokenSecret }}
             - {name: github-token, mountPath: /run/forge-github-token, readOnly: true}
             {{- end }}
+            {{- else if $ingress }}
+            - {name: private, mountPath: /opt/forge/private, readOnly: true}
             {{- else }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             {{- if not $ci }}
@@ -545,6 +578,19 @@ spec:
             items:
               - {key: token, path: token}
         {{- end }}
+        {{- else if $ingress }}
+        - name: private
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: ingress-credentials
+          secret:
+            secretName: {{ include "forge-runtime.operatorSecret" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: github-webhook.hmac, path: github-webhook.hmac}
+              - {key: github-ingress.token, path: github-ingress.token}
+              - {key: github-ingress.hmac, path: github-ingress.hmac}
         {{- else }}
         - name: private
           emptyDir:
@@ -598,4 +644,23 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
+{{- if $ingress }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ .Release.Name | quote }}
+    forge.thedevex.com/role: {{ .Values.role | quote }}
+  ports:
+    - name: webhook
+      port: {{ int .Values.ingress.listenPort }}
+      targetPort: webhook
+      protocol: TCP
+{{- end }}
 {{- end }}

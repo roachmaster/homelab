@@ -1,0 +1,24 @@
+image: localhost/forge-base:latest
+role: github-ingress
+# The role binary is selected from the owned release PVC (/owned/latest),
+# staged by forge-service-stager from the published release manifest.
+release:
+  sourceRef: "refs/heads/main"
+  owned: true
+ingress:
+  listenPort: 18084
+  repository: "roachmaster/homelab"
+  projectAlias: "homelab"
+  dispatchBaseUrl: "http://192.168.4.162:18083"
+  dispatchPort: 18083
+  replayCapacity: 4096
+  dispatchTimeoutSecs: 10
+  # Edge-only Secret mounted strictly on forge-github-ingress alone:
+  # provisions github-webhook.hmac, github-ingress.token, and github-ingress.hmac.
+  credentialsSecret: forge-github-ingress-credentials
+  # Explicit /32 CIDR of the Cloudflare Tunnel connector reaching the Service.
+  connectorCidrs:
+    - 192.168.4.162/32
+  # Explicit /32 endpoint CIDR for the Mission Control runner front door.
+  runnerCidrs:
+    - 192.168.4.162/32
