@@ -235,7 +235,7 @@ BEGIN
             ),
             'main', p_main,
             'lease', p_lease,
-            'repair', NULL,
+            'repair', NULL::jsonb,
             'publish', jsonb_build_object(
                 'receipt_id', r.receipt_id,
                 'target_ref', r.target_ref,

@@ -12,13 +12,18 @@ use super::{
 };
 use forge_postgres::{PgConfig, PgKernelStore};
 use forge_work::github_ingress::{
-    self, dispatch_via_bridge, github_ingress_bridge, GitHubIngestContext,
+    self, dispatch_via_bridge, github_ingress_bridge, GitHubIngestBridge, GitHubIngestContext,
     GitHubIngestDispatchPort, GitHubIngestService, MAX_GITHUB_INGEST_BYTES, SIGNATURE_HEADER,
 };
 use forge_work::kernel::VisibilityBoundary;
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+
+thread_local! {
+    static GITHUB_INGEST_BRIDGE: GitHubIngestBridge =
+        github_ingress_bridge().expect("static git.github.event.ingest@1 route registration");
+}
 
 pub struct GitHubObserverIngress {
     service: Arc<dyn GitHubIngestDispatchPort>,
@@ -32,6 +37,10 @@ impl GitHubObserverIngress {
         token: String,
         hmac_secret: Vec<u8>,
     ) -> Self {
+        // Validate and freeze the static route table on construction as well as
+        // caching it per worker thread (forge_core::bridge::Bridge is !Send).
+        let _ =
+            github_ingress_bridge().expect("static git.github.event.ingest@1 route registration");
         Self {
             service,
             token,
@@ -133,12 +142,10 @@ pub(super) fn dispatch_registered(
         Ok(input) => input,
         Err(err) => return github_ingress::failed(Some(correlation), &err),
     };
-    let bridge = match github_ingress_bridge() {
-        Ok(bridge) => bridge,
-        Err(err) => return github_ingress::failed(Some(correlation), &err),
-    };
     let context = GitHubIngestContext::new(Arc::clone(&ingress.service), true, true);
-    match dispatch_via_bridge(&bridge, &destination, correlation, input, &context) {
+    let outcome = GITHUB_INGEST_BRIDGE
+        .with(|bridge| dispatch_via_bridge(bridge, &destination, correlation, input, &context));
+    match outcome {
         Ok(accepted) => github_ingress::accepted_response(&accepted),
         Err(err) => github_ingress::failed(Some(correlation), &err),
     }

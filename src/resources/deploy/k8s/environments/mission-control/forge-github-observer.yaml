@@ -9,7 +9,7 @@ observer:
   repository: "roachmaster/homelab"
   projectAlias: "homelab"
   githubApiUrl: "https://api.github.com"
-  dispatchBaseUrl: "http://127.0.0.1:18083"
+  dispatchBaseUrl: "http://192.168.4.162:18083"
   dispatchPort: 18083
   pollIntervalSecs: 15
   # The chart provisions github-observer.token and github-observer.hmac in this Secret.
@@ -20,4 +20,4 @@ observer:
     - 192.30.252.0/22
   # Explicit /32 endpoint CIDR for the Mission Control runner front door.
   runnerCidrs:
-    - 192.168.4.10/32
+    - 192.168.4.162/32

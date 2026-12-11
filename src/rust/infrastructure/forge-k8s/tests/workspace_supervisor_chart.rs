@@ -675,6 +675,7 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
         ("FORGE_ROLE", "github-observer"),
         ("FORGE_GITHUB_REPOSITORY", "roachmaster/homelab"),
         ("FORGE_PROJECT_ALIAS", "homelab"),
+        ("FORGE_DISPATCH_BASE_URL", "http://192.168.4.162:18083"),
         ("FORGE_OBSERVER_TOKEN_FILE", "/opt/forge/private/github-observer.token"),
         ("FORGE_OBSERVER_HMAC_FILE", "/opt/forge/private/github-observer.hmac"),
         ("FORGE_OBSERVER_READY_FILE", "/run/forge-observer-state/ready"),
@@ -697,7 +698,7 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
     assert_eq!(egress.len(), 4);
     assert_eq!(egress[1]["to"][0]["ipBlock"]["cidr"], "140.82.112.0/20");
     assert_eq!(egress[2]["to"][0]["ipBlock"]["cidr"], "192.30.252.0/22");
-    assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.168.4.10/32");
+    assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
     assert_eq!(egress[3]["ports"][0]["port"], 18083);
 
     // 4. Reject overly broad or private observer.githubCidrs at render time.

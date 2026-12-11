@@ -327,6 +327,27 @@ CREATE POLICY artifacts_boundary_select ON forge_kernel.artifacts
         OR forge_kernel._artifact_same_tx_proof(artifacts.sha256)
     );
 \endif
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=88 AND name='workspace_publish_authority') AS has_workspace_publish_authority
+\gset
+\if :has_workspace_publish_authority
+REVOKE ALL ON TABLE forge_kernel.workspace_publish_receipts FROM PUBLIC;
+REVOKE ALL ON FUNCTION forge_agent.record_verified_publish_receipt(text, text, text, uuid, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_agent.record_verified_publish_receipt(text, text, text, uuid, text, text)
+    TO forge_agent, forge_coding_reconciler;
+REVOKE ALL ON FUNCTION forge_agent.admit_workspace_job(text, text, text, uuid, uuid, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_agent.admit_workspace_job(text, text, text, uuid, uuid, text, text) TO forge_agent;
+REVOKE ALL ON FUNCTION forge_workspace_supervisor_api.verified_publish_receipt(uuid, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_workspace_supervisor_api.verified_publish_receipt(uuid, uuid, uuid)
+    TO forge_workspace_supervisor;
+REVOKE ALL ON FUNCTION forge_workspace_supervisor_api.record_published(uuid, uuid, uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_workspace_supervisor_api.record_published(uuid, uuid, uuid, jsonb)
+    TO forge_workspace_supervisor;
+GRANT USAGE ON SCHEMA forge_kernel TO forge_workspace_supervisor;
+GRANT SELECT, INSERT, UPDATE ON forge_kernel.orchestrations TO forge_workspace_supervisor;
+GRANT SELECT, INSERT ON forge_kernel.sub_events, forge_kernel.outbox TO forge_workspace_supervisor;
+GRANT USAGE, SELECT ON SEQUENCE forge_kernel.outbox_outbox_seq_seq TO forge_workspace_supervisor;
+GRANT EXECUTE ON FUNCTION forge_kernel._sub_event_artifact_entitled(text) TO forge_workspace_supervisor;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in
