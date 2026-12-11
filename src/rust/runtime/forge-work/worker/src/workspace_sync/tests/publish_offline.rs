@@ -103,16 +103,27 @@ impl BareRemoteFixture {
         git.run_bytes(&seed, &["commit", "-m", "initial main"])
             .unwrap();
         let main_oid = git_text(&git, &seed, &["rev-parse", "HEAD"]);
-        git.run_bytes(&seed, &["push", remote.to_str().unwrap(), "HEAD:refs/heads/main"])
-            .unwrap();
         git.run_bytes(
             &seed,
-            &["push", remote.to_str().unwrap(), "HEAD:refs/heads/feature/agy"],
+            &["push", remote.to_str().unwrap(), "HEAD:refs/heads/main"],
         )
         .unwrap();
         git.run_bytes(
             &seed,
-            &["push", remote.to_str().unwrap(), "HEAD:refs/heads/feature/codex"],
+            &[
+                "push",
+                remote.to_str().unwrap(),
+                "HEAD:refs/heads/feature/agy",
+            ],
+        )
+        .unwrap();
+        git.run_bytes(
+            &seed,
+            &[
+                "push",
+                remote.to_str().unwrap(),
+                "HEAD:refs/heads/feature/codex",
+            ],
         )
         .unwrap();
 

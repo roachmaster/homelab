@@ -26,7 +26,8 @@ pub fn record_branch_published_in_tx(
                 && committed.event.sub_event_id == sub_event_id
                 && committed.head.overview["repository"].as_str()
                     == Some(input.repository.as_str())
-                && committed.head.overview["ref_name"].as_str() == Some(input.ref_name.as_str())
+                && committed.head.overview["ref_name"].as_str()
+                    == Some(input.ref_name.as_str())
                 && committed.head.overview["after_oid"].as_str()
                     == Some(input.after_oid.as_str()) =>
         {
@@ -128,8 +129,11 @@ mod tests {
     #[test]
     fn pg_kernel_store_and_outbox_commit_and_drain_branch_published_in_one_transaction() {
         let tx = Arc::new(ScriptedTx::new());
-        let store =
-            PgKernelStore::with_transactions("mission-control", VisibilityBoundary::Internal, tx.clone());
+        let store = PgKernelStore::with_transactions(
+            "mission-control",
+            VisibilityBoundary::Internal,
+            tx.clone(),
+        );
         let before = "1".repeat(40);
         let after = "2".repeat(40);
 
@@ -167,9 +171,15 @@ mod tests {
         {
             let sqls = tx.sqls.lock().unwrap();
             assert!(sqls[0].contains("set_config('forge.kernel_owner'"));
-            assert!(sqls.iter().any(|s| s.contains("INSERT INTO forge_kernel.orchestrations")));
-            assert!(sqls.iter().any(|s| s.contains("INSERT INTO forge_kernel.sub_events")));
-            assert!(sqls.iter().any(|s| s.contains("INSERT INTO forge_kernel.outbox")));
+            assert!(sqls
+                .iter()
+                .any(|s| s.contains("INSERT INTO forge_kernel.orchestrations")));
+            assert!(sqls
+                .iter()
+                .any(|s| s.contains("INSERT INTO forge_kernel.sub_events")));
+            assert!(sqls
+                .iter()
+                .any(|s| s.contains("INSERT INTO forge_kernel.outbox")));
         }
 
         // Now verify PgKernelOutbox reserves, decodes, confirms, and prunes `branch.published`.

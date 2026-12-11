@@ -5,8 +5,8 @@
 #![cfg(feature = "test-support")]
 
 use forge_core::io_client::IoClient;
-use forge_postgres::record_branch_published_pg;
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
+use forge_postgres::record_branch_published_pg;
 use forge_postgres::{PgConfig, PgKernelOutbox, PgKernelStore};
 use forge_work::branch_publish::{
     BranchPublishRecordInput, SOURCE_GITHUB_OBSERVER, SOURCE_WORKSPACE_PUBLISH,

@@ -86,24 +86,37 @@ fn hmac_verification_rejects_unsigned_malformed_wrong_secret_and_oversized_bodie
     // Unsigned
     assert!(matches!(
         verify_hmac_sha256_header(secret, body, None),
-        Err(GitHubIngestError::Rejected { status: 403, code: "invalid_signature", .. })
+        Err(GitHubIngestError::Rejected {
+            status: 403,
+            code: "invalid_signature",
+            ..
+        })
     ));
     // Wrong HMAC
     let wrong = compute_hmac_sha256_header(b"other-secret", body).unwrap();
     assert!(matches!(
         verify_hmac_sha256_header(secret, body, Some(&wrong)),
-        Err(GitHubIngestError::Rejected { status: 403, code: "invalid_signature", .. })
+        Err(GitHubIngestError::Rejected {
+            status: 403,
+            code: "invalid_signature",
+            ..
+        })
     ));
     // Oversized (> 16 KiB)
     let huge = vec![b'a'; MAX_GITHUB_INGEST_BYTES + 1];
     assert!(matches!(
         verify_hmac_sha256_header(secret, &huge, Some(&valid)),
-        Err(GitHubIngestError::Rejected { status: 413, code: "payload_too_large", .. })
+        Err(GitHubIngestError::Rejected {
+            status: 413,
+            code: "payload_too_large",
+            ..
+        })
     ));
 }
 
 #[test]
-fn observer_etag_polling_respects_304_emits_hmac_signed_front_door_and_deduplicates_with_internal_publish() {
+fn observer_etag_polling_respects_304_emits_hmac_signed_front_door_and_deduplicates_with_internal_publish(
+) {
     let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
     let service = Arc::new(
         GitHubIngestService::with_clock(
@@ -204,7 +217,9 @@ fn observer_etag_polling_respects_304_emits_hmac_signed_front_door_and_deduplica
     };
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|r| r.stream_name == GUARDIAN_STREAM));
-    assert!(rows.iter().all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+    assert!(rows
+        .iter()
+        .all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
 }
 
 #[test]

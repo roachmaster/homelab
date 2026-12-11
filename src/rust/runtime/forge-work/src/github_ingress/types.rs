@@ -64,10 +64,7 @@ impl GitHubEventIngestInput {
             return Err(GitHubIngestError::invalid("invalid project_alias"));
         }
         if let Some(etag) = &self.etag {
-            if etag.is_empty()
-                || etag.len() > 256
-                || etag.bytes().any(|b| b.is_ascii_control())
-            {
+            if etag.is_empty() || etag.len() > 256 || etag.bytes().any(|b| b.is_ascii_control()) {
                 return Err(GitHubIngestError::invalid("invalid etag"));
             }
         }

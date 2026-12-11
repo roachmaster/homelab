@@ -84,8 +84,8 @@ impl IoClient for UreqGitHubApiClient {
             .limit(1024 * 1024)
             .read_to_vec()
             .map_err(|e| format!("failed reading github refs body: {e}"))?;
-        let parsed: Value = serde_json::from_slice(&body)
-            .map_err(|e| format!("invalid github refs JSON: {e}"))?;
+        let parsed: Value =
+            serde_json::from_slice(&body).map_err(|e| format!("invalid github refs JSON: {e}"))?;
         let items = parsed
             .as_array()
             .ok_or_else(|| "expected JSON array from github refs API".to_owned())?;

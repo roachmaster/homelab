@@ -718,7 +718,10 @@ impl<'a> WorkspaceCheckout<'a> {
         self.validate_snapshot(receipt)?;
         gate.execute(receipt.clone())
             .map_err(CheckoutError::Operational)?;
-        let lease = format!("--force-with-lease={allowed_ref}:{}", receipt.fetched_feature);
+        let lease = format!(
+            "--force-with-lease={allowed_ref}:{}",
+            receipt.fetched_feature
+        );
         let refspec = format!("{}:{allowed_ref}", receipt.candidate);
         if let Err(err) = self.git(&[
             "push",

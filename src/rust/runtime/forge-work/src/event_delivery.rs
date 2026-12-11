@@ -76,9 +76,14 @@ impl BranchPublishedEvent {
             || !hex40(&self.before_oid)
             || !hex40(&self.after_oid)
             || self.after_oid.bytes().all(|b| b == b'0')
-            || !matches!(self.source.as_str(), "workspace_publish" | "github_observer")
+            || !matches!(
+                self.source.as_str(),
+                "workspace_publish" | "github_observer"
+            )
         {
-            return Err(DeliveryError::InvalidEvent("invalid branch published event"));
+            return Err(DeliveryError::InvalidEvent(
+                "invalid branch published event",
+            ));
         }
         match self.ref_name.as_str() {
             "refs/heads/feature/agy"

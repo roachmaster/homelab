@@ -14,9 +14,7 @@ use forge_clients::{
 use forge_core::{io_client::IoClient, task::Task};
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::{
-    branch_publish::{
-        record_branch_published, BranchPublishRecordInput, SOURCE_WORKSPACE_PUBLISH,
-    },
+    branch_publish::{record_branch_published, BranchPublishRecordInput, SOURCE_WORKSPACE_PUBLISH},
     event_delivery::{
         BranchPublishedEvent, DeliveryError, DeliveryEvent, DeliveryKind, OutboxRelay,
         PublishReceipt, GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_STREAM,

@@ -172,7 +172,8 @@ fn load_github_observer_credentials_enforces_paired_secret_and_no_token_collisio
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("forge-gh-obs-cred-{nanos}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("forge-gh-obs-cred-{nanos}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut env = HashMap::new();
     env.insert("CREDENTIALS_DIRECTORY".into(), dir.display().to_string());
@@ -193,7 +194,11 @@ fn load_github_observer_credentials_enforces_paired_secret_and_no_token_collisio
     assert!(load_github_observer_credentials(&env, &[Some(OPERATOR_TOKEN)]).is_err());
 
     // Valid distinct token + HMAC -> Ok(Some)
-    std::fs::write(dir.join("github-observer.token"), format!("{OBSERVER_TOKEN}\n")).unwrap();
+    std::fs::write(
+        dir.join("github-observer.token"),
+        format!("{OBSERVER_TOKEN}\n"),
+    )
+    .unwrap();
     let loaded = load_github_observer_credentials(&env, &[Some(OPERATOR_TOKEN)])
         .unwrap()
         .unwrap();
@@ -247,7 +252,12 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
         );
     });
 
-    let body = sample_ingest_body("req-gh-1", "refs/heads/main", &"1".repeat(40), &"2".repeat(40));
+    let body = sample_ingest_body(
+        "req-gh-1",
+        "refs/heads/main",
+        &"1".repeat(40),
+        &"2".repeat(40),
+    );
     let raw_bytes = body.to_string().into_bytes();
     let good_sig = compute_hmac_sha256_header(OBSERVER_HMAC, &raw_bytes).unwrap();
     let wrong_sig = compute_hmac_sha256_header(b"wrong-hmac-secret-key-99", &raw_bytes).unwrap();
@@ -342,8 +352,7 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
     assert_eq!(s_var, 400);
 
     // Zero kernel outbox rows should have been written by any rejected request!
-    let relay_session =
-        forge_work::kernel::KernelOutboxAdapter::new(store.clone()).relay_session();
+    let relay_session = forge_work::kernel::KernelOutboxAdapter::new(store.clone()).relay_session();
     let KernelStoreResponse::OutboxReserved(empty) = store
         .execute(KernelStoreRequest::ReserveOutbox {
             relay_session,
@@ -432,7 +441,9 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
     };
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|r| r.stream_name == GUARDIAN_STREAM));
-    assert!(rows.iter().all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+    assert!(rows
+        .iter()
+        .all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
 
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();

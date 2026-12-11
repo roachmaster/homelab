@@ -287,10 +287,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         set_string.insert("crate".into(), assigned_crate.into());
         set_string.insert("image".into(), "localhost/forge-base:latest".into());
         set_string.insert("assignment".into(), "offline contract check".into());
-        set_string.insert(
-            format!("endpoints.{}", host.replace('.', "\\.")),
-            ip.into(),
-        );
+        set_string.insert(format!("endpoints.{}", host.replace('.', "\\.")), ip.into());
         let cov_out = render
             .run(HelmTemplateInput {
                 release: release.into(),

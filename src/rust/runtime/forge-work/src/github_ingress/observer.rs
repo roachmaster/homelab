@@ -157,7 +157,8 @@ where
             if should_emit {
                 let before_oid = previous.unwrap_or_else(|| "0".repeat(40));
                 let delivery_id = format!("etag-{}-{}", sanitize_ref(&ref_name), &after_oid[..12]);
-                let request_id = format!("gh-etag-{}-{}", sanitize_ref(&ref_name), &after_oid[..12]);
+                let request_id =
+                    format!("gh-etag-{}-{}", sanitize_ref(&ref_name), &after_oid[..12]);
                 self.emit_front_door(
                     &request_id,
                     &delivery_id,
@@ -247,7 +248,8 @@ where
             GitHubEventSource::TunnelWebhook,
             None,
         )?;
-        self.observed.insert(ref_name.to_owned(), after_oid.to_owned());
+        self.observed
+            .insert(ref_name.to_owned(), after_oid.to_owned());
         Ok(true)
     }
 
@@ -331,7 +333,5 @@ fn valid_non_zero_oid(value: &str) -> bool {
 }
 
 fn sanitize_ref(ref_name: &str) -> String {
-    ref_name
-        .trim_start_matches("refs/heads/")
-        .replace('/', "-")
+    ref_name.trim_start_matches("refs/heads/").replace('/', "-")
 }

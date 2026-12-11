@@ -124,7 +124,7 @@ fn main() {
 
     // Background services: start the workflow coordinator thread, then report ready.
     let workspace = runner_pg_config("mission-control").unwrap_or_else(|e| fail(&e));
-    let release_publisher = load_release_publish_token(
+    let release_publish_token = load_release_publish_token(
         &environ,
         &[
             Some(token.as_str()),
@@ -133,8 +133,7 @@ fn main() {
             drive_packet_token.as_deref().map(String::as_str),
         ],
     )
-    .unwrap_or_else(|error| fail(&error))
-    .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
+    .unwrap_or_else(|error| fail(&error));
     let github_observer = load_github_observer_credentials(
         &environ,
         &[
@@ -142,6 +141,7 @@ fn main() {
             task_submit_token.as_deref().map(String::as_str),
             control_token.as_deref().map(String::as_str),
             drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
         ],
     )
     .unwrap_or_else(|error| fail(&error))
@@ -157,6 +157,8 @@ fn main() {
         )
         .unwrap_or_else(|error| fail(&error))
     });
+    let release_publisher = release_publish_token
+        .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
     let ready = Arc::new(AtomicBool::new(true));
     let mut background: Vec<std::thread::JoinHandle<()>> = Vec::new();
     if !api_only {

@@ -24,10 +24,9 @@ pub const SOURCE_GITHUB_OBSERVER: &str = "github_observer";
 
 const BRANCH_PUBLISH_NAMESPACE: Uuid = Uuid::from_u128(0x3f8c2a19_6e44_4b81_a92c_57d10e4a8f12);
 
-pub type KernelStorePort =
-    dyn IoClient<Request = KernelStoreRequest, Response = KernelStoreResponse, Error = KernelError>
-        + Send
-        + Sync;
+pub type KernelStorePort = dyn IoClient<Request = KernelStoreRequest, Response = KernelStoreResponse, Error = KernelError>
+    + Send
+    + Sync;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BranchPublishRecordInput {
@@ -167,7 +166,11 @@ pub fn build_branch_published_request(
             idempotency_key,
             causation_ids: Vec::new(),
             artifact_sha256: None,
-            title: format!("Branch published {} @ {}", input.ref_name, &input.after_oid[..8]),
+            title: format!(
+                "Branch published {} @ {}",
+                input.ref_name,
+                &input.after_oid[..8]
+            ),
             base_revision: Some(input.after_oid.clone()),
             metadata,
         },

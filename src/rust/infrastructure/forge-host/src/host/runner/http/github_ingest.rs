@@ -47,13 +47,9 @@ impl GitHubObserverIngress {
         hmac_secret: Vec<u8>,
     ) -> Result<Self, String> {
         let store = PgKernelStore::new(config.clone(), VisibilityBoundary::Internal);
-        let service = GitHubIngestService::new(
-            config.owner,
-            allowed_projects,
-            allowed_repositories,
-            store,
-        )
-        .map_err(|e| e.to_string())?;
+        let service =
+            GitHubIngestService::new(config.owner, allowed_projects, allowed_repositories, store)
+                .map_err(|e| e.to_string())?;
         Ok(Self::with_service(Arc::new(service), token, hmac_secret))
     }
 }
@@ -104,11 +100,7 @@ pub(super) fn dispatch(
         return (404, json!({"error": "not_found"}), None);
     }
     if request.method != "POST" {
-        return (
-            405,
-            json!({"error": "method_not_allowed"}),
-            Some("POST"),
-        );
+        return (405, json!({"error": "method_not_allowed"}), Some("POST"));
     }
     if dispatch_destination(&request.headers).as_deref() != Ok(GITHUB_EVENT_INGEST_DESTINATION)
         || !request.body_headers_ok

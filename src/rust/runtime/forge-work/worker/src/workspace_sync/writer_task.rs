@@ -338,3 +338,7 @@ fn classify(result: Result<WriterMessage, CheckoutError>) -> Result<WriterMessag
 #[cfg(test)]
 #[path = "tests/writer_task.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/publish_offline.rs"]
+mod publish_offline;
