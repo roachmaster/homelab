@@ -104,7 +104,39 @@ install_auth_files() {
     fi
 }
 
+check_consolidated() {
+    # Consolidated topology (2026-12-09): forge_agent lives in the in-cluster
+    # postgres16-0 pod, whose hostPath socket at /var/run/postgresql is the
+    # runner's path (runner_pg_config, peer auth as OS user forge_agent via
+    # the mission_control ident map). The host postgresql@16-main unit is
+    # masked and retired; verify the live consolidated path instead.
+    pg_isready -q -h /var/run/postgresql -p 5432 ||
+        fail 'Consolidated Postgres socket /var/run/postgresql is not ready.'
+    # schema_migrations is owned by forge_agent_owner and is not readable by
+    # the forge_agent role, so prove the consolidated head (>= 0087)
+    # structurally through pg_catalog: the kernel sub_events table (0083) and
+    # the branch guardian ledger tables (0087) must all exist.
+    local objects
+    objects="$(runuser -u forge_agent -- psql -X -w -h /var/run/postgresql -p 5432 -d forge_agent -Atc \
+        "SELECT count(*) FROM pg_tables WHERE (schemaname, tablename) IN (('forge_kernel', 'sub_events'), ('forge_agent', 'branch_anchors'), ('forge_agent', 'branch_defects'))" 2>/dev/null)" ||
+        fail 'forge_agent peer-auth check over /var/run/postgresql failed.'
+    [[ "$objects" == 3 ]] ||
+        fail "Consolidated schema objects missing (found $objects of 3); expected the >= 0087 head."
+    runuser -u forge_agent -- psql -X -w -h /var/run/postgresql -p 5432 -d forge_agent -Atc \
+        "SELECT count(*) FROM forge_kernel.sub_events" >/dev/null 2>&1 ||
+        fail 'forge_kernel schema is not reachable as forge_agent.'
+    local proxy_ready
+    proxy_ready="$(k3s kubectl -n database get deployment forge-pg-proxy -o jsonpath='{.status.readyReplicas}' 2>/dev/null)"
+    [[ "$proxy_ready" == 1 ]] ||
+        fail 'forge-pg-proxy is not ready in the database namespace.'
+}
+
 check_cluster() {
+    if ! systemctl is-active --quiet "$cluster_unit" &&
+        [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+        check_consolidated
+        return
+    fi
     systemctl is-enabled --quiet postgresql.service
     systemctl is-active --quiet "$cluster_unit"
     pg_lsclusters --no-header 16 main

@@ -1,7 +1,7 @@
 [Unit]
 Description=Forge agent event runner
-Requires=postgresql@16-main.service
-After=postgresql@16-main.service
+Requires=k3s.service
+After=k3s.service
 
 [Service]
 User=forge_agent

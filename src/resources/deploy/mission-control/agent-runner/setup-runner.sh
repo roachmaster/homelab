@@ -69,11 +69,25 @@ install -d -m 0750 -o root -g forge_agent "$runner_cfg_dir"
 if [[ ! -f "$runner_cfg_dir/work.json" && -f /etc/homelab-forge/coding-worker/work.json ]]; then
     install -m 0640 -o root -g forge_agent /etc/homelab-forge/coding-worker/work.json "$runner_cfg_dir/work.json"
 fi
+if [[ ! -f "$runner_cfg_dir/work.json" ]]; then
+    # Consolidated topology: no legacy coding-worker config exists to copy,
+    # so seed the runner work config from the tracked WorkApiConfig template
+    # (strict schema; project/profile policy only, no DSN field - the runner
+    # reaches Postgres through runner_pg_config's /var/run/postgresql socket).
+    install -m 0640 -o root -g forge_agent "$directory/work-config.example.json" "$runner_cfg_dir/work.json"
+fi
 if [[ ! -e "$secrets/runner.env" && -f "$runner_cfg_dir/work.json" ]]; then
     printf 'FORGE_RUNNER_WORK_CONFIG=%s\n' "$runner_cfg_dir/work.json" > "$secrets/runner.env"
     chmod 0600 "$secrets/runner.env"
 fi
 install -m 0644 -o root -g root "$directory/forge-agent-runner-dispatch.service" "/etc/systemd/system/$unit"
+# Archive any legacy drop-ins (the Nov-16 Python runner's ExecStart overrides
+# and admission hold) outside the live drop-in directory so they cannot leak
+# into the native unit; the renamed directory is not a systemd drop-in path.
+dropin_dir="/etc/systemd/system/$unit.d"
+if [[ -d "$dropin_dir" ]] && [[ -n "$(ls -A "$dropin_dir")" ]]; then
+    mv "$dropin_dir" "/etc/systemd/system/$unit.d.legacy-$(date -u +%Y%m%dT%H%M%SZ)"
+fi
 systemctl daemon-reload
 start=$(systemctl show -p ExecStart --value "$unit")
 [[ $start == "{ path=$selected/bin/forge-runner ;"* ]] || die 'A service override selects a different runner.'
