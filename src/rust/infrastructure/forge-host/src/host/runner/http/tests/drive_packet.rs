@@ -146,6 +146,7 @@ fn canonical_dispatch_admits_drive_packet_token_enforces_scope_and_commits_kerne
         workspace,
         work: None,
         usage: None,
+        release_publisher: None,
         drive_packets: Some(Arc::new(drive_svc)),
     });
 

@@ -193,6 +193,7 @@ fn runner_http_serves_health_auth_failures_and_dispatch_over_loopback() {
         },
         work: None,
         usage: None,
+        release_publisher: None,
         drive_packets: None,
     });
 

@@ -33,7 +33,11 @@ const MAX_SLOTS: usize = 24;
 const DISPATCH_PATH: &str = "/v1/dispatch";
 const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 
+mod release_publish;
+pub use release_publish::{load_release_publish_token, ReleasePublisher};
+
 pub struct Services {
+    pub release_publisher: Option<ReleasePublisher>,
     pub workspace: forge_postgres::PgConfig,
     pub work: Option<Arc<WorkApiService>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
@@ -519,6 +523,14 @@ fn handle_connection(
     // Auth first, for every path (runner.py's handle_request).
     let authorization = header_values(&request.headers, "Authorization");
     let dispatch_path = matches!(request.path.as_str(), DISPATCH_PATH | CANONICAL_DISPATCH);
+    if header_values(&request.headers, "Forge-Destination")
+        .contains(&forge_work::release_publication::DESTINATION)
+    {
+        let (status, body) = release_publish::dispatch(services, &request, &authorization);
+        respond(&mut stream, status, &body);
+        return;
+    }
+
     let authorized = if dispatch_path {
         authorization.len() == 1 && constant_time_eq(authorization[0], &format!("Bearer {token}"))
     } else {

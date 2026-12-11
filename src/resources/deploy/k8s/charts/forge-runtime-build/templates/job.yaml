@@ -1,3 +1,4 @@
+{{- if ne .Values.role "release-publisher" -}}
 {{- if ne .Release.Namespace "cicd" -}}
 {{- fail "the local Forge runtime builder must run in cicd" -}}
 {{- end -}}
@@ -86,3 +87,4 @@ spec:
           hostPath: {path: {{ required "specify the local source archive directory" .Values.sourcePath | quote }}, type: Directory}
         - name: output
           hostPath: {path: {{ required "specify the local build output directory" .Values.outputPath | quote }}, type: Directory}
+{{- end }}
