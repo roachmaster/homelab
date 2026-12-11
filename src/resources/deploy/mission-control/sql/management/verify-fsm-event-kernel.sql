@@ -145,8 +145,23 @@ BEGIN
            AND qual LIKE '%orchestrations%'
            AND qual LIKE '%forge.kernel_owner%'
            AND qual LIKE '%forge.kernel_boundary%'
+           AND qual LIKE '%_artifact_same_tx_proof%'
     ) THEN
         RAISE EXCEPTION 'Missing or incomplete boundary-enforcing policy artifacts_boundary_select on forge_kernel.artifacts';
+    END IF;
+
+    IF pg_catalog.to_regprocedure('forge_kernel._artifact_same_tx_proof(text)') IS NULL
+       OR NOT pg_catalog.has_function_privilege(
+            'forge_agent',
+            'forge_kernel._artifact_same_tx_proof(text)',
+            'EXECUTE'
+       )
+       OR pg_catalog.has_function_privilege(
+            'public',
+            'forge_kernel._artifact_same_tx_proof(text)',
+            'EXECUTE'
+       ) THEN
+        RAISE EXCEPTION 'Missing same-transaction artifact proof helper or its EXECUTE grant';
     END IF;
 
     IF NOT EXISTS (

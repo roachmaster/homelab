@@ -259,6 +259,73 @@ REVOKE ALL ON FUNCTION forge_kernel._record_artifact_insert_proof() FROM PUBLIC;
 REVOKE ALL ON FUNCTION forge_kernel._sub_event_artifact_entitled(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION forge_kernel._sub_event_artifact_entitled(text)
     TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+-- PostgreSQL applies artifacts_boundary_select to the new row of
+-- INSERT ... ON CONFLICT DO NOTHING (the conflict check), even when no
+-- existing row is present. Migration 0085's SELECT policy is true only
+-- after a sub_event links the sha256, which cannot exist until this
+-- insert commits, so every content-addressed artifact insert was
+-- 42501. The 0086 BEFORE INSERT trigger already records a same-transaction
+-- proof; honor that proof here without widening post-commit visibility.
+CREATE OR REPLACE FUNCTION forge_kernel._artifact_same_tx_proof(p_sha256 text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ VOLATILE
+ SECURITY DEFINER
+ SET search_path = pg_catalog, pg_temp
+AS $fn$
+DECLARE
+    v_owner text;
+    v_boundary text;
+    v_xid xid8;
+BEGIN
+    IF p_sha256 IS NULL THEN
+        RETURN false;
+    END IF;
+    v_owner := pg_catalog.current_setting('forge.kernel_owner', true);
+    v_boundary := pg_catalog.current_setting('forge.kernel_boundary', true);
+    v_xid := pg_catalog.pg_current_xact_id_if_assigned();
+    IF v_xid IS NULL
+       OR v_owner IS NULL
+       OR pg_catalog.btrim(v_owner) = ''
+       OR v_boundary IS NULL
+       OR v_boundary NOT IN ('internal', 'external') THEN
+        RETURN false;
+    END IF;
+    RETURN EXISTS (
+        SELECT 1
+          FROM forge_kernel.artifact_tx_proofs p
+         WHERE p.xact_id = v_xid
+           AND p.owner_id = v_owner
+           AND p.visibility_boundary = v_boundary
+           AND p.sha256 = p_sha256
+    );
+END;
+$fn$;
+ALTER FUNCTION forge_kernel._artifact_same_tx_proof(text) OWNER TO forge_agent_owner;
+REVOKE ALL ON FUNCTION forge_kernel._artifact_same_tx_proof(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_kernel._artifact_same_tx_proof(text)
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy;
+DROP POLICY IF EXISTS artifacts_boundary_select ON forge_kernel.artifacts;
+CREATE POLICY artifacts_boundary_select ON forge_kernel.artifacts
+    FOR SELECT
+    USING (
+        EXISTS (
+            SELECT 1
+              FROM forge_kernel.sub_events se
+              JOIN forge_kernel.orchestrations o
+                ON o.correlation_id = se.correlation_id
+             WHERE se.artifact_sha256 = artifacts.sha256
+               AND o.owner_id = pg_catalog.current_setting('forge.kernel_owner', true)
+               AND (
+                   pg_catalog.current_setting('forge.kernel_boundary', true) = 'internal'
+                   OR (
+                       pg_catalog.current_setting('forge.kernel_boundary', true) = 'external'
+                       AND o.visibility_boundary = 'external'
+                   )
+               )
+        )
+        OR forge_kernel._artifact_same_tx_proof(artifacts.sha256)
+    );
 \endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
