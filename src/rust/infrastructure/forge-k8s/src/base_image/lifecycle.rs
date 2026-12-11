@@ -109,8 +109,26 @@ pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(
 
 pub(crate) fn containerfile(base: &str, image: &str, workdir: &str) -> Result<String, K8sError> {
     validate_image(base, image, workdir)?;
+    // The rust image's default toolchain is the pinned one. wasm32 and rustfmt
+    // are added to that toolchain; apt adds the release publisher's host tools.
     Ok(format!(
-        "FROM {base}\nLABEL org.opencontainers.image.title=\"Forge base\"\nWORKDIR {workdir}\nRUN [\"apt-get\", \"update\"]\nRUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\"]\nRUN [\"apt-get\", \"clean\"]\nWORKDIR /tmp\nRUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]\nRUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nRUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nRUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]\nRUN [\"rm\", \"-f\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]\nWORKDIR {workdir}\n"
+        "\
+FROM {base}
+LABEL org.opencontainers.image.title=\"Forge base\"
+WORKDIR {workdir}
+RUN [\"apt-get\", \"update\"]
+RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\", \"binutils\", \"bubblewrap\", \"nats-server\"]
+RUN [\"apt-get\", \"clean\"]
+RUN [\"rustup\", \"target\", \"add\", \"wasm32-unknown-unknown\"]
+RUN [\"rustup\", \"component\", \"add\", \"rustfmt\"]
+WORKDIR /tmp
+RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]
+RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]
+RUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]
+RUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]
+RUN [\"rm\", \"-f\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]
+WORKDIR {workdir}
+"
     ))
 }
 
@@ -434,8 +452,31 @@ mod tests {
         assert!(rendered.starts_with(&format!("FROM {}\n", image.from)));
         assert!(rendered.contains("WORKDIR /workspace\n"));
         assert!(rendered.contains(
-            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\"]"
+            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\", \"binutils\", \"bubblewrap\", \"nats-server\"]"
         ));
+        assert!(
+            rendered.contains("RUN [\"rustup\", \"target\", \"add\", \"wasm32-unknown-unknown\"]")
+        );
+        assert!(rendered.contains("RUN [\"rustup\", \"component\", \"add\", \"rustfmt\"]"));
+        let declaration = include_str!(
+            "../../../../../resources/deploy/k8s/environments/mission-control/forge-base.yaml"
+        );
+        for probe in [
+            "\"node\", \"--version\"",
+            "\"helm\", \"version\"",
+            "\"nft\", \"--version\"",
+            "wasm32-unknown-unknown",
+            "\"rustfmt\", \"--version\"",
+            "\"readelf\", \"--version\"",
+            "\"nm\", \"--version\"",
+            "\"bwrap\", \"--version\"",
+            "\"nats-server\", \"--version\"",
+        ] {
+            assert!(
+                declaration.contains(probe),
+                "forge-base smoke missing {probe}"
+            );
+        }
         assert!(rendered.contains(
             "RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]"
         ));

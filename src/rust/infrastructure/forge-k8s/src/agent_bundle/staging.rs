@@ -202,7 +202,19 @@ impl AgentBundle {
                 }
             }
         }
-        for exe in ["forge-agent-proxy", "forge-workspace-job", &self.agent] {
+        let companion = (self.agent == "codex").then(|| {
+            super::manifest::CODEX_COMPANION
+                .strip_prefix("bin/")
+                .expect("codex companion lives in bin/")
+        });
+        for exe in [
+            "forge-agent-proxy",
+            "forge-workspace-job",
+            self.agent.as_str(),
+        ]
+        .into_iter()
+        .chain(companion)
+        {
             let path = root.join("bin").join(exe);
             if self.fs.execute(FsRequest::FindExecutable(
                 path.to_string_lossy().into_owned(),

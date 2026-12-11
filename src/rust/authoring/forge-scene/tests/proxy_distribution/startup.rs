@@ -39,7 +39,12 @@ impl World {
                 && fs::canonicalize(self.selection.join("current")).map_err(err)? == bundle.root,
             "pod command did not execute the selected local version",
         )?;
-        for name in ["codex", "forge-workspace-job", "forge-agent-proxy"] {
+        for name in [
+            "codex",
+            "codex-code-mode-host",
+            "forge-workspace-job",
+            "forge-agent-proxy",
+        ] {
             let bytes = fs::read(bundle.root.join("bin").join(name)).map_err(err)?;
             ensure(
                 std::str::from_utf8(&bytes).map_err(err)?.lines().nth(1)

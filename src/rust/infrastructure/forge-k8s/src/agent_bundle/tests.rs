@@ -205,3 +205,51 @@ fn writer_uses_the_verified_running_version_and_preserves_it_when_the_pvc_change
     assert!(f.bundle().stage_writer(&private).is_err());
     assert_eq!(fs::read(&binary).unwrap(), b"forge-workspace-job-v1");
 }
+
+#[test]
+fn codex_staging_rejects_a_client_without_the_matched_companion() {
+    assert_eq!(super::manifest::CODEX_PAIR_VERSION, "0.175.0");
+    assert_eq!(super::manifest::CODEX_COMPANION, "bin/codex-code-mode-host");
+    let digest = "a".repeat(64);
+    let entry = |path: &str| json!({"path": path, "sha256": digest});
+    let client_only = json!({
+        "version": "0.175.0",
+        "agent": "codex",
+        "files": [
+            entry("bin/forge-agent-proxy"),
+            entry("bin/forge-workspace-job"),
+            entry("bin/codex"),
+        ]
+    });
+    assert!(
+        super::manifest::Manifest::parse(client_only.to_string().as_bytes(), "codex").is_err(),
+        "a client-only codex bundle must fail staging"
+    );
+    let paired = json!({
+        "version": "0.175.0",
+        "agent": "codex",
+        "files": [
+            entry("bin/forge-agent-proxy"),
+            entry("bin/forge-workspace-job"),
+            entry("bin/codex"),
+            entry("bin/codex-code-mode-host"),
+        ]
+    });
+    assert!(super::manifest::Manifest::parse(paired.to_string().as_bytes(), "codex").is_ok());
+    let agy = json!({
+        "version": "v1",
+        "agent": "agy",
+        "files": [
+            entry("bin/forge-agent-proxy"),
+            entry("bin/forge-workspace-job"),
+            entry("bin/agy"),
+        ]
+    });
+    assert!(super::manifest::Manifest::parse(agy.to_string().as_bytes(), "agy").is_ok());
+
+    let f = Fixture::new();
+    f.install("v1");
+    fs::remove_file(f.global.join("v1/codex/bin/codex-code-mode-host")).unwrap();
+    f.promote("v1");
+    assert!(f.bundle().refresh().is_err());
+}

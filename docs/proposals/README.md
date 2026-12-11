@@ -30,7 +30,6 @@ Every file in this section:
 - [forge-worker-ownership.md](forge-worker-ownership.md)
 - [muse-intake-rejected.md](muse-intake-rejected.md)
 - [muse-intake-storage.md](muse-intake-storage.md)
-- [postgres-queue-split.md](postgres-queue-split.md)
 - [remote-ide-proposal.pdf](remote-ide-proposal.pdf)
 - [remote-ide.md](remote-ide.md)
 <!-- catalog:end -->

@@ -10,6 +10,7 @@ Group=forge_agent
 ExecStart=/opt/homelab-forge/event-current/bin/forge-runner
 Environment=FORGE_RELEASE_GLOBAL_ROOT=/var/lib/forge-release/global-release
 Environment=FORGE_RELEASE_WEB_ROOT=/var/lib/forge-release/global-release-web
+Environment=FORGE_RELEASE_GLOBAL_ROOT=/global-release
 EnvironmentFile=-/etc/homelab-forge/agent-runner/runner.env
 LoadCredential=runner.token:/etc/homelab-forge/agent-runner/token
 LoadCredential=drive-packet.token:/etc/homelab-forge/agent-runner/drive-packet.token
@@ -18,6 +19,9 @@ LoadCredential=github-observer.token:/etc/homelab-forge/agent-runner/github-obse
 LoadCredential=github-observer.hmac:/etc/homelab-forge/agent-runner/github-observer.hmac
 LoadCredential=github-ingress.token:/etc/homelab-forge/agent-runner/github-ingress.token
 LoadCredential=github-ingress.hmac:/etc/homelab-forge/agent-runner/github-ingress.hmac
+LoadCredential=release-publish.token:/etc/homelab-forge/agent-runner/release-publish.token
+LoadCredential=service-stager.token:/etc/homelab-forge/agent-runner/service-stager.token
+LoadCredential=mac-node-artifact-fetch.token:/etc/homelab-forge/agent-runner/mac-node-artifact-fetch.token
 # The selected cohort uses direct PostgreSQL at schema 54 and later.
 Restart=on-failure
 RestartSec=2
