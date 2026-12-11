@@ -13,18 +13,21 @@ pub mod routes;
 pub enum BranchGuardianConfig {
     Main,
     Rc,
+    Release,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerificationOrder {
     MainEmbeddedE2e,
     RcExternalBrowserE2e,
+    ProvenanceReceipt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RewindMode {
     TreeExactRevertCommit,
     CompareAndSwapReset,
+    FastForwardReceiptOnly,
 }
 
 impl BranchGuardianConfig {
@@ -32,6 +35,7 @@ impl BranchGuardianConfig {
         match self {
             Self::Main => RewindMode::TreeExactRevertCommit,
             Self::Rc => RewindMode::CompareAndSwapReset,
+            Self::Release => RewindMode::FastForwardReceiptOnly,
         }
     }
 
@@ -39,6 +43,7 @@ impl BranchGuardianConfig {
         match self {
             Self::Main => "refs/heads/main",
             Self::Rc => "refs/heads/rc",
+            Self::Release => "refs/heads/release",
         }
     }
 
@@ -46,6 +51,7 @@ impl BranchGuardianConfig {
         match self {
             Self::Main => VerificationOrder::MainEmbeddedE2e,
             Self::Rc => VerificationOrder::RcExternalBrowserE2e,
+            Self::Release => VerificationOrder::ProvenanceReceipt,
         }
     }
 }
@@ -58,6 +64,17 @@ pub struct BranchPublished {
     pub after_oid: String,
 }
 
+/// A `forge.guardian.main.excise` notice: the rc guardian's half of the
+/// coordinated rollback, consumed by the main guardian.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExciseNotice {
+    pub defect_id: uuid::Uuid,
+    pub culprit_oid: String,
+    pub rc_healthy_oid: String,
+    pub rc_healthy_tree_sha: String,
+    pub author_agent: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Revision {
     pub oid: String,
@@ -68,6 +85,14 @@ pub struct Revision {
 pub struct Turn {
     pub id: uuid::Uuid,
     pub healthy: Revision,
+    /// The agent whose work is under evaluation. For a feature turn this is
+    /// the branch author; for an rc turn it is the author recorded by the
+    /// main settlement that produced the candidate (`unclaimed` when the
+    /// ledger has no author for it).
+    pub author: String,
+    /// Release turns only: the settled rc candidate revision a qualifying
+    /// H_rc receipt exists for, supplied by the store at claim time.
+    pub qualified: Option<Revision>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,12 +117,23 @@ pub enum GitRequest {
         head: Revision,
         healthy_tree: String,
     },
+    CompareAndSwapReset {
+        expected: Revision,
+        healthy: Revision,
+    },
+    MergeTreeRevert {
+        head: Revision,
+        culprit_oid: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitResponse {
     Staged(Staged),
     Observed(Revision),
+    /// Result of an in-memory merge-tree revert: the resulting tree when the
+    /// revert applied cleanly, `None` when it conflicted.
+    MergeTree { tree: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +163,18 @@ pub enum Decision {
         restored: Revision,
         failure: GateFailure,
     },
+    Excised {
+        restored: Revision,
+    },
+    Refused {
+        reason: RefusalReason,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalReason {
+    NoQualifyingReceipt,
+    ReceiptMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,7 +194,7 @@ pub enum StoreRequest {
         turn: Turn,
         event: BranchPublished,
         decision: Decision,
-        notification: Option<Notification>,
+        notifications: Vec<Notification>,
     },
 }
 
@@ -200,14 +248,82 @@ impl<'a> BranchGuardian<'a> {
     }
 
     pub fn evaluate(&self, event: BranchPublished) -> Result<Decision, GuardianError> {
-        if self.config != BranchGuardianConfig::Main {
-            return Err(GuardianError::Unsupported);
+        if self.config == BranchGuardianConfig::Release {
+            return self.evaluate_release(event);
         }
-        let author = event.ref_name.strip_prefix("refs/heads/feature/");
-        let Some(author @ ("agy" | "codex" | "grok" | "muse")) = author else {
-            return Err(GuardianError::InvalidEvent);
+        let feature_author = match self.config {
+            BranchGuardianConfig::Main => {
+                let author = event.ref_name.strip_prefix("refs/heads/feature/");
+                let Some(author @ ("agy" | "codex" | "grok" | "muse")) = author else {
+                    return Err(GuardianError::InvalidEvent);
+                };
+                Some(author.to_owned())
+            }
+            BranchGuardianConfig::Rc => {
+                if event.ref_name != "refs/heads/main" {
+                    return Err(GuardianError::InvalidEvent);
+                }
+                None
+            }
+            BranchGuardianConfig::Release => unreachable!(),
         };
         if event.repository != self.repository
+            || !valid_oid(&event.before_oid)
+            || !valid_oid(&event.after_oid)
+            || event.after_oid == "0000000000000000000000000000000000000000"
+        {
+            return Err(GuardianError::InvalidEvent);
+        }
+        let StoreResponse::Claimed(turn) = self.dispatch(StoreRequest::Claim {
+            config: self.config,
+            event: event.clone(),
+        })?
+        else {
+            return Err(GuardianError::Contract);
+        };
+        let author = match feature_author {
+            Some(author) => author,
+            None => {
+                if !matches!(
+                    turn.author.as_str(),
+                    "agy" | "codex" | "grok" | "muse" | "unclaimed"
+                ) {
+                    return Err(GuardianError::Contract);
+                }
+                turn.author.clone()
+            }
+        };
+        let GitResponse::Staged(staged) = self.git.execute(GitRequest::FetchAndStage {
+            config: self.config,
+            event: event.clone(),
+            healthy: turn.healthy.clone(),
+        })?
+        else {
+            return Err(GuardianError::Contract);
+        };
+        if turn.id.is_nil()
+            || staged.source_oid != event.after_oid
+            || [&staged.head, &staged.candidate, &turn.healthy]
+                .iter()
+                .any(|revision| !valid_oid(&revision.oid) || !valid_oid(&revision.tree))
+        {
+            return Err(GuardianError::Contract);
+        }
+        let (decision, notifications) = self.decide(&turn, staged, &author, &event)?;
+        self.settle(turn, event, decision.clone(), notifications)?;
+        Ok(decision)
+    }
+
+    /// Release promotion: no suite runs at this tier. The promoter advances
+    /// `refs/heads/release` only when the store's claim carries a qualifying
+    /// H_rc receipt for exactly the staged rc candidate, and emits
+    /// `forge.releases.ready` only after the fast-forward lands.
+    pub fn evaluate_release(&self, event: BranchPublished) -> Result<Decision, GuardianError> {
+        if self.config != BranchGuardianConfig::Release {
+            return Err(GuardianError::Unsupported);
+        }
+        if event.ref_name != "refs/heads/rc"
+            || event.repository != self.repository
             || !valid_oid(&event.before_oid)
             || !valid_oid(&event.after_oid)
             || event.after_oid == "0000000000000000000000000000000000000000"
@@ -237,17 +353,184 @@ impl<'a> BranchGuardian<'a> {
         {
             return Err(GuardianError::Contract);
         }
-        let (decision, notification) = self.decide(&turn, staged, author, &event)?;
+        let Some(qualified) = &turn.qualified else {
+            let decision = Decision::Refused {
+                reason: RefusalReason::NoQualifyingReceipt,
+            };
+            self.settle(turn, event, decision.clone(), Vec::new())?;
+            return Ok(decision);
+        };
+        if *qualified != staged.candidate {
+            let decision = Decision::Refused {
+                reason: RefusalReason::ReceiptMismatch,
+            };
+            self.settle(turn, event, decision.clone(), Vec::new())?;
+            return Ok(decision);
+        }
+        let observed = self.observe(GitRequest::Promote {
+            expected: staged.head,
+            candidate: staged.candidate.clone(),
+        })?;
+        if observed != staged.candidate {
+            return Err(GuardianError::Contract);
+        }
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "candidate_oid": observed.oid,
+            "candidate_tree_sha": observed.tree,
+            "receipt_turn_id": turn.id.to_string(),
+        }))
+        .map_err(|_| GuardianError::Contract)?;
+        let decision = Decision::Promoted(observed);
+        self.settle(
+            turn,
+            event,
+            decision.clone(),
+            vec![Notification {
+                stream: "FORGE_RELEASES",
+                subject: "forge.releases.ready".to_owned(),
+                payload,
+            }],
+        )?;
+        Ok(decision)
+    }
+
+    /// Coordinated rollback, main side: consume a `forge.guardian.main.excise`
+    /// notice after an rc failure and remove the culprit commit from main.
+    /// Tip case restores the rc-healthy tree directly; the post-commit case
+    /// first tries an in-memory merge-tree revert verified at Order 2 and
+    /// falls back to the rc-healthy tree atop the current head.
+    pub fn evaluate_excise(&self, excise: ExciseNotice) -> Result<Decision, GuardianError> {
+        if self.config != BranchGuardianConfig::Main {
+            return Err(GuardianError::Unsupported);
+        }
+        if excise.defect_id.is_nil()
+            || !valid_oid(&excise.culprit_oid)
+            || !valid_oid(&excise.rc_healthy_oid)
+            || !valid_oid(&excise.rc_healthy_tree_sha)
+            || !matches!(
+                excise.author_agent.as_str(),
+                "agy" | "codex" | "grok" | "muse" | "unclaimed"
+            )
+        {
+            return Err(GuardianError::InvalidEvent);
+        }
+        let event = BranchPublished {
+            repository: self.repository.to_owned(),
+            ref_name: "refs/heads/main".to_owned(),
+            before_oid: excise.rc_healthy_oid.clone(),
+            after_oid: excise.culprit_oid.clone(),
+        };
+        let StoreResponse::Claimed(turn) = self.dispatch(StoreRequest::Claim {
+            config: self.config,
+            event: event.clone(),
+        })?
+        else {
+            return Err(GuardianError::Contract);
+        };
+        let GitResponse::Staged(staged) = self.git.execute(GitRequest::FetchAndStage {
+            config: self.config,
+            event: event.clone(),
+            healthy: turn.healthy.clone(),
+        })?
+        else {
+            return Err(GuardianError::Contract);
+        };
+        if turn.id.is_nil()
+            || staged.source_oid != excise.culprit_oid
+            || [&staged.head, &staged.candidate, &turn.healthy]
+                .iter()
+                .any(|revision| !valid_oid(&revision.oid) || !valid_oid(&revision.tree))
+        {
+            return Err(GuardianError::Contract);
+        }
+        let restored = if staged.head.oid == excise.culprit_oid {
+            self.restore_tree(&staged.head, &excise.rc_healthy_tree_sha)?
+        } else {
+            match self.git.execute(GitRequest::MergeTreeRevert {
+                head: staged.head.clone(),
+                culprit_oid: excise.culprit_oid.clone(),
+            })? {
+                GitResponse::MergeTree { tree: Some(tree) } => {
+                    let candidate = self.restore_tree(&staged.head, &tree)?;
+                    let verified = Verify {
+                        candidate: candidate.clone(),
+                        order: VerificationOrder::MainEmbeddedE2e,
+                    };
+                    let receipt = self.suites.execute(verified.clone())?;
+                    if receipt.verified != verified {
+                        return Err(GuardianError::Contract);
+                    }
+                    match receipt.outcome {
+                        Ok(()) => candidate,
+                        Err(_) => {
+                            self.restore_tree(&staged.head, &excise.rc_healthy_tree_sha)?
+                        }
+                    }
+                }
+                GitResponse::MergeTree { tree: None } => {
+                    self.restore_tree(&staged.head, &excise.rc_healthy_tree_sha)?
+                }
+                _ => return Err(GuardianError::Contract),
+            }
+        };
+        let observed = self.observe(GitRequest::Promote {
+            expected: staged.head,
+            candidate: restored,
+        })?;
+        let wake = self.wake_notification(&turn)?;
+        let decision = Decision::Excised { restored: observed };
+        self.settle(turn, event, decision.clone(), vec![wake])?;
+        Ok(decision)
+    }
+
+    fn restore_tree(
+        &self,
+        head: &Revision,
+        tree: &str,
+    ) -> Result<Revision, GuardianError> {
+        let restored = self.observe(GitRequest::TreeExactRevertCommit {
+            head: head.clone(),
+            healthy_tree: tree.to_owned(),
+        })?;
+        if !valid_oid(&restored.oid) || restored.tree != tree || restored.oid == head.oid {
+            return Err(GuardianError::Contract);
+        }
+        Ok(restored)
+    }
+
+    fn wake_notification(&self, turn: &Turn) -> Result<Notification, GuardianError> {
+        let wake = DeliveryEvent {
+            schema_version: DELIVERY_SCHEMA_VERSION,
+            event_id: uuid::Uuid::new_v5(&turn.id, b"workspace_wake"),
+            kind: DeliveryKind::WorkspaceWake {
+                project: self.project_alias.to_owned(),
+            },
+        };
+        let payload = wake.to_payload().map_err(|_| GuardianError::Contract)?;
+        Ok(Notification {
+            stream: wake.stream(),
+            subject: wake.subject(),
+            payload,
+        })
+    }
+
+    fn settle(
+        &self,
+        turn: Turn,
+        event: BranchPublished,
+        decision: Decision,
+        notifications: Vec<Notification>,
+    ) -> Result<(), GuardianError> {
         let result = self.dispatch(StoreRequest::Settle {
             turn,
             event,
-            decision: decision.clone(),
-            notification,
+            decision,
+            notifications,
         })?;
         if result != StoreResponse::Settled {
             return Err(GuardianError::Contract);
         }
-        Ok(decision)
+        Ok(())
     }
 
     fn decide(
@@ -256,9 +539,9 @@ impl<'a> BranchGuardian<'a> {
         staged: Staged,
         author: &str,
         source: &BranchPublished,
-    ) -> Result<(Decision, Option<Notification>), GuardianError> {
+    ) -> Result<(Decision, Vec<Notification>), GuardianError> {
         if staged.candidate.tree == turn.healthy.tree && staged.head.tree == turn.healthy.tree {
-            return Ok((Decision::Echo, None));
+            return Ok((Decision::Echo, Vec::new()));
         }
         let verified = Verify {
             candidate: staged.candidate.clone(),
@@ -268,16 +551,8 @@ impl<'a> BranchGuardian<'a> {
         if receipt.verified != verified {
             return Err(GuardianError::Contract);
         }
-        let (decision, notice) = match receipt.outcome {
+        let (decision, notices) = match receipt.outcome {
             Ok(()) => {
-                let wake = DeliveryEvent {
-                    schema_version: DELIVERY_SCHEMA_VERSION,
-                    event_id: uuid::Uuid::new_v5(&turn.id, b"workspace_wake"),
-                    kind: DeliveryKind::WorkspaceWake {
-                        project: self.project_alias.to_owned(),
-                    },
-                };
-                let payload = wake.to_payload().map_err(|_| GuardianError::Contract)?;
                 let observed = self.observe(GitRequest::Promote {
                     expected: staged.head,
                     candidate: staged.candidate.clone(),
@@ -285,14 +560,26 @@ impl<'a> BranchGuardian<'a> {
                 if observed != staged.candidate {
                     return Err(GuardianError::Contract);
                 }
-                (
-                    Decision::Promoted(observed),
-                    Notification {
-                        stream: wake.stream(),
-                        subject: wake.subject(),
-                        payload,
-                    },
-                )
+                let notice = match self.config {
+                    BranchGuardianConfig::Main => self.wake_notification(turn)?,
+                    BranchGuardianConfig::Rc => {
+                        let payload = serde_json::to_vec(&serde_json::json!({
+                            "turn_id": turn.id.to_string(),
+                            "candidate_oid": observed.oid,
+                            "candidate_tree_sha": observed.tree,
+                        }))
+                        .map_err(|_| GuardianError::Contract)?;
+                        Notification {
+                            stream: "FORGE_GUARDIANS",
+                            subject: "forge.guardian.rc.promoted".to_owned(),
+                            payload,
+                        }
+                    }
+                    BranchGuardianConfig::Release => {
+                        return Err(GuardianError::Unsupported)
+                    }
+                };
+                (Decision::Promoted(observed), vec![notice])
             }
             Err(failure) => {
                 if failure.repro_target.is_empty()
@@ -314,27 +601,65 @@ impl<'a> BranchGuardian<'a> {
                     "attempt_remaining": 3,
                 }))
                 .map_err(|_| GuardianError::Contract)?;
-                let restored = self.observe(GitRequest::TreeExactRevertCommit {
-                    head: staged.head.clone(),
-                    healthy_tree: turn.healthy.tree.clone(),
-                })?;
-                if !valid_oid(&restored.oid)
-                    || restored.tree != turn.healthy.tree
-                    || restored.oid == staged.head.oid
-                {
-                    return Err(GuardianError::Contract);
+                let tier = match self.config {
+                    BranchGuardianConfig::Main => "main",
+                    BranchGuardianConfig::Rc => "rc",
+                    BranchGuardianConfig::Release => {
+                        return Err(GuardianError::Unsupported)
+                    }
+                };
+                let defect = Notification {
+                    stream: "FORGE_DEFECTS",
+                    subject: format!("forge.defects.{tier}.{author}"),
+                    payload,
+                };
+                match self.config {
+                    BranchGuardianConfig::Main => {
+                        let restored = self.restore_tree(&staged.head, &turn.healthy.tree)?;
+                        (
+                            Decision::Quarantined {
+                                restored,
+                                failure,
+                            },
+                            vec![defect],
+                        )
+                    }
+                    BranchGuardianConfig::Rc => {
+                        let restored = self.observe(GitRequest::CompareAndSwapReset {
+                            expected: staged.head.clone(),
+                            healthy: turn.healthy.clone(),
+                        })?;
+                        if restored != turn.healthy {
+                            return Err(GuardianError::Contract);
+                        }
+                        let excise_payload = serde_json::to_vec(&serde_json::json!({
+                            "defect_id": defect_id.to_string(),
+                            "culprit_oid": source.after_oid,
+                            "rc_healthy_oid": turn.healthy.oid,
+                            "rc_healthy_tree_sha": turn.healthy.tree,
+                            "author_agent": author,
+                        }))
+                        .map_err(|_| GuardianError::Contract)?;
+                        let excise = Notification {
+                            stream: "FORGE_GUARDIANS",
+                            subject: "forge.guardian.main.excise".to_owned(),
+                            payload: excise_payload,
+                        };
+                        (
+                            Decision::Quarantined {
+                                restored,
+                                failure,
+                            },
+                            vec![defect, excise],
+                        )
+                    }
+                    BranchGuardianConfig::Release => {
+                        return Err(GuardianError::Unsupported)
+                    }
                 }
-                (
-                    Decision::Quarantined { restored, failure },
-                    Notification {
-                        stream: "FORGE_DEFECTS",
-                        subject: format!("forge.defects.main.{author}"),
-                        payload,
-                    },
-                )
             }
         };
-        Ok((decision, Some(notice)))
+        Ok((decision, notices))
     }
 
     fn dispatch(&self, request: StoreRequest) -> Result<StoreResponse, GuardianError> {
@@ -376,5 +701,7 @@ fn valid_hex(value: &str, length: usize) -> bool {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod tier_fixture;
 #[cfg(test)]
 mod turn_fixture;
