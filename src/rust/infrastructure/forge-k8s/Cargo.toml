@@ -18,6 +18,10 @@ path = "src/bin/forge-mac-node.rs"
 name = "forge-pod-gc"
 path = "src/bin/forge-pod-gc.rs"
 
+[[bin]]
+name = "forge-host-firewall"
+path = "src/bin/forge-host-firewall.rs"
+
 [features]
 default = []
 test-doubles = ["forge-clients/test-doubles"]
