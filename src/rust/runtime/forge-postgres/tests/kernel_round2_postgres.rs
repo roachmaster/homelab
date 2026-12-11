@@ -497,6 +497,11 @@ fn round2_item_d_direct_sql_sub_events_insert_enforces_artifact_entitlement_on_p
         "detail": "testing migration 0086"
     });
 
+    let ext_art = ArtifactBlob::from_bytes(
+        "text/plain",
+        b"legitimate external direct artifact".to_vec(),
+    )
+    .unwrap();
     runtime.block_on(async {
         let mut client = cluster.connect("forge_coding_worker").await.unwrap();
 
@@ -619,7 +624,6 @@ fn round2_item_d_direct_sql_sub_events_insert_enforces_artifact_entitlement_on_p
         }
 
         // 5. Legitimate direct SQL insert #1: writer supplies hash-matching bytes in the same tx -> SUCCEEDS!
-        let ext_art = ArtifactBlob::from_bytes("text/plain", b"legitimate external direct artifact".to_vec()).unwrap();
         {
             let tx = client.transaction().await.unwrap();
             tx.execute(
@@ -700,7 +704,15 @@ fn round2_item_d_direct_sql_sub_events_insert_enforces_artifact_entitlement_on_p
         }
     });
 
-    // External store loads ext_art cleanly; store paths remain unaffected.
+    // External store loads both ext_art and dedup-supplied int_art cleanly; store paths remain unaffected.
+    assert_eq!(
+        external_store
+            .execute(KernelStoreRequest::LoadArtifact {
+                sha256: ext_art.sha256.clone(),
+            })
+            .unwrap(),
+        KernelStoreResponse::ArtifactLoaded(Some(ext_art))
+    );
     assert_eq!(
         external_store
             .execute(KernelStoreRequest::LoadArtifact {
