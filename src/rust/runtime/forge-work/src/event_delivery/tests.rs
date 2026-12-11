@@ -230,8 +230,10 @@ fn service_restart_request_events_round_trip_and_reject_malformed_shapes() {
             deployment: "forge-pg-proxy".into(),
             from_version: Some("000147-11111111".into()),
             target_version: "000148-ee58a139".into(),
+            promotion_seq: 148,
             abi_epoch: 12,
             staged_manifest_sha256: "a".repeat(64),
+            coupled_roles: vec![vec!["pg-proxy".into(), "event-relay".into()]],
         },
     ));
     assert_eq!(valid.stream(), ORCHESTRATOR_STREAM);
@@ -246,8 +248,10 @@ fn service_restart_request_events_round_trip_and_reject_malformed_shapes() {
             deployment: "forge-branch-guardian".into(),
             from_version: None,
             target_version: "000001-aaaaaaaa".into(),
+            promotion_seq: 1,
             abi_epoch: 1,
             staged_manifest_sha256: "b".repeat(64),
+            coupled_roles: Vec::new(),
         },
     ));
     assert_eq!(
@@ -262,12 +266,54 @@ fn service_restart_request_events_round_trip_and_reject_malformed_shapes() {
             deployment: "forge-portal".into(),
             from_version: Some("000148-ee58a139".into()),
             target_version: "000148-ee58a139".into(),
+            promotion_seq: 148,
             abi_epoch: 12,
             staged_manifest_sha256: "a".repeat(64),
+            coupled_roles: Vec::new(),
         },
     ));
     assert_eq!(
         same_version.validate(),
+        Err(DeliveryError::InvalidEvent(
+            "invalid service restart request event"
+        ))
+    );
+
+    let mismatched_seq = event(DeliveryKind::ServiceRestartRequest(
+        ServiceRestartRequestEvent {
+            service_role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            from_version: Some("000147-11111111".into()),
+            target_version: "000148-ee58a139".into(),
+            promotion_seq: 147,
+            abi_epoch: 12,
+            staged_manifest_sha256: "a".repeat(64),
+            coupled_roles: Vec::new(),
+        },
+    ));
+    assert_eq!(
+        mismatched_seq.validate(),
+        Err(DeliveryError::InvalidEvent(
+            "invalid service restart request event"
+        ))
+    );
+
+    let bad_coupling = event(DeliveryKind::ServiceRestartRequest(
+        ServiceRestartRequestEvent {
+            service_role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            from_version: Some("000147-11111111".into()),
+            target_version: "000148-ee58a139".into(),
+            promotion_seq: 148,
+            abi_epoch: 12,
+            staged_manifest_sha256: "a".repeat(64),
+            coupled_roles: vec![vec!["portal".into()]],
+        },
+    ));
+    assert_eq!(
+        bad_coupling.validate(),
         Err(DeliveryError::InvalidEvent(
             "invalid service restart request event"
         ))

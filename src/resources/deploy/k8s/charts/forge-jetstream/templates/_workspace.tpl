@@ -10,8 +10,15 @@
 }
 {{- end }}
 {{- end }}
+{{- define "forge-jetstream.all-release-roles" -}}
+{{- $all := .Files.Get "files/release-roles.json" | fromJsonArray -}}
+{{- range $extra := (.Files.Get "files/owned-release-consumers.json" | fromJsonArray) -}}
+{{- $all = append $all $extra -}}
+{{- end -}}
+{{- $all | toJson -}}
+{{- end }}
 {{- define "forge-jetstream.release-users" -}}
-{{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+{{- range $target := (include "forge-jetstream.all-release-roles" . | fromJsonArray) }}
 {{- $role := $target.name }}
 {
   user: "release-{{ $role }}"
@@ -28,7 +35,7 @@
 {{- range $agent := (.Files.Get "files/workspace-agents.json" | fromJsonArray) -}}
 {{- $roles = append $roles (printf "workspace-%s" $agent) -}}
 {{- end -}}
-{{- range $role := (.Files.Get "files/release-roles.json" | fromJsonArray) -}}
+{{- range $role := (include "forge-jetstream.all-release-roles" . | fromJsonArray) -}}
 {{- $roles = append $roles (printf "release-%s" $role.name) -}}
 {{- end -}}
 {{- $roles | toJson -}}

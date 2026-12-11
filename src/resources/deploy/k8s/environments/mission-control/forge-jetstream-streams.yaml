@@ -26,6 +26,8 @@ release_consumers:
   - source-agent
   - ci
   - pg-proxy
+  - event-relay
+  - branch-guardian
 workspace_consumers:
   - codex
   - agy

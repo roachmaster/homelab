@@ -2,10 +2,15 @@
 //! - Per-service `forge-<role>-owned` PVCs for all 7 consuming services
 //!   (`portal`, `mcp`, `source-agent`, `ci`, `pg-proxy`, `event-relay`, `branch-guardian`).
 //! - Read-only `database` PV/PVC projection + `ValidatingAdmissionPolicy` for `forge-pg-proxy`.
-//! - `release-stager` sidecar container with `automountServiceAccountToken: false` and
-//!   `localhost/forge-base:latest` across Mission Control and `database` roles.
+//! - `release-stager` sidecar container with `automountServiceAccountToken: false`,
+//!   `localhost/forge-base:latest`, and manifest-digest verification before install across
+//!   all seven owned-PVC roles (including `branch-guardian`).
+//! - Broker ACL (`forge.orchestrator.restart.>` on `publisher`) and 7-consumer stream reconciliation.
 
-use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
+use forge_clients::process::{
+    boot::Config as ProcessConfig, EnvPolicy, ProcessOps, ProcessRequest, ProcessService,
+    StdinPolicy, StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+};
 use forge_core::task::Task;
 use forge_k8s::{
     config::K8sConfig,
@@ -14,13 +19,16 @@ use forge_k8s::{
         tasks::{HelmTemplateInput, HelmTemplateTask},
     },
     port::CliHelmClient,
+    runtime_release::distribution::sha256_bytes,
 };
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    os::unix::fs::PermissionsExt,
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
 const OWNED_CLAIMS_TEMPLATE: &str = include_str!(
@@ -28,8 +36,23 @@ const OWNED_CLAIMS_TEMPLATE: &str = include_str!(
 );
 const RUNTIME_TEMPLATE: &str =
     include_str!("../../../../resources/deploy/k8s/charts/forge-runtime/templates/runtime.yaml");
+const HELPERS_TEMPLATE: &str =
+    include_str!("../../../../resources/deploy/k8s/charts/forge-runtime/templates/_helpers.tpl");
+const ROLE_READINESS: &str =
+    include_str!("../../../../resources/deploy/k8s/charts/forge-runtime/files/role-readiness.yaml");
 const OWNED_OVERLAY: &str = include_str!(
     "../../../../resources/deploy/k8s/environments/mission-control/forge-owned-release-claims.yaml"
+);
+const NATS_CONF: &str =
+    include_str!("../../../../resources/deploy/k8s/charts/forge-jetstream/files/nats-server.conf");
+const JETSTREAM_STREAMS: &str = include_str!(
+    "../../../../resources/deploy/k8s/environments/mission-control/forge-jetstream-streams.yaml"
+);
+const RUNNER_UNIT: &str = include_str!(
+    "../../../../resources/deploy/mission-control/agent-runner/forge-agent-runner.service"
+);
+const RUNNER_DISPATCH_UNIT: &str = include_str!(
+    "../../../../resources/deploy/mission-control/agent-runner/forge-agent-runner-dispatch.service"
 );
 
 fn repo_root() -> PathBuf {
@@ -52,6 +75,18 @@ fn owned_pvc_and_stager_templates_declare_all_seven_services_and_zero_hardcoded_
             OWNED_CLAIMS_TEMPLATE.contains(role),
             "owned-release-claims template missing role {role}"
         );
+        assert!(
+            HELPERS_TEMPLATE.contains(&format!("\"{role}\"")),
+            "_helpers.tpl missing role {role}"
+        );
+        assert!(
+            ROLE_READINESS.contains(&format!("{role}:")),
+            "role-readiness.yaml missing readiness probe for {role}"
+        );
+        assert!(
+            JETSTREAM_STREAMS.contains(&format!("  - {role}")),
+            "forge-jetstream-streams.yaml missing release consumer {role}"
+        );
     }
     for required in [
         "forge-global-release-readonly-projection",
@@ -71,12 +106,25 @@ fn owned_pvc_and_stager_templates_declare_all_seven_services_and_zero_hardcoded_
         "automountServiceAccountToken: false",
         "FORGE_STAGER_DISPATCH_TOKEN",
         "FORGE_STAGER_SOURCE_MODE",
+        "FORGE_STAGER_SOURCE_PATH",
+        "manifest_sha256",
+        "artifacts['bin/forge-service-stager']",
     ] {
         assert!(
             RUNTIME_TEMPLATE.contains(required),
             "runtime.yaml missing {required}"
         );
     }
+    assert!(
+        NATS_CONF.contains("\"forge.orchestrator.restart.>\""),
+        "nats-server.conf publisher must allow publishing forge.orchestrator.restart.>"
+    );
+    assert!(
+        NATS_CONF.contains("\"$JS.API.STREAM.INFO.FORGE_ORCHESTRATOR\""),
+        "nats-server.conf publisher must allow FORGE_ORCHESTRATOR stream info"
+    );
+    assert!(RUNNER_UNIT.contains("FORGE_RELEASE_WEB_ROOT="));
+    assert!(RUNNER_DISPATCH_UNIT.contains("FORGE_RELEASE_WEB_ROOT="));
     assert!(OWNED_OVERLAY.contains("localhost/forge-base:latest"));
     assert!(!OWNED_OVERLAY.contains("@sha256:"));
     assert!(OWNED_OVERLAY.contains("manageOwnedClaims: true"));
@@ -103,7 +151,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
     )));
-    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process.clone()));
     let env_dir = k8s_root.join("environments/mission-control");
 
     // 1. Render all 7 forge-<role>-owned PVCs + database RO PV projection + VAP.
@@ -210,50 +258,143 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             && d["metadata"]["name"] == "forge-global-release-readonly-projection"
     }));
 
-    // 3. Render release-stager sidecar on portal (mission-control) and pg-proxy (database).
-    for (release, namespace, env_file, expected_owned_claim, expected_global_claim, expects_web) in [
-        (
-            "forge-portal",
-            "mission-control",
-            "forge-portal.yaml",
-            "forge-portal-owned",
-            "forge-release-binaries",
-            true,
-        ),
-        (
-            "forge-pg-proxy",
-            "database",
-            "forge-pg-proxy.yaml",
-            "forge-pg-proxy-owned",
-            "forge-release-binaries-ro",
-            false,
-        ),
-    ] {
+    // 3. Render ALL SEVEN owned-PVC roles with release-stager sidecar enabled.
+    struct RoleCase {
+        role: &'static str,
+        release: &'static str,
+        namespace: &'static str,
+        env_file: Option<&'static str>,
+        extra_sets: &'static [(&'static str, &'static str)],
+        extra_strings: &'static [(&'static str, &'static str)],
+        expected_global_claim: &'static str,
+        expects_web: bool,
+    }
+    let cases = [
+        RoleCase {
+            role: "portal",
+            release: "forge-portal",
+            namespace: "mission-control",
+            env_file: Some("forge-portal.yaml"),
+            extra_sets: &[],
+            extra_strings: &[],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: true,
+        },
+        RoleCase {
+            role: "mcp",
+            release: "forge-mcp",
+            namespace: "mission-control",
+            env_file: Some("forge-mcp.yaml"),
+            extra_sets: &[],
+            extra_strings: &[],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: false,
+        },
+        RoleCase {
+            role: "source-agent",
+            release: "forge-source-agent",
+            namespace: "mission-control",
+            env_file: Some("forge-source-agent.yaml"),
+            extra_sets: &[],
+            extra_strings: &[],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: false,
+        },
+        RoleCase {
+            role: "ci",
+            release: "forge-ci-planner",
+            namespace: "cicd",
+            env_file: None,
+            extra_sets: &[
+                ("release.owned", "true"),
+                ("ci.logging.maxOutputBytes", "8388608"),
+                ("ci.logging.maxRetainedLogBytes", "134217728"),
+                ("ci.logging.maxRetainedLogs", "32"),
+            ],
+            extra_strings: &[
+                ("role", "ci"),
+                ("image", "localhost/forge-base:latest"),
+                ("release.sourceRef", "refs/heads/main"),
+            ],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: false,
+        },
+        RoleCase {
+            role: "pg-proxy",
+            release: "forge-pg-proxy",
+            namespace: "database",
+            env_file: Some("forge-pg-proxy.yaml"),
+            extra_sets: &[],
+            extra_strings: &[],
+            expected_global_claim: "forge-release-binaries-ro",
+            expects_web: false,
+        },
+        RoleCase {
+            role: "event-relay",
+            release: "forge-event-relay",
+            namespace: "cicd",
+            env_file: None,
+            extra_sets: &[("release.owned", "true")],
+            extra_strings: &[
+                ("role", "event-relay"),
+                ("image", "localhost/forge-base:latest"),
+                ("release.sourceRef", "refs/heads/main"),
+                ("relay.owner", "mission-control"),
+            ],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: false,
+        },
+        RoleCase {
+            role: "branch-guardian",
+            release: "forge-branch-guardian",
+            namespace: "cicd",
+            env_file: None,
+            extra_sets: &[("release.owned", "true")],
+            extra_strings: &[
+                ("role", "branch-guardian"),
+                ("image", "localhost/forge-base:latest"),
+                ("release.sourceRef", "refs/heads/main"),
+            ],
+            expected_global_claim: "forge-release-binaries",
+            expects_web: false,
+        },
+    ];
+
+    let mut verifier_script: Option<String> = None;
+    for case in cases {
+        let mut set_values = BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]);
+        for (k, v) in case.extra_sets {
+            set_values.insert((*k).into(), (*v).into());
+        }
+        let mut set_string_values = BTreeMap::from([
+            (
+                "ownedRelease.stager.dispatchOrigin".into(),
+                "https://runner.mission-control.internal".into(),
+            ),
+            (
+                "ownedRelease.stager.dispatchSecret".into(),
+                "forge-service-stager-dispatch".into(),
+            ),
+            (
+                "ownedRelease.stager.natsSecret".into(),
+                format!("forge-jetstream-release-{}", case.role),
+            ),
+        ]);
+        for (k, v) in case.extra_strings {
+            set_string_values.insert((*k).into(), (*v).into());
+        }
         let rendered = render_docs(
             &render,
             HelmTemplateInput {
-                release: release.into(),
-                namespace: namespace.into(),
+                release: case.release.into(),
+                namespace: case.namespace.into(),
                 chart_dir: "forge-runtime".into(),
-                values_files: vec![env_dir.join(env_file)],
-                set_values: BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]),
-                set_string_values: BTreeMap::from([
-                    (
-                        "ownedRelease.stager.dispatchOrigin".into(),
-                        "https://runner.mission-control.internal".into(),
-                    ),
-                    (
-                        "ownedRelease.stager.dispatchSecret".into(),
-                        "forge-service-stager-dispatch".into(),
-                    ),
-                    (
-                        "ownedRelease.stager.natsSecret".into(),
-                        format!(
-                            "forge-jetstream-release-{}",
-                            release.strip_prefix("forge-").unwrap()
-                        ),
-                    ),
-                ]),
+                values_files: case
+                    .env_file
+                    .map(|f| vec![env_dir.join(f)])
+                    .unwrap_or_default(),
+                set_values,
+                set_string_values,
             },
         );
         let deploy = rendered
@@ -262,6 +403,22 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             .expect("missing Deployment");
         let pod = &deploy["spec"]["template"]["spec"];
         assert_eq!(pod["automountServiceAccountToken"], false);
+
+        let stage_init = pod["initContainers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == "stage-service-stager")
+            .expect("missing stage-service-stager initContainer");
+        assert_eq!(stage_init["image"], "localhost/forge-base:latest");
+        assert_eq!(stage_init["imagePullPolicy"], "Never");
+        assert_eq!(stage_init["command"], serde_json::json!(["/usr/bin/node", "-e"]));
+        let script = stage_init["args"][0].as_str().unwrap().to_string();
+        assert!(script.contains("manifest.json"));
+        assert!(script.contains("sha256"));
+        if verifier_script.is_none() {
+            verifier_script = Some(script);
+        }
 
         let stager = pod["containers"]
             .as_array()
@@ -293,7 +450,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             mounts
                 .iter()
                 .any(|m| m["name"] == "global-release-web" && m["readOnly"] == true),
-            expects_web
+            case.expects_web
         );
 
         let volumes = pod["volumes"].as_array().unwrap();
@@ -303,7 +460,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             .unwrap();
         assert_eq!(
             owned_vol["persistentVolumeClaim"]["claimName"],
-            expected_owned_claim
+            format!("forge-{}-owned", case.role)
         );
         let global_vol = volumes
             .iter()
@@ -311,12 +468,108 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             .unwrap();
         assert_eq!(
             global_vol["persistentVolumeClaim"]["claimName"],
-            expected_global_claim
+            case.expected_global_claim
         );
         assert_eq!(global_vol["persistentVolumeClaim"]["readOnly"], true);
+        let dist_vol = volumes
+            .iter()
+            .find(|v| v["name"] == "stager-distribution")
+            .unwrap();
+        assert_eq!(
+            dist_vol["persistentVolumeClaim"]["claimName"],
+            case.expected_global_claim
+        );
+        assert_eq!(dist_vol["persistentVolumeClaim"]["readOnly"], true);
     }
 
-    // 4. Reject non-HTTPS dispatchOrigin on stager sidecar.
+    // 4. Execute the rendered `stage-service-stager` initContainer script against both a valid
+    //    release bundle and a tampered binary to prove digest verification before install.
+    let script = verifier_script.expect("captured rendered verifier script");
+    let tmp = std::env::temp_dir().join(format!("forge-stager-init-check-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let rel_dir = tmp.join("dist/releases/000148-ee58a139");
+    let dest_dir = tmp.join("run-stager");
+    fs::create_dir_all(rel_dir.join("bin")).unwrap();
+    fs::create_dir_all(&dest_dir).unwrap();
+    let stager_bytes = b"\x7fELF-verified-forge-service-stager";
+    fs::write(rel_dir.join("bin/forge-service-stager"), stager_bytes).unwrap();
+    let manifest_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": "000148-ee58a139",
+        "artifacts": {
+            "bin/forge-service-stager": sha256_bytes(stager_bytes)
+        }
+    }))
+    .unwrap();
+    fs::write(rel_dir.join("manifest.json"), &manifest_bytes).unwrap();
+    fs::write(
+        rel_dir.join("latest.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "version": "000148-ee58a139",
+            "manifest_sha256": sha256_bytes(&manifest_bytes)
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("releases/000148-ee58a139", tmp.join("dist/latest")).unwrap();
+
+    let run_verifier = |dest: &PathBuf| {
+        process
+            .execute(ProcessRequest {
+                argv: vec!["/usr/bin/node".into(), "-e".into(), script.clone()],
+                cwd: None,
+                env: EnvPolicy::Cleared {
+                    retain: vec!["PATH".into()],
+                    set: BTreeMap::from([
+                        (
+                            "FORGE_STAGER_SOURCE_PATH".into(),
+                            tmp.join("dist/latest/bin/forge-service-stager")
+                                .display()
+                                .to_string(),
+                        ),
+                        ("FORGE_STAGER_DEST_DIR".into(), dest.display().to_string()),
+                    ]),
+                },
+                stdin: StdinPolicy::Null,
+                stdio: StdioPolicy::Capture {
+                    max_stdout: Some(4096),
+                    max_stderr: Some(4096),
+                    discard_stderr: false,
+                },
+                timeout: TimeoutPolicy::Bounded(Duration::from_secs(10)),
+                teardown: TeardownPolicy::KillChild,
+                credentials: None,
+            })
+            .unwrap()
+    };
+
+    let ok_res = run_verifier(&dest_dir);
+    assert_eq!(
+        ok_res.status.code(),
+        Some(0),
+        "verified stager install must succeed: stderr={}",
+        String::from_utf8_lossy(&ok_res.stderr)
+    );
+    let installed = dest_dir.join("forge-service-stager");
+    assert_eq!(fs::read(&installed).unwrap(), stager_bytes);
+    assert_eq!(
+        fs::metadata(&installed).unwrap().permissions().mode() & 0o777,
+        0o555
+    );
+
+    // Tamper binary on disk: verifier must exit non-zero and leave destination absent.
+    let tamper_dest = tmp.join("run-stager-tampered");
+    fs::create_dir_all(&tamper_dest).unwrap();
+    fs::write(rel_dir.join("bin/forge-service-stager"), b"\x7fELF-TAMPERED").unwrap();
+    let bad_res = run_verifier(&tamper_dest);
+    assert_ne!(
+        bad_res.status.code(),
+        Some(0),
+        "tampered stager must fail verification"
+    );
+    assert!(!tamper_dest.join("forge-service-stager").exists());
+    let _ = fs::remove_dir_all(&tmp);
+
+    // 5. Reject non-HTTPS dispatchOrigin AND reject mutable `current/bin/forge-service-stager`.
     assert!(render
         .run(HelmTemplateInput {
             release: "forge-pg-proxy".into(),
@@ -336,6 +589,40 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
                 (
                     "ownedRelease.stager.natsSecret".into(),
                     "forge-jetstream-release-pg-proxy".into(),
+                ),
+            ]),
+        })
+        .is_err());
+
+    assert!(render
+        .run(HelmTemplateInput {
+            release: "forge-branch-guardian".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![],
+            set_values: BTreeMap::from([
+                ("release.owned".into(), "true".into()),
+                ("ownedRelease.stager.enabled".into(), "true".into()),
+            ]),
+            set_string_values: BTreeMap::from([
+                ("role".into(), "branch-guardian".into()),
+                ("image".into(), "localhost/forge-base:latest".into()),
+                ("release.sourceRef".into(), "refs/heads/main".into()),
+                (
+                    "ownedRelease.stager.binarySubPath".into(),
+                    "current/bin/forge-service-stager".into(),
+                ),
+                (
+                    "ownedRelease.stager.dispatchOrigin".into(),
+                    "https://runner.mission-control.internal".into(),
+                ),
+                (
+                    "ownedRelease.stager.dispatchSecret".into(),
+                    "forge-service-stager-dispatch".into(),
+                ),
+                (
+                    "ownedRelease.stager.natsSecret".into(),
+                    "forge-jetstream-release-branch-guardian".into(),
                 ),
             ]),
         })

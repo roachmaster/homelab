@@ -93,8 +93,19 @@ pub struct ServiceRestartRequest {
     pub deployment: String,
     pub from_version: Option<String>,
     pub target_version: String,
+    pub promotion_seq: u64,
     pub abi_epoch: u32,
     pub staged_manifest_sha256: String,
+    pub coupled_roles: Vec<Vec<String>>,
+}
+
+/// Durable journal written before flipping `/owned/latest` so an interruption
+/// between the `latest` and `previous` renames always recovers the rollback target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RotationIntent {
+    from_version: Option<String>,
+    target_version: String,
 }
 
 impl ServiceRestartRequest {
@@ -372,9 +383,20 @@ impl<F: FsOps> OwnedPvcStager<F> {
         &self.config
     }
 
+    /// Recover any interrupted `/owned/latest` + `/owned/previous` rotation
+    /// recorded in `.rotation.intent` before handling deliveries.
+    pub fn recover_pending_rotation(&self) -> Result<(), K8sError> {
+        self.config.validate()?;
+        let owned_root = io(self.config.owned_root.canonicalize())?;
+        let lock = open_stager_lock(&owned_root)?;
+        io(lock.lock())?;
+        recover_rotation(&owned_root)?;
+        sync_dir(&owned_root)
+    }
+
     /// Verify the global release against its publisher manifest, stage into
-    /// `/owned/versions/<version>`, atomically rotate `/owned/previous` and
-    /// `/owned/latest`, and emit `release.service.restart_request@1`.
+    /// `/owned/versions/<version>`, atomically rotate `/owned/latest` and
+    /// `/owned/previous` with crash-safe recovery, and emit `release.service.restart_request@1`.
     pub fn stage_release<S, E>(
         &self,
         announcement: &ReleaseReadyAnnouncement,
@@ -389,6 +411,25 @@ impl<F: FsOps> OwnedPvcStager<F> {
             Error = K8sError,
         >,
     {
+        self.stage_release_with_hook(announcement, source, emitter, |_| Ok(()))
+    }
+
+    fn stage_release_with_hook<S, E, H>(
+        &self,
+        announcement: &ReleaseReadyAnnouncement,
+        source: &S,
+        emitter: &E,
+        after_latest_rename: H,
+    ) -> Result<StageOutcome, K8sError>
+    where
+        S: ReleaseArtifactSource,
+        E: IoClient<
+            Request = ServiceRestartRequest,
+            Response = RestartRequestReceipt,
+            Error = K8sError,
+        >,
+        H: FnOnce(&Path) -> Result<(), K8sError>,
+    {
         self.config.validate()?;
         announcement.validate()?;
         if !announcement.roles.iter().any(|r| r == &self.config.role) {
@@ -398,27 +439,39 @@ impl<F: FsOps> OwnedPvcStager<F> {
         }
 
         let owned_root = io(self.config.owned_root.canonicalize())?;
-        let lock = io(File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(owned_root.join(".stager.lock")))?;
+        let lock = open_stager_lock(&owned_root)?;
         io(lock.lock())?;
+        recover_rotation(&owned_root)?;
 
         let current = read_current_active(&self.fs, &owned_root)?;
         if let Some((ref cur_ver, ref cur_meta)) = current {
             if cur_ver == &announcement.version {
                 if cur_meta.manifest_sha256 != announcement.manifest_sha256
                     || cur_meta.abi_epoch != announcement.abi_epoch
+                    || cur_meta.promotion_seq != announcement.promotion_seq
                 {
                     return Err(invalid(
                         "active owned version disagrees with announced manifest identity",
                     ));
                 }
+                let abi_bytes = self.fs.read_bytes(
+                    owned_root
+                        .join("versions")
+                        .join(cur_ver)
+                        .join("abi/abi.json"),
+                )?;
+                let abi: AbiManifest = decode(&abi_bytes)?;
+                validate_abi(&abi, announcement, Some(cur_meta.abi_epoch))?;
                 let prev_ver = read_symlink_version(&owned_root.join("previous"))?;
-                let replayed =
-                    emit_restart_once(&owned_root, &self.config, prev_ver, announcement, emitter)?
-                        .is_some();
+                let replayed = emit_restart_once(
+                    &owned_root,
+                    &self.config,
+                    prev_ver,
+                    announcement,
+                    abi.coupled_roles,
+                    emitter,
+                )?
+                .is_some();
                 return Ok(StageOutcome::AlreadyActive {
                     version: announcement.version.clone(),
                     replayed_restart_request: replayed,
@@ -437,7 +490,9 @@ impl<F: FsOps> OwnedPvcStager<F> {
             }
         }
 
-        // Phase 1: Verify manifest, ABI, and every role slice artifact BEFORE any /owned write.
+        // Phase 1: Verify manifest, ABI, and every role slice artifact BEFORE staging
+        // any release files or mutating /owned selectors (only the claim-local
+        // .stager.lock file exists prior to verification).
         let manifest_bytes =
             source.read_manifest(&announcement.version, &announcement.manifest_sha256)?;
         if sha256_bytes(&manifest_bytes) != announcement.manifest_sha256 {
@@ -555,22 +610,15 @@ impl<F: FsOps> OwnedPvcStager<F> {
             sync_dir(&owned_root)?;
         }
 
-        // Phase 3: Rotate /owned/previous and /owned/latest atomically.
+        // Phase 3: Rotate /owned/latest first, then /owned/previous, guarded by a
+        // durable .rotation.intent journal so an interruption between the renames
+        // never persists previous == latest and always recovers the rollback target.
         let prev_version = current.map(|(v, _)| v);
-        if let Some(ref prev) = prev_version {
-            atomic_symlink(
-                &owned_root,
-                ".previous.next",
-                "previous",
-                &Path::new("versions").join(prev),
-            )?;
-        }
-        ensure_active_metadata_link(&owned_root)?;
-        atomic_symlink(
+        rotate_selectors_with_hook(
             &owned_root,
-            ".latest.next",
-            "latest",
-            &Path::new("versions").join(version),
+            prev_version.as_deref(),
+            version,
+            after_latest_rename,
         )?;
 
         // Phase 4: Emit release.service.restart_request@1 AFTER rotation is durable.
@@ -579,6 +627,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
             &self.config,
             prev_version.clone(),
             announcement,
+            abi.coupled_roles,
             emitter,
         )?
         .ok_or_else(|| invalid("restart request already journaled for freshly staged version"))?;
@@ -636,11 +685,115 @@ where
     Ok(Some(outcome))
 }
 
+fn open_stager_lock(owned_root: &Path) -> Result<File, K8sError> {
+    io(File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(owned_root.join(".stager.lock")))
+}
+
+fn write_rotation_intent(owned_root: &Path, intent: &RotationIntent) -> Result<(), K8sError> {
+    let tmp = owned_root.join(".rotation.intent.next");
+    let final_path = owned_root.join(".rotation.intent");
+    io(fs::write(&tmp, json(intent)?))?;
+    io(io(File::open(&tmp))?.sync_all())?;
+    io(fs::rename(&tmp, &final_path))?;
+    sync_dir(owned_root)
+}
+
+fn remove_file_if_exists(path: &Path) -> Result<(), K8sError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(K8sError::Io(err.to_string())),
+    }
+}
+
+fn recover_rotation(owned_root: &Path) -> Result<(), K8sError> {
+    let intent_path = owned_root.join(".rotation.intent");
+    let raw = match fs::read(&intent_path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(K8sError::Io(err.to_string())),
+    };
+    let intent: RotationIntent = decode(&raw)?;
+    validate_version(&intent.target_version)?;
+    if let Some(ref prev) = intent.from_version {
+        validate_version(prev)?;
+        if prev == &intent.target_version {
+            return Err(invalid("rotation intent has identical from and target versions"));
+        }
+    }
+    let current_latest = read_symlink_version(&owned_root.join("latest"))?;
+    if current_latest.as_deref() == Some(intent.target_version.as_str()) {
+        ensure_active_metadata_link(owned_root)?;
+        if let Some(ref prev) = intent.from_version {
+            if !io(owned_root.join("versions").join(prev).try_exists())? {
+                return Err(invalid("rotation recovery missing previous version directory"));
+            }
+            atomic_symlink(
+                owned_root,
+                ".previous.next",
+                "previous",
+                &Path::new("versions").join(prev),
+            )?;
+        }
+        remove_file_if_exists(&intent_path)?;
+        sync_dir(owned_root)?;
+        return Ok(());
+    }
+    if current_latest == intent.from_version {
+        // Interrupted before the `latest` rename took effect; selectors are intact.
+        remove_file_if_exists(&intent_path)?;
+        sync_dir(owned_root)?;
+        return Ok(());
+    }
+    Err(invalid("rotation intent disagrees with owned latest selector"))
+}
+
+fn rotate_selectors_with_hook<H>(
+    owned_root: &Path,
+    prev_version: Option<&str>,
+    target_version: &str,
+    after_latest_rename: H,
+) -> Result<(), K8sError>
+where
+    H: FnOnce(&Path) -> Result<(), K8sError>,
+{
+    ensure_active_metadata_link(owned_root)?;
+    write_rotation_intent(
+        owned_root,
+        &RotationIntent {
+            from_version: prev_version.map(str::to_string),
+            target_version: target_version.to_string(),
+        },
+    )?;
+    atomic_symlink(
+        owned_root,
+        ".latest.next",
+        "latest",
+        &Path::new("versions").join(target_version),
+    )?;
+    after_latest_rename(owned_root)?;
+    if let Some(prev) = prev_version {
+        atomic_symlink(
+            owned_root,
+            ".previous.next",
+            "previous",
+            &Path::new("versions").join(prev),
+        )?;
+    }
+    remove_file_if_exists(&owned_root.join(".rotation.intent"))?;
+    sync_dir(owned_root)
+}
+
 fn emit_restart_once<E>(
     owned_root: &Path,
     config: &ServiceStagerConfig,
     from_version: Option<String>,
     announcement: &ReleaseReadyAnnouncement,
+    coupled_roles: Vec<Vec<String>>,
     emitter: &E,
 ) -> Result<Option<RestartRequestReceipt>, K8sError>
 where
@@ -655,14 +808,20 @@ where
     if io(receipt_path.try_exists())? {
         return Ok(None);
     }
+    // Guarantee selector and metadata durability on EVERY path (including
+    // already-active replays) before submitting a restart request.
+    ensure_active_metadata_link(owned_root)?;
+    sync_dir(owned_root)?;
     let request = ServiceRestartRequest {
         service_role: config.role.clone(),
         namespace: config.namespace.clone(),
         deployment: config.deployment.clone(),
         from_version,
         target_version: announcement.version.clone(),
+        promotion_seq: announcement.promotion_seq,
         abi_epoch: announcement.abi_epoch,
         staged_manifest_sha256: announcement.manifest_sha256.clone(),
+        coupled_roles,
     };
     let expected_req_id = request.request_id();
     let receipt = emitter.execute(request)?;

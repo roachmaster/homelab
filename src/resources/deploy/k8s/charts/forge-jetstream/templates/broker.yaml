@@ -133,7 +133,7 @@ spec:
         - podSelector:
             matchLabels:
               forge.thedevex.com/jetstream-client: "true"
-        {{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+        {{- range $target := (include "forge-jetstream.all-release-roles" . | fromJsonArray) }}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: {{ $target.namespace | quote }}}
           podSelector:

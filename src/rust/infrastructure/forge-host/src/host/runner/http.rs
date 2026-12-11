@@ -42,7 +42,7 @@ pub use github_ingest::{
 };
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
 pub use release_staging::{
-    load_artifact_fetch_token, load_service_stager_token, GlobalReleaseDirReader,
+    load_artifact_fetch_role_tokens, load_service_stager_token, GlobalReleaseDirReader,
     ReleaseArtifactFetchIngress, ServiceStagerIngress,
 };
 

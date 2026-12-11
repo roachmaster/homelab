@@ -26,7 +26,7 @@ use forge_work::event_delivery::{
 use forge_work::kernel::{KernelOutboxAdapter, MemoryKernelStore, VisibilityBoundary};
 use forge_work::release_publication;
 use forge_work::release_staging::{
-    self, ArtifactFetchError, ReleaseArtifactFetchRequest, ReleaseFileLookup,
+    self, ArtifactFetchError, ReleaseArtifactFetchRequest, ReleaseFileLookup, ReleaseFileSlice,
     ServiceRestartRequestInput,
 };
 use serde_json::{json, Value};
@@ -155,8 +155,10 @@ impl IoClient for KernelRestartEmitter {
                 deployment: req.deployment,
                 from_version: req.from_version,
                 target_version: req.target_version,
+                promotion_seq: req.promotion_seq,
                 abi_epoch: req.abi_epoch,
                 staged_manifest_sha256: req.staged_manifest_sha256,
+                coupled_roles: req.coupled_roles,
             },
             1_796_920_000_000,
         )
@@ -195,19 +197,55 @@ impl IoClient for FrontDoorFetchAdapter {
         struct DirReader<'a>(&'a Path);
         impl IoClient for DirReader<'_> {
             type Request = ReleaseFileLookup;
-            type Response = Vec<u8>;
+            type Response = ReleaseFileSlice;
             type Error = ArtifactFetchError;
-            fn execute(&self, lookup: ReleaseFileLookup) -> Result<Vec<u8>, ArtifactFetchError> {
+            fn execute(
+                &self,
+                lookup: ReleaseFileLookup,
+            ) -> Result<ReleaseFileSlice, ArtifactFetchError> {
+                use std::io::{Read, Seek, SeekFrom};
                 let p = self
                     .0
                     .join("releases")
                     .join(&lookup.version)
                     .join(&lookup.relative_path);
-                fs::read(&p).map_err(|e| ArtifactFetchError::Io(e.to_string()))
+                let mut file =
+                    fs::File::open(&p).map_err(|e| ArtifactFetchError::Io(e.to_string()))?;
+                let total_bytes = file
+                    .metadata()
+                    .map_err(|e| ArtifactFetchError::Io(e.to_string()))?
+                    .len();
+                if let Some(expected) = lookup.expected_sha256.as_deref() {
+                    if lookup.relative_path != "manifest.json" {
+                        let actual = release_staging::stream_sha256_hex(&mut file)?;
+                        if actual != expected {
+                            return Err(ArtifactFetchError::Integrity(
+                                "artifact digest mismatch".into(),
+                            ));
+                        }
+                    }
+                }
+                if lookup.offset > total_bytes {
+                    return Err(ArtifactFetchError::Invalid(
+                        "fetch offset exceeds artifact size",
+                    ));
+                }
+                file.seek(SeekFrom::Start(lookup.offset))
+                    .map_err(|e| ArtifactFetchError::Io(e.to_string()))?;
+                let to_read = usize::try_from(total_bytes - lookup.offset)
+                    .unwrap_or(lookup.max_bytes)
+                    .min(lookup.max_bytes);
+                let mut bytes = Vec::with_capacity(to_read);
+                file.take(to_read as u64)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| ArtifactFetchError::Io(e.to_string()))?;
+                Ok(ReleaseFileSlice { bytes, total_bytes })
             }
         }
+        let authenticated_role = req.role.clone();
         let chunk = release_staging::serve_artifact_fetch_chunk(
             &DirReader(&self.global_root),
+            &authenticated_role,
             &ReleaseArtifactFetchRequest {
                 version: req.version,
                 role: req.role,
@@ -630,7 +668,9 @@ fn service_stager_lifecycle_rotates_verified_slices_and_refuses_tampering() {
                         && payload["service_role"] == "portal"
                         && payload["from_version"] == "000001-aaaaaaaa"
                         && payload["target_version"] == "000002-bbbbbbbb"
-                        && payload["abi_epoch"] == 12,
+                        && payload["promotion_seq"] == 2
+                        && payload["abi_epoch"] == 12
+                        && payload["coupled_roles"] == json!([["portal", "source-agent"]]),
                     "unexpected orchestrator restart payload",
                 )?;
                 ensure(
@@ -640,7 +680,7 @@ fn service_stager_lifecycle_rotates_verified_slices_and_refuses_tampering() {
             },
         )
         .then(
-            "the owned claim stays unchanged with no restart event and the broker delivery remains unacknowledged",
+            "the owned release versions and selectors stay unchanged with no restart event and the broker delivery remains unacknowledged",
             |w, _| {
                 let err = w
                     .last_outcome
@@ -733,7 +773,7 @@ fn service_stager_lifecycle_rotates_verified_slices_and_refuses_tampering() {
         &steps,
         &[
             "Verified global release stages into owned versions, rotates symlinks, and emits a restart request",
-            "Tampered global artifact is refused without mutating the owned claim",
+            "Tampered global artifact is refused without mutating owned release versions or selectors",
             "Cross-node Mac mini streams verified chunks and stages onto owned storage",
             "Lost restart request confirmation replays idempotently without duplicating orchestrator events",
         ],

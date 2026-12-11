@@ -179,6 +179,9 @@ mod stager_bin {
                 owned_root,
             },
         );
+        stager
+            .recover_pending_rotation()
+            .map_err(|e| format!("failed to recover pending owned rotation: {e}"))?;
 
         match source_mode.as_str() {
             "local-pvc" => {

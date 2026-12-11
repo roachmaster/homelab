@@ -5,10 +5,10 @@ Feature: Per-service owned PVC staging and restart request emission
     When a newer release announcement arrives on the durable release stream
     Then the owned claim holds the verified version with previous and latest rotated before one orchestrator restart event is emitted and acknowledged
 
-  Scenario: Tampered global artifact is refused without mutating the owned claim
+  Scenario: Tampered global artifact is refused without mutating owned release versions or selectors
     Given the service stager can stage verified global releases onto its owned claim
     When a newer global release artifact has been tampered with before staging
-    Then the owned claim stays unchanged with no restart event and the broker delivery remains unacknowledged
+    Then the owned release versions and selectors stay unchanged with no restart event and the broker delivery remains unacknowledged
 
   Scenario: Cross-node Mac mini streams verified chunks and stages onto owned storage
     Given a cross-node service stager can stream verified artifact chunks from the front-door fetch service

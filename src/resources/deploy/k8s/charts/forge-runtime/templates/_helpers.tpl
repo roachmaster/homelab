@@ -5,7 +5,7 @@
 {{- end -}}
 
 {{- define "forge-runtime.validate" -}}
-{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") "github-observer" (dict "namespace" "cicd" "binary" "forge-github-observer") "github-ingress" (dict "namespace" "cicd" "binary" "forge-github-ingress") -}}
+{{- $roles := dict "pg-proxy" (dict "namespace" "database" "binary" "forge-pg-proxy") "portal" (dict "namespace" "mission-control" "binary" "forge-ide-web-host") "ci" (dict "namespace" "cicd" "binary" "forge-ci-service") "mcp" (dict "namespace" "mission-control" "binary" "forge-mcp-db") "source-agent" (dict "namespace" "mission-control" "binary" "forge-agent") "event-relay" (dict "namespace" "cicd" "binary" "forge-event-relay") "branch-guardian" (dict "namespace" "cicd" "binary" "forge-branch-guardian") "github-observer" (dict "namespace" "cicd" "binary" "forge-github-observer") "github-ingress" (dict "namespace" "cicd" "binary" "forge-github-ingress") -}}
 {{- $role := get $roles (default "" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported FORGE_ROLE" -}}
@@ -34,7 +34,7 @@
 {{- fail "the runtime release must come from main" -}}
 {{- end -}}
 {{- if $artifact.claim -}}
-{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress" -}}
+{{- $releases := dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-planner" "event-relay" "forge-event-relay" "branch-guardian" "forge-branch-guardian" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress" -}}
 {{- if or (ne (get $releases .Values.role) .Release.Name) (ne $artifact.claim (printf "%s-artifacts" .Release.Name)) (not (regexMatch "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" (default "" $artifact.claimUid))) -}}
 {{- fail "select the bound artifact PVC for the declared runtime role" -}}
 {{- end -}}
