@@ -1,7 +1,7 @@
 //! Single-transaction ACID dual-write bridges from coding worker paths onto `PgKernelStore`.
 
 use super::kernel_dual_write::{
-    ensure_coding_head_tx, now_ms, recipe_visibility_evidence, SeedSpec,
+    ensure_coding_head_tx, now_ms, recipe_visibility_evidence, BoundaryEvidence, SeedSpec,
 };
 use super::kernel_store::PgKernelStore;
 use super::worker::{Claim, PublishReceipt};
@@ -18,8 +18,11 @@ use forge_work::kernel::{
 use serde_json::Value;
 use uuid::Uuid;
 
-fn claim_visibility_evidence(claim: &Claim) -> Option<VisibilityBoundary> {
-    recipe_visibility_evidence(&claim.recipe)
+fn claim_visibility_evidence(claim: &Claim) -> BoundaryEvidence {
+    match recipe_visibility_evidence(&claim.recipe) {
+        Some(boundary) => BoundaryEvidence::TaskPinned(boundary),
+        None => BoundaryEvidence::None,
+    }
 }
 
 fn parse_sql_rfc3339_utc(raw: &str, label: &str) -> Result<DateTime<Utc>, AdapterError> {
@@ -88,7 +91,7 @@ fn ensure_coding_leased_tx(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_evidence(claim),
+            visibility_evidence: claim_visibility_evidence(claim),
         },
         now_unix_ms,
     )?;
@@ -483,7 +486,7 @@ pub(crate) fn on_worker_stop(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_evidence(claim),
+            visibility_evidence: claim_visibility_evidence(claim),
         },
         ts,
     )
@@ -540,7 +543,7 @@ pub(crate) fn on_worker_queue_review(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_evidence(claim),
+            visibility_evidence: claim_visibility_evidence(claim),
         },
         ts,
     )

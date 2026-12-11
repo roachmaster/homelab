@@ -2,7 +2,7 @@
 
 use super::kernel_dual_write::{
     ensure_coding_head_tx, is_external_resource_profile, now_ms, recipe_visibility_evidence,
-    SeedSpec,
+    BoundaryEvidence, SeedSpec,
 };
 use super::kernel_dual_write_worker::to_adapter_err;
 use super::kernel_store::PgKernelStore;
@@ -18,18 +18,18 @@ use forge_work::kernel::{
 use serde_json::Value;
 use uuid::Uuid;
 
-fn review_job_visibility_evidence(job: &Value) -> Option<VisibilityBoundary> {
+fn review_job_visibility_evidence(job: &Value) -> BoundaryEvidence {
     if let Some(boundary) = job.get("visibility_boundary").and_then(Value::as_str) {
         if boundary == "external" {
-            return Some(VisibilityBoundary::External);
+            return BoundaryEvidence::TaskPinned(VisibilityBoundary::External);
         }
         if boundary == "internal" {
-            return Some(VisibilityBoundary::Internal);
+            return BoundaryEvidence::TaskPinned(VisibilityBoundary::Internal);
         }
     }
     if let Some(recipe) = job.get("pinned_recipe") {
         if let Some(boundary) = recipe_visibility_evidence(recipe) {
-            return Some(boundary);
+            return BoundaryEvidence::TaskPinned(boundary);
         }
     }
     if let Some(rp) = job
@@ -37,13 +37,13 @@ fn review_job_visibility_evidence(job: &Value) -> Option<VisibilityBoundary> {
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
     {
-        return Some(if is_external_resource_profile(rp) {
+        return BoundaryEvidence::TaskPinned(if is_external_resource_profile(rp) {
             VisibilityBoundary::External
         } else {
             VisibilityBoundary::Internal
         });
     }
-    None
+    BoundaryEvidence::None
 }
 
 /// Read the authoritative SQL `lease_expires_at` committed on `forge_agent.coding_reviews`.
@@ -102,7 +102,7 @@ fn ensure_review_head_tx(
     base_revision: Option<&str>,
     attempt_id: Option<Uuid>,
     actor_id: &str,
-    parent_boundary: Option<VisibilityBoundary>,
+    parent_boundary: BoundaryEvidence,
     now_unix_ms: i64,
 ) -> Result<OrchestrationHead, KernelError> {
     let parent = ensure_coding_head_tx(
@@ -115,7 +115,7 @@ fn ensure_review_head_tx(
             agent_profile,
             base_revision,
             actor_id,
-            visibility_boundary: parent_boundary,
+            visibility_evidence: parent_boundary,
         },
         now_unix_ms,
     )?;

@@ -27,23 +27,23 @@ use tokio_postgres::types::Type;
 use uuid::Uuid;
 
 #[derive(Clone)]
-struct FakeHead {
-    correlation_id: Uuid,
-    parent_correlation_id: Option<Uuid>,
-    owner_id: String,
-    project_alias: String,
-    lifecycle_kind: String,
-    visibility_boundary: String,
-    current_stage: String,
-    status: String,
-    assigned_queue: Option<String>,
-    lease_holder: Option<String>,
-    lease_token: Option<Uuid>,
-    lease_expires_at: Option<DateTime<Utc>>,
-    version: i64,
-    last_seq: i64,
-    overview: Value,
-    ts: DateTime<Utc>,
+pub(super) struct FakeHead {
+    pub(super) correlation_id: Uuid,
+    pub(super) parent_correlation_id: Option<Uuid>,
+    pub(super) owner_id: String,
+    pub(super) project_alias: String,
+    pub(super) lifecycle_kind: String,
+    pub(super) visibility_boundary: String,
+    pub(super) current_stage: String,
+    pub(super) status: String,
+    pub(super) assigned_queue: Option<String>,
+    pub(super) lease_holder: Option<String>,
+    pub(super) lease_token: Option<Uuid>,
+    pub(super) lease_expires_at: Option<DateTime<Utc>>,
+    pub(super) version: i64,
+    pub(super) last_seq: i64,
+    pub(super) overview: Value,
+    pub(super) ts: DateTime<Utc>,
 }
 
 impl FakeHead {
@@ -83,19 +83,19 @@ impl FakeHead {
 }
 
 #[derive(Default)]
-struct StatefulKernelSql {
-    coding_task_recipes: Mutex<BTreeMap<Uuid, Value>>,
-    attempt_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
-    review_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
-    next_review_claim_job: Mutex<Option<Value>>,
-    next_renew_deadline_json: Mutex<Option<Value>>,
-    heads: Mutex<BTreeMap<Uuid, FakeHead>>,
-    recorded: Mutex<Vec<(String, Vec<String>)>>,
+pub(super) struct StatefulKernelSql {
+    pub(super) coding_task_recipes: Mutex<BTreeMap<Uuid, Value>>,
+    pub(super) attempt_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
+    pub(super) review_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
+    pub(super) next_review_claim_job: Mutex<Option<Value>>,
+    pub(super) next_renew_deadline_json: Mutex<Option<Value>>,
+    pub(super) heads: Mutex<BTreeMap<Uuid, FakeHead>>,
+    pub(super) recorded: Mutex<Vec<(String, Vec<String>)>>,
 }
 
-struct StatefulHandle<'a>(&'a StatefulKernelSql);
+pub(super) struct StatefulHandle<'a>(pub(super) &'a StatefulKernelSql);
 
-struct ArcStatefulSession(Arc<StatefulKernelSql>);
+pub(super) struct ArcStatefulSession(pub(super) Arc<StatefulKernelSql>);
 
 impl StatementClient for ArcStatefulSession {
     fn execute(&mut self, stmt: Statement<'_>) -> Result<StatementResult, AdapterError> {
@@ -115,7 +115,7 @@ impl SessionClient for ArcStatefulSession {
     }
 }
 
-struct ArcStatefulProvider(Arc<StatefulKernelSql>);
+pub(super) struct ArcStatefulProvider(pub(super) Arc<StatefulKernelSql>);
 
 impl SessionProvider for ArcStatefulProvider {
     fn acquire(&self) -> Result<Box<dyn SessionClient>, AdapterError> {
@@ -391,7 +391,7 @@ impl TransactionClient for StatefulKernelSql {
     }
 }
 
-fn external_pinned_recipe() -> Value {
+pub(super) fn external_pinned_recipe() -> Value {
     json!({
         "version": 2,
         "backend": "muse",
@@ -401,7 +401,7 @@ fn external_pinned_recipe() -> Value {
     })
 }
 
-fn sample_external_claim(task_id: Uuid, recipe: Value) -> Claim {
+pub(super) fn sample_external_claim(task_id: Uuid, recipe: Value) -> Claim {
     let deadline = (Utc::now() + chrono::Duration::seconds(300)).to_rfc3339();
     Claim {
         task_id: task_id.to_string(),
