@@ -1,4 +1,4 @@
-{{- range $target := (.Files.Get "files/release-roles.json" | fromJsonArray) }}
+{{- range $target := (include "forge-jetstream.all-release-roles" . | fromJsonArray) }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

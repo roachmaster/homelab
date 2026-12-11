@@ -1,4 +1,4 @@
-{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "github-observer" "github-ingress") }}
+{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "branch-guardian" "github-observer" "github-ingress") }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -21,7 +21,7 @@ spec:
   {{- else }}
   ingress: []
   {{- end }}
-  {{- if eq .Values.role "event-relay" }}
+  {{- if or (eq .Values.role "event-relay") (eq .Values.role "branch-guardian") }}
   egress:
     - to:
         - podSelector:

@@ -113,10 +113,13 @@ fn jetstream_provisioning_uses_scoped_ports() {
         })
         .then("the broker receives a distinct release consumer identity for each declared runtime role", |world, _| {
             let requests = world.broker.0.borrow();
-            let targets: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json")).unwrap();
+            let mut targets: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json")).unwrap();
+            let extra: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../resources/deploy/k8s/charts/forge-jetstream/files/owned-release-consumers.json")).unwrap();
+            targets.extend(extra);
             let principals: Vec<_> = targets.iter().map(|target| target["name"].as_str().unwrap()).collect();
             ensure(
-                requests.len() == 1 && principals==["portal","mcp","source-agent","ci","pg-proxy"]
+                requests.len() == 1
+                    && principals == ["portal", "mcp", "source-agent", "ci", "pg-proxy", "event-relay", "branch-guardian"]
                     && requests[0].topology.release_consumers == principals,
                 "each runtime role needs its own declared durable consumer",
             )
@@ -153,7 +156,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(has_mac, "expected mac-drive-ingest task consumer")?;
             let expected = Report {
                 task_consumers: 8,
-                release_consumers: 5,
+                release_consumers: 7,
                 workspace_consumers: 4,
             };
             ensure(report == Some(&expected), "expected only consumer counts")

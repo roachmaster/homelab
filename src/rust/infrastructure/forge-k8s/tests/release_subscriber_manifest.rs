@@ -37,6 +37,8 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         ("source-agent", "mission-control"),
         ("ci", "cicd"),
         ("pg-proxy", "database"),
+        ("event-relay", "cicd"),
+        ("branch-guardian", "cicd"),
     ] {
         let secret = format!("forge-jetstream-release-{role}");
         let canonical = credentials[&("cicd", secret.as_str())];
@@ -90,7 +92,7 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         from.iter()
             .filter(|entry| entry.get("namespaceSelector").is_some())
             .count(),
-        5
+        7
     );
     assert!(from
         .iter()

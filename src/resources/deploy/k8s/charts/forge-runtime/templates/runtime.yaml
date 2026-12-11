@@ -12,8 +12,12 @@
 {{- fail "ownedRelease.stager requires dispatchSecret and natsSecret" -}}
 {{- end -}}
 {{- $stagerSubPath := default "" $stager.binarySubPath -}}
-{{- if or (hasPrefix "/" $stagerSubPath) (contains ".." $stagerSubPath) (ne (base $stagerSubPath) "forge-service-stager") -}}
-{{- fail "ownedRelease.stager.binarySubPath must be a clean relative path ending in forge-service-stager" -}}
+{{- if or (hasPrefix "/" $stagerSubPath) (contains ".." $stagerSubPath) (hasPrefix "current/" $stagerSubPath) (not (hasSuffix "/bin/forge-service-stager" $stagerSubPath)) -}}
+{{- fail "ownedRelease.stager.binarySubPath must be a clean relative release path ending in /bin/forge-service-stager (never mutable current/)" -}}
+{{- end -}}
+{{- $stagerSha := default "" $stager.binarySha256 -}}
+{{- if and (ne $stagerSha "") (not (regexMatch "^[0-9a-f]{64}$" $stagerSha)) -}}
+{{- fail "ownedRelease.stager.binarySha256 must be a 64-character lowercase hex SHA-256 digest" -}}
 {{- end -}}
 {{- end -}}
 {{- $portal := eq .Values.role "portal" -}}
@@ -21,12 +25,13 @@
 {{- $mcp := eq .Values.role "mcp" -}}
 {{- $agent := eq .Values.role "source-agent" -}}
 {{- $relay := eq .Values.role "event-relay" -}}
+{{- $guardian := eq .Values.role "branch-guardian" -}}
 {{- $observer := eq .Values.role "github-observer" -}}
 {{- $ingress := eq .Values.role "github-ingress" -}}
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- $ownedBoot := and (not .Values.preview) $artifact.owned -}}
-{{- $roleBinary := get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "portal" "forge-ide-web-host" "mcp" "forge-mcp-db" "source-agent" "forge-agent" "github-observer" "forge-github-observer") .Values.role -}}
+{{- $roleBinary := get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "branch-guardian" "forge-branch-guardian" "portal" "forge-ide-web-host" "mcp" "forge-mcp-db" "source-agent" "forge-agent" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress") .Values.role -}}
 {{- $assets := "/owned/latest/web/portal" -}}
 {{- if not $ownedBoot -}}
 {{- $assets = printf "%s/assets" (default "" $artifact.binaryPath | dir | dir) -}}
@@ -39,8 +44,8 @@
 {{- end -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
-{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
-{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
+{{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "branch-guardian" 10085 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
+{{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081 "branch-guardian" 10085 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -109,7 +114,7 @@ data:
       "replay_capacity":{{ int (default 4096 .Values.ingress.replayCapacity) }},
       "dispatch_timeout_secs":{{ int (default 10 .Values.ingress.dispatchTimeoutSecs) }}
     }
-  {{- else if and (not $relay) (not $observer) }}
+  {{- else if and (not $relay) (not $observer) (not $guardian) }}
   config.json: |
     {
       "listen":{"host":"127.0.0.1","port":18087},
@@ -127,7 +132,7 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
-  {{- if or $portal $endpoint $relay $observer $ownedBoot $ingress }}
+  {{- if or $portal $endpoint $relay $guardian $observer $ownedBoot $ingress }}
   strategy:
     type: Recreate
   {{- end }}
@@ -139,7 +144,7 @@ spec:
       labels:
         app.kubernetes.io/name: {{ .Release.Name | quote }}
         forge.thedevex.com/role: {{ .Values.role | quote }}
-        {{- if $relay }}
+        {{- if or $relay $guardian }}
         forge.thedevex.com/jetstream-client: "true"
         {{- end }}
       annotations:
@@ -159,7 +164,7 @@ spec:
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false
-      {{- if or $endpoint $relay $observer }}
+      {{- if or $endpoint $relay $guardian $observer }}
       nodeSelector: {kubernetes.io/hostname: mission-control}
       {{- end }}
       {{- if $portal }}
@@ -217,7 +222,7 @@ spec:
             {{- if $artifact.claim }}
             - name: release
               mountPath: /source/forge-role
-              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress") .Values.role) | quote }}
+              subPath: {{ printf "releases/%s/bin/%s" $artifact.commit (get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "branch-guardian" "forge-branch-guardian" "github-observer" "forge-github-observer" "github-ingress" "forge-github-ingress") .Values.role) | quote }}
               readOnly: true
             {{- else }}
             - {name: release, mountPath: /source/forge-role, readOnly: true}
@@ -282,7 +287,7 @@ spec:
             - {name: declaration, mountPath: /declaration, readOnly: true}
             - {name: ingress-credentials, mountPath: /input, readOnly: true}
             - {name: private, mountPath: /opt/forge/private}
-        {{- else if not (or $endpoint $relay) }}
+        {{- else if not (or $endpoint $relay $guardian) }}
         - name: prepare-role-configuration
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -300,7 +305,31 @@ spec:
         - name: stage-service-stager
           image: {{ $stager.image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/bin/install", "-m", "0555", {{ printf "/distribution/%s" $stager.binarySubPath | quote }}, "/run/forge-stager/forge-service-stager"]
+          command: ["/usr/bin/node", "-e"]
+          args:
+            - >-
+              const fs=require('fs'),p=require('path'),c=require('crypto');
+              const sha=f=>c.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+              const src=fs.realpathSync(process.env.FORGE_STAGER_SOURCE_PATH);
+              if(!src.endsWith('/bin/forge-service-stager'))process.exit(2);
+              const rel=p.dirname(p.dirname(src));
+              const mp=p.join(rel,'manifest.json'),lp=p.join(rel,'latest.json');
+              const msha=sha(mp);
+              if(fs.existsSync(lp)&&JSON.parse(fs.readFileSync(lp,'utf8')).manifest_sha256!==msha)process.exit(3);
+              const exp=JSON.parse(fs.readFileSync(mp,'utf8')).artifacts['bin/forge-service-stager'];
+              if(!/^[0-9a-f]{64}$/.test(exp||''))process.exit(4);
+              const pin=process.env.FORGE_STAGER_EXPECTED_SHA256||'';
+              if(pin&&pin!==exp)process.exit(5);
+              const dir=process.env.FORGE_STAGER_DEST_DIR||'/run/forge-stager';
+              const tmp=p.join(dir,'.forge-service-stager.tmp'),dst=p.join(dir,'forge-service-stager');
+              fs.copyFileSync(src,tmp);fs.chmodSync(tmp,0o555);
+              if(sha(tmp)!==exp){fs.unlinkSync(tmp);process.exit(6);}
+              fs.renameSync(tmp,dst);
+          env:
+            - {name: FORGE_STAGER_SOURCE_PATH, value: {{ printf "/distribution/%s" $stager.binarySubPath | quote }}}
+            {{- if $stager.binarySha256 }}
+            - {name: FORGE_STAGER_EXPECTED_SHA256, value: {{ $stager.binarySha256 | quote }}}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -316,7 +345,7 @@ spec:
           command: ["/opt/forge/runtime/$(FORGE_ROLE)"]
           {{- if or $portal $agent }}
           args: ["serve", "--config", "$(FORGE_ROLE_CONFIG)"]
-          {{- else if or $relay $observer }}
+          {{- else if or $relay $guardian $observer }}
           args: []
           {{- else }}
           args: ["--config", "$(FORGE_ROLE_CONFIG)"]
@@ -326,6 +355,10 @@ spec:
             {{- if $relay }}
             - {name: FORGE_RELAY_OWNER, value: {{ .Values.relay.owner | quote }}}
             - {name: FORGE_RELAY_NATS_URL, value: "nats://forge-jetstream.cicd.svc.cluster.local:4222"}
+            {{- else if $guardian }}
+            - {name: FORGE_GUARDIAN_NATS_URL, value: "nats://forge-jetstream.cicd.svc.cluster.local:4222"}
+            - {name: FORGE_GUARDIAN_STATE_DIR, value: "/run/forge-guardian-state"}
+            - {name: FORGE_GUARDIAN_READY_FILE, value: "/run/forge-guardian-state/ready"}
             {{- else if $observer }}
             - {name: FORGE_GITHUB_REPOSITORY, value: {{ .Values.observer.repository | quote }}}
             - {name: FORGE_PROJECT_ALIAS, value: {{ .Values.observer.projectAlias | quote }}}
@@ -362,7 +395,7 @@ spec:
           ports:
             - {name: webhook, containerPort: {{ int .Values.ingress.listenPort }}, protocol: TCP}
           {{- end }}
-          {{- if or $ci $endpoint $relay $observer $ingress }}
+          {{- if or $ci $endpoint $relay $guardian $observer $ingress }}
           resources:
             requests: {cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi}
             limits: {cpu: 500m, memory: {{ ternary "256Mi" "128Mi" $mcp }}, ephemeral-storage: 128Mi}
@@ -398,6 +431,8 @@ spec:
             - {name: jetstream-publisher, mountPath: /run/forge-relay-nats, readOnly: true}
             - {name: database-socket, mountPath: /run/postgresql, readOnly: true}
             - {name: relay-state, mountPath: /run/forge-relay-state}
+            {{- else if $guardian }}
+            - {name: guardian-state, mountPath: /run/forge-guardian-state}
             {{- else if $observer }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             - {name: observer-state, mountPath: /run/forge-observer-state}
@@ -554,6 +589,11 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+        {{- else if $guardian }}
+        - name: guardian-state
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         {{- else if $observer }}
         - name: private
           emptyDir:
@@ -620,7 +660,7 @@ spec:
         {{- if $stagerEnabled }}
         - name: stager-distribution
           persistentVolumeClaim:
-            claimName: {{ include "forge-runtime.distributionClaim" . | quote }}
+            claimName: {{ default (ternary "forge-release-binaries-ro" $owned.globalBinariesClaim (eq .Values.role "pg-proxy")) $stager.distributionClaim | quote }}
             readOnly: true
         - name: stager-bin
           emptyDir: {}

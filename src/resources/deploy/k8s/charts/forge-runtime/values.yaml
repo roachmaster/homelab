@@ -88,7 +88,9 @@ ownedRelease:
   stager:
     enabled: false
     image: localhost/forge-base:latest
-    binarySubPath: current/bin/forge-service-stager
+    binarySubPath: latest/bin/forge-service-stager
+    binarySha256: ""
+    distributionClaim: ""
     natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
     sourceMode: local-pvc
     dispatchOrigin: ""
