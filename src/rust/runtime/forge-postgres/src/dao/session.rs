@@ -53,6 +53,38 @@ impl DatabaseSession {
         })
     }
 
+    /// Runs `body` under `REPEATABLE READ` snapshot isolation, retrying boundedly on PostgreSQL
+    /// serialization conflicts (`40001`, e.g. a concurrent same-token lease renewal committing
+    /// between a pre-clear lease snapshot read and the legacy `FOR UPDATE` lock).
+    pub(crate) fn in_repeatable_read_tx_retrying<T>(
+        &mut self,
+        mut body: impl FnMut(&mut Tx<'_, '_>) -> Result<T, AdapterError>,
+    ) -> Result<T, AdapterError> {
+        const MAX_SERIALIZATION_ATTEMPTS: usize = 5;
+        let mut attempt = 0usize;
+        loop {
+            attempt += 1;
+            let result = complete_transaction(&mut body, |callback| {
+                self.client
+                    .transaction(TransactionMode::RepeatableRead, callback)
+            });
+            match result {
+                Ok(value) => return Ok(value),
+                Err(err)
+                    if attempt < MAX_SERIALIZATION_ATTEMPTS
+                        && matches!(
+                            &err,
+                            AdapterError::OutcomeConflict(msg)
+                                if msg.to_ascii_lowercase().contains("could not serialize access")
+                        ) =>
+                {
+                    continue;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
     pub fn query_rows(
         &mut self,
         sql: &str,

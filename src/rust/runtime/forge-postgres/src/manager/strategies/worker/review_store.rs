@@ -102,7 +102,7 @@ impl ReviewStorePort for PgReviewStore {
         let owner = self.factory.config().owner.clone();
         let mut session = self.factory.create().map_err(store_failure)?;
         session
-            .in_tx(|tx| {
+            .in_repeatable_read_tx_retrying(|tx| {
                 let pre_finish_lease_expires_at =
                     crate::dao::kernel_dual_write::try_read_review_lease_expiry_tx(
                         tx, review_id, token,

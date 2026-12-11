@@ -754,7 +754,7 @@ impl WorkerApi {
             return payload.map(PublishReceipt::from_json).transpose();
         }
         let owner = self.session.config().owner.clone();
-        self.session.in_tx(|tx| {
+        self.session.in_repeatable_read_tx_retrying(|tx| {
             let pre_publish_lease_expires_at =
                 crate::dao::kernel_dual_write::try_read_attempt_lease_expiry_tx(
                     tx,
