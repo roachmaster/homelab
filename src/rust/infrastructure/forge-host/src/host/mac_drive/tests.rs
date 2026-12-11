@@ -250,6 +250,8 @@ fn mac_worker_consumes_jetstream_claims_and_settles_over_http_and_emits_workspac
         work: None,
         usage: None,
         release_publisher: None,
+        service_stager: None,
+        artifact_fetch: None,
         github_observer: None,
         drive_packets: Some(svc),
     });
