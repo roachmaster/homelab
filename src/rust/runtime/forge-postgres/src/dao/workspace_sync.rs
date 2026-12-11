@@ -5,7 +5,7 @@ use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work::worker::workspace_sync::{
     Assignment, PublishDisposition, PublishLease, PublishStop, PublishStore, RepairDisposition,
-    RepairLease, RepairStop, RepairStore, SyncStoreRequest, SyncStoreResponse, Target,
+    RepairLease, RepairStop, RepairStore, SyncAttempt, SyncStoreRequest, SyncStoreResponse, Target,
     WorkspaceLedger,
 };
 use serde_json::Value;
@@ -103,6 +103,10 @@ impl PgWorkspaceStore {
                 )
                 .map_err(protocol)
         })
+    }
+
+    pub fn active_sync(&self) -> Result<Option<SyncAttempt>, String> {
+        self.update(true, |state| Ok(state.active_sync(self.holder)))
     }
 
     pub fn active_publish(&self) -> Result<Option<PublishLease>, String> {
@@ -247,6 +251,32 @@ impl RepairStore for PgWorkspaceStore {
         self.update(false, |state| {
             Ok(state.finish_repair(self.holder, &lease, &main))
         })
+    }
+
+    fn active_sync(&self) -> Result<Option<SyncAttempt>, String> {
+        PgWorkspaceStore::active_sync(self)
+    }
+
+    fn record_verified_publish_receipt(
+        &self,
+        source_lease: Uuid,
+        verification_digest: &str,
+        verified_by: &str,
+    ) -> Result<Uuid, String> {
+        PgWorkspaceStore::record_verified_publish_receipt(
+            self,
+            source_lease,
+            verification_digest,
+            verified_by,
+        )
+    }
+
+    fn promote_verified_publish(
+        &self,
+        source_lease: Uuid,
+        verification_receipt_id: Uuid,
+    ) -> Result<PublishLease, String> {
+        PgWorkspaceStore::promote_verified_publish(self, source_lease, verification_receipt_id)
     }
 
     fn active_publish(&self) -> Result<Option<PublishLease>, String> {

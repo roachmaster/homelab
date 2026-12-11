@@ -1,11 +1,27 @@
 //! Exclusive `Publish` writer lease transitions on `WorkspaceLedger`.
 
-use super::{PublishLease, Target, WorkspaceLedger, Writer, MAX_FAILURES};
+use super::{PublishLease, SyncAttempt, Target, WorkspaceLedger, Writer, MAX_FAILURES};
 use crate::worker::workspace_sync::coordinator::revision;
 use crate::worker::workspace_sync::{PublishDisposition, PublishStop};
 use uuid::Uuid;
 
 impl WorkspaceLedger {
+    /// Return the active `Sync` writer attempt owned by `holder`, if any.
+    pub fn active_sync(&self, holder: Uuid) -> Option<SyncAttempt> {
+        match &self.writer {
+            Some(Writer::Sync {
+                lease,
+                holder: current_holder,
+                target,
+            }) if *current_holder == holder => Some(SyncAttempt {
+                scope: self.assignment.scope.clone(),
+                lease: *lease,
+                main_revision: target.revision.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     /// Acquire an exclusive `Publish` writer lease pinned to an independently
     /// verified publication receipt identity in `forge_kernel.workspace_publish_receipts`.
     pub fn acquire_publish(

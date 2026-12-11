@@ -4,8 +4,11 @@ use crate::dao::workspace_jobs::{PublishOrders, RepairOrders, SyncOrders, Worksp
 use crate::dao::workspace_sync::PgWorkspaceStore;
 use crate::io_client::TransactionClient;
 use crate::PgConfig;
-use forge_core::{bootstrap::PreparedGroup, provider::Factory};
-use forge_work::worker::workspace_sync::{Assignment, WorkspacePublishHandoffTask};
+use forge_core::{bootstrap::PreparedGroup, io_client::IoClient, provider::Factory};
+use forge_work::worker::workspace_sync::{
+    Assignment, BundleVerificationCompletion, DisabledVerificationObserver, VerificationLookup,
+    WorkspacePublishHandoffTask,
+};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -112,11 +115,38 @@ pub fn create_workspace_proxy_with_publish<J: Clone, R: Clone, P: Clone>(
     ),
     String,
 > {
-    let proxy = forge_work::worker::boot::register_workspace_proxy_with_publish(
+    create_workspace_proxy_with_publish_and_verifier(
+        store,
+        assignment,
+        sync,
+        repair,
+        publish,
+        DisabledVerificationObserver,
+    )
+}
+
+/// Compose the workspace actor with `Sync`, `Repair`, `Publish`, and an injected
+/// verifier-receipt observer that automatically triggers `WorkspacePublishHandoffTask`.
+pub fn create_workspace_proxy_with_publish_and_verifier<J: Clone, R: Clone, P: Clone, V: Clone>(
+    store: PreparedGroup<WorkspaceStoreFactory>,
+    assignment: Assignment,
+    sync: J,
+    repair: R,
+    publish: P,
+    verifier: V,
+) -> Result<
+    (
+        PgWorkspaceStore,
+        forge_work::worker::workspace_sync::Proxy<PgWorkspaceStore, J, R, P, V>,
+    ),
+    String,
+> {
+    let proxy = forge_work::worker::boot::register_workspace_proxy_with_publish_and_verifier(
         assignment.clone(),
         sync,
         repair,
         publish,
+        verifier,
     )?;
     let frozen = forge_core::bootstrap::Registry::new()
         .register(store)
@@ -148,8 +178,43 @@ pub fn installed_workspace_proxy(
     >,
     String,
 > {
+    installed_workspace_proxy_with_verifier(
+        config,
+        assignment,
+        holder,
+        DisabledVerificationObserver,
+    )
+}
+
+/// Compose the installed workspace proxy with an injected verifier-receipt observer
+/// so passing bundle verifications automatically drive the M0088 publish handoff.
+pub fn installed_workspace_proxy_with_verifier<V>(
+    config: PgConfig,
+    assignment: Assignment,
+    holder: Uuid,
+    verifier: V,
+) -> Result<
+    impl forge_core::task::Task<
+        Input = (),
+        Output = forge_work::worker::workspace_sync::Turn,
+        Error = forge_work::worker::workspace_sync::SyncError,
+    >,
+    String,
+>
+where
+    V: IoClient<
+            Request = VerificationLookup,
+            Response = Option<BundleVerificationCompletion>,
+            Error = String,
+        > + Clone,
+{
     validate_workspace_config(&config, &assignment)?;
-    installed_workspace_proxy_with(assignment, holder, super::native_transactions(config))
+    installed_workspace_proxy_with_verifier_transactions(
+        assignment,
+        holder,
+        super::native_transactions(config),
+        verifier,
+    )
 }
 
 pub fn installed_workspace_proxy_with(
@@ -164,14 +229,43 @@ pub fn installed_workspace_proxy_with(
     >,
     String,
 > {
+    installed_workspace_proxy_with_verifier_transactions(
+        assignment,
+        holder,
+        transactions,
+        DisabledVerificationObserver,
+    )
+}
+
+pub fn installed_workspace_proxy_with_verifier_transactions<V>(
+    assignment: Assignment,
+    holder: Uuid,
+    transactions: Arc<dyn TransactionClient>,
+    verifier: V,
+) -> Result<
+    impl forge_core::task::Task<
+        Input = (),
+        Output = forge_work::worker::workspace_sync::Turn,
+        Error = forge_work::worker::workspace_sync::SyncError,
+    >,
+    String,
+>
+where
+    V: IoClient<
+            Request = VerificationLookup,
+            Response = Option<BundleVerificationCompletion>,
+            Error = String,
+        > + Clone,
+{
     let store = register_workspace_store_with(assignment.clone(), holder, transactions.clone())?;
     let orders = WorkspaceOrders::new(transactions, assignment.clone(), holder);
-    create_workspace_proxy_with_publish(
+    create_workspace_proxy_with_publish_and_verifier(
         store,
         assignment,
         SyncOrders(orders.clone()),
         RepairOrders(orders.clone()),
         PublishOrders(orders),
+        verifier,
     )
     .map(|(_, proxy)| proxy)
 }

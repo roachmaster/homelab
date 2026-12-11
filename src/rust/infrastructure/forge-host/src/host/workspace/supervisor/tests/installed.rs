@@ -329,6 +329,187 @@ fn a_finished_checkout_keeps_the_lease_until_independent_verification() {
 }
 
 #[test]
+fn installed_workspace_control_and_supervisor_complete_publish_handoff_on_verifier_pass() {
+    use crate::workspace_wake::CoordinatorHealth;
+    use forge_postgres::boot::installed_workspace_proxy_with_verifier_transactions;
+    use forge_work::worker::workspace_sync::{FsVerificationReceiptReader, VerifiedPublishReceipt};
+    use sha2::{Digest, Sha256};
+    use std::os::unix::net::UnixStream;
+
+    let assignment = grok_assignment();
+    let main = "a".repeat(40);
+    let before = "f".repeat(40);
+    let checkpoint = "b".repeat(40);
+    let candidate = "c".repeat(40);
+    let tree = "d".repeat(40);
+
+    let db = Arc::new(WorkspaceDatabase::assigned(assignment.clone()));
+    db.desire(Target {
+        sequence: 1,
+        revision: main.clone(),
+    });
+    let owner = assignment.coordinator_id().unwrap();
+
+    let results_dir = std::env::temp_dir().join(format!(
+        "forge-host-verifier-results-{}-{}",
+        std::process::id(),
+        owner
+    ));
+    std::fs::create_dir_all(&results_dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(results_dir.clone());
+
+    let verifier = FsVerificationReceiptReader::new(results_dir.clone()).unwrap();
+    let proxy = installed_workspace_proxy_with_verifier_transactions(
+        assignment.clone(),
+        owner,
+        db.clone(),
+        verifier,
+    )
+    .unwrap();
+
+    let api = Wire::default();
+    api.0.lock().unwrap().map = json!({
+        "kind": "ConfigMap",
+        "metadata": {
+            "namespace": "cicd",
+            "name": "forge-grok-writer-grant",
+            "resourceVersion": "1"
+        }
+    });
+    let sessions = DatabaseSessionFactory::with_transport(
+        PgConfig {
+            user: "forge_workspace_supervisor".into(),
+            ..PgConfig::new("mission-control")
+        },
+        Arc::new(SupervisorWire(db.clone())),
+    );
+    let supervisor = compose(
+        sessions,
+        Cluster {
+            api: api.clone(),
+            template: Arc::new(template()),
+            reports: results_dir.join("unused-reports"),
+        },
+    )
+    .unwrap();
+
+    let mut health = CoordinatorHealth::default();
+    let mut trigger_turn = |expected_ok: bool| {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        use std::io::{Read, Write};
+        client.write_all(b"T").unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
+        health.handle(server, &proxy).unwrap();
+        let mut reply = [0u8; 1];
+        client.read_exact(&mut reply).unwrap();
+        assert_eq!(reply == *b"K", expected_ok);
+    };
+
+    // 1. Coordinator turn admits Sync; supervisor spawns Job and delivers Sync grant.
+    trigger_turn(true);
+    assert_eq!(supervisor.run(()).unwrap().delivered, 1);
+    let prep_lease = *db.orders().keys().next().unwrap();
+
+    // 2. Writer completes `prepared` with bundle; supervisor records `bundle_ready`.
+    let prepared = json!({
+        "status": "prepared",
+        "checkout": {
+            "attempt": {"scope": assignment.scope, "lease": prep_lease, "main_revision": main},
+            "assigned_branch": assignment.branch,
+            "fetched_feature": before,
+            "checkpoint": checkpoint,
+            "candidate": candidate,
+            "candidate_tree": tree,
+            "bundle": {"bytes": 8192, "sha256": "e".repeat(64)}
+        }
+    });
+    {
+        let mut state = api.0.lock().unwrap();
+        let p = state.pod.as_mut().unwrap();
+        p["metadata"]["uid"] = json!(POD);
+        p["status"] = json!({
+            "phase": "Succeeded",
+            "containerStatuses": [done("writer", Some(&prepared))],
+            "initContainerStatuses": [done("verify-writer", None)]
+        });
+    }
+    assert_eq!(supervisor.run(()).unwrap().recorded, 1);
+    assert!(db.verification_input(prep_lease).is_some());
+    // Still no verifier receipt: coordinator stays pending with 1 order.
+    trigger_turn(true);
+    assert_eq!(db.orders().len(), 1);
+
+    // 3. Verifier writes passing v4 receipt into mounted results_dir -> next coordinator
+    //    turn automatically runs WorkspacePublishHandoffTask and admits the Publish order.
+    let verifier_receipt = serde_json::to_vec(&json!({
+        "version": 4,
+        "action_id": prep_lease.to_string(),
+        "branch_scope": "feature/grok",
+        "expected_main": main,
+        "verification_profile": "forge-sdlc-jenkins-v4",
+        "status": "passed",
+        "failure": null,
+        "cleanup_confirmed": true,
+        "request_sha256": "1".repeat(64),
+        "log_sha256": "2".repeat(64),
+    }))
+    .unwrap();
+    let expected_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
+    std::fs::write(
+        results_dir.join(format!("{prep_lease}.json")),
+        &verifier_receipt,
+    )
+    .unwrap();
+    trigger_turn(true);
+    assert_eq!(db.orders().len(), 2);
+
+    // Reset simulated Kube API for the newly admitted Publish Job and advance supervisor.
+    {
+        let mut state = api.0.lock().unwrap();
+        state.job = None;
+        state.pod = None;
+        state.map["metadata"]["resourceVersion"] = json!("2");
+    }
+    assert_eq!(supervisor.run(()).unwrap().delivered, 1);
+    let projected_receipt: VerifiedPublishReceipt = {
+        let state = api.0.lock().unwrap();
+        let raw = state.map["data"]["verified-receipt.json"].as_str().unwrap();
+        serde_json::from_str(raw).unwrap()
+    };
+    assert_eq!(projected_receipt.source_lease, prep_lease);
+    assert_eq!(projected_receipt.verification_digest, expected_digest);
+    assert_eq!(projected_receipt.target_ref, "refs/heads/feature/grok");
+    assert_eq!(projected_receipt.receipt.candidate, candidate);
+
+    // 4. Publish writer completes -> supervisor records atomic settlement -> coordinator finishes.
+    let published = json!({
+        "status": "published",
+        "ref_name": "refs/heads/feature/grok",
+        "before_oid": before,
+        "after_oid": candidate,
+        "tree_sha": tree,
+        "verification_digest": expected_digest,
+    });
+    {
+        let mut state = api.0.lock().unwrap();
+        let p = state.pod.as_mut().unwrap();
+        p["status"] = json!({
+            "phase": "Succeeded",
+            "containerStatuses": [done("writer", Some(&published))],
+            "initContainerStatuses": [done("verify-writer", None)]
+        });
+    }
+    assert_eq!(supervisor.run(()).unwrap().recorded, 1);
+    trigger_turn(true);
+}
+
+#[test]
 fn a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection() {
     use forge_work::worker::workspace_sync::{GrantClusterRequest, WriterIntent};
     let api = Wire::default();

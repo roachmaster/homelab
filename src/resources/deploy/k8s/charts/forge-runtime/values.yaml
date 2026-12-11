@@ -7,6 +7,9 @@ proxyInfrastructure:
   manageDistributionClaims: false
   proxyBootstrapSubPath: current/bin/forge-proxy-bootstrap
   workspaceControlSubPath: current/bin/forge-workspace-control
+  # Host directory where the trusted verifier writes immutable pass receipts
+  # (<source_lease>.json), mounted strictly read-only into workspace-control.
+  verificationResultsPath: /var/lib/forge-provisioning/delivery-ci-results
   # Interactive SSH -> kubectl exec workbench seats admitted alongside headless
   # writer Jobs. agy and grok remain strictly headless-Job-only.
   interactiveAgents:

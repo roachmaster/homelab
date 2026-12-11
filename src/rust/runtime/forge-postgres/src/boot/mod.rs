@@ -90,8 +90,10 @@ pub use crate::dao::workspace_jobs::PublishOrders;
 pub use crate::dao::workspace_sync::PgWorkspaceStore;
 pub use forge_work::worker::workspace_sync::PublishOrderObservation;
 pub use workspace_sync::{
-    create_workspace_proxy, create_workspace_proxy_with_publish, installed_workspace_proxy,
-    installed_workspace_proxy_with, installed_workspace_publish_handoff,
+    create_workspace_proxy, create_workspace_proxy_with_publish,
+    create_workspace_proxy_with_publish_and_verifier, installed_workspace_proxy,
+    installed_workspace_proxy_with, installed_workspace_proxy_with_verifier,
+    installed_workspace_proxy_with_verifier_transactions, installed_workspace_publish_handoff,
     installed_workspace_publish_handoff_with, register_workspace_store,
     register_workspace_store_with, WorkspaceStoreFactory,
 };

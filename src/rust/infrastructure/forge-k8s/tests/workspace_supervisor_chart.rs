@@ -615,6 +615,91 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         assert!(!cov_out.manifest_yaml.contains(".netrc"));
         assert!(!cov_out.manifest_yaml.contains("140.82.112.0"));
     }
+
+    // Installed workspace-control mounts verifier results read-only for automatic publish handoff
+    // while keeping the untrusted smoke container isolated from verification results and DB socket.
+    let proxy_overlay = root
+        .join("src/resources/deploy/k8s/environments/mission-control/forge-agy-proxy-smoke.yaml");
+    let proxy_out = render
+        .run(HelmTemplateInput {
+            release: "forge-agy-proxy-smoke".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![proxy_overlay.clone()],
+            set_values: Default::default(),
+            set_string_values: Default::default(),
+        })
+        .unwrap();
+    let proxy_docs: Vec<Value> = parse_rendered_documents(&proxy_out.manifest_yaml)
+        .unwrap()
+        .into_iter()
+        .map(|doc| serde_json::to_value(doc).unwrap())
+        .collect();
+    let proxy_deploy = proxy_docs
+        .iter()
+        .find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "forge-agy-proxy-smoke")
+        .expect("missing forge-agy-proxy-smoke Deployment");
+    let proxy_pod = &proxy_deploy["spec"]["template"]["spec"];
+    let control = proxy_pod["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "workspace-control")
+        .expect("missing workspace-control container");
+    let smoke = proxy_pod["containers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "smoke")
+        .expect("missing smoke container");
+    assert!(control["env"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["name"] == "FORGE_VERIFICATION_RESULTS_DIR"
+            && e["value"] == "/run/forge-verification-results"));
+    assert!(control["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["name"] == "verification-results"
+            && m["mountPath"] == "/run/forge-verification-results"
+            && m["readOnly"] == true));
+    assert!(smoke["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["name"] != "verification-results" && m["name"] != "database-socket"));
+    assert!(proxy_pod["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "verification-results"
+            && v["hostPath"]["path"] == "/var/lib/forge-provisioning/delivery-ci-results"));
+    for bad_path in [
+        "relative/results",
+        "/var/lib/../etc",
+        "/mnt/data/forge-homelab",
+    ] {
+        let mut set_string = BTreeMap::new();
+        set_string.insert(
+            "proxyInfrastructure.verificationResultsPath".into(),
+            bad_path.into(),
+        );
+        assert!(
+            render
+                .run(HelmTemplateInput {
+                    release: "forge-agy-proxy-smoke".into(),
+                    namespace: "cicd".into(),
+                    chart_dir: "forge-runtime".into(),
+                    values_files: vec![proxy_overlay.clone()],
+                    set_values: Default::default(),
+                    set_string_values: set_string,
+                })
+                .is_err(),
+            "unsafe verificationResultsPath {bad_path} must fail Helm render"
+        );
+    }
 }
 
 #[test]
