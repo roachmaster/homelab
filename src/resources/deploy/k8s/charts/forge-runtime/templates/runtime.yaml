@@ -26,7 +26,7 @@
 {{- $endpoint := or $mcp $agent -}}
 {{- $artifact := default .Values.release .Values.preview -}}
 {{- $ownedBoot := and (not .Values.preview) $artifact.owned -}}
-{{- $roleBinary := get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "portal" "forge-ide-web-host" "mcp" "forge-mcp-db" "source-agent" "forge-agent") .Values.role -}}
+{{- $roleBinary := get (dict "pg-proxy" "forge-pg-proxy" "ci" "forge-ci-service" "event-relay" "forge-event-relay" "portal" "forge-ide-web-host" "mcp" "forge-mcp-db" "source-agent" "forge-agent" "github-observer" "forge-github-observer") .Values.role -}}
 {{- $assets := "/owned/latest/web/portal" -}}
 {{- if not $ownedBoot -}}
 {{- $assets = printf "%s/assets" (default "" $artifact.binaryPath | dir | dir) -}}
@@ -159,7 +159,7 @@ spec:
         checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false
-      {{- if or $endpoint $relay }}
+      {{- if or $endpoint $relay $observer }}
       nodeSelector: {kubernetes.io/hostname: mission-control}
       {{- end }}
       {{- if $portal }}

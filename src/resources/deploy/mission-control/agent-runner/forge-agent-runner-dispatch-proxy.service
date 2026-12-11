@@ -1,0 +1,15 @@
+[Unit]
+Description=Forward Mission Control 192.168.4.162:18083 to loopback forge-runner 127.0.0.1:18083
+Requires=forge-agent-runner.service forge-agent-runner-dispatch-proxy.socket
+After=forge-agent-runner.service forge-agent-runner-dispatch-proxy.socket
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=infinity 127.0.0.1:18083
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET

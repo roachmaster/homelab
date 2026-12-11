@@ -87,4 +87,31 @@ spec:
   {{- else }}
   egress: []
   {{- end }}
+{{- if eq .Values.role "github-observer" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: forge-runner-dispatch
+spec:
+  ports:
+    - name: http
+      protocol: TCP
+      port: {{ int .Values.observer.dispatchPort }}
+      targetPort: {{ int .Values.observer.dispatchPort }}
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: forge-runner-dispatch
+subsets:
+  - addresses:
+      {{- range $cidr := .Values.observer.runnerCidrs }}
+      - ip: {{ regexReplaceAll "/(32|128)$" $cidr "" | quote }}
+      {{- end }}
+    ports:
+      - name: http
+        protocol: TCP
+        port: {{ int .Values.observer.dispatchPort }}
+{{- end }}
 {{- end }}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Mission Control LAN/K3s forwarder socket for Forge runner dispatch
+Requires=forge-agent-runner.service
+After=forge-agent-runner.service network-online.target
+
+[Socket]
+ListenStream=192.168.4.162:18083
+Accept=no
+Backlog=64
+
+[Install]
+WantedBy=sockets.target

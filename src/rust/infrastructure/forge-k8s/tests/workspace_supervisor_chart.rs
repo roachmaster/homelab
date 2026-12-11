@@ -271,7 +271,10 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
     assert!(docs.iter().all(|d| d["kind"] != "Job"));
 
     // Verify workspace-writer-identity guards all four Secret reference vectors.
-    let writer_id_policy = get("ValidatingAdmissionPolicy", "forge-workspace-writer-identity");
+    let writer_id_policy = get(
+        "ValidatingAdmissionPolicy",
+        "forge-workspace-writer-identity",
+    );
     let reserved_expr = writer_id_policy["spec"]["matchConditions"][1]["expression"]
         .as_str()
         .unwrap();
@@ -339,8 +342,9 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             vec![own_secret.clone()],
             "{name} writer template must reference strictly its own per-agent Secret"
         );
-        assert!(volumes.iter().any(|v| v["name"] == "git-writer"
-            && v["secret"]["secretName"] == own_secret));
+        assert!(volumes
+            .iter()
+            .any(|v| v["name"] == "git-writer" && v["secret"]["secretName"] == own_secret));
         assert!(spec["containers"][0]["volumeMounts"]
             .as_array()
             .unwrap()
@@ -364,7 +368,10 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         get("ConfigMap", &grant);
 
         // Verify per-agent pod admission policy matches ONLY its own per-agent Secret and guards all 4 vectors.
-        let pod_policy = get("ValidatingAdmissionPolicy", &format!("forge-{name}-workspace-pods"));
+        let pod_policy = get(
+            "ValidatingAdmissionPolicy",
+            &format!("forge-{name}-workspace-pods"),
+        );
         let match_expr = pod_policy["spec"]["matchConditions"][0]["expression"]
             .as_str()
             .unwrap();
@@ -441,20 +448,26 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
 
         // Vector 1: direct Secret volume targeting victim's Secret.
         let mut v1_pod = canonical_pod.clone();
-        v1_pod["spec"]["volumes"].as_array_mut().unwrap().push(json!({
-            "name": "stolen-direct",
-            "secret": {"secretName": victim_secret}
-        }));
+        v1_pod["spec"]["volumes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "stolen-direct",
+                "secret": {"secretName": victim_secret}
+            }));
         assert!(policy_matches_pod(victim, &v1_pod));
         assert!(!policy_admits_writer_pod(victim, &v1_pod, victim_param));
         assert!(!policy_admits_writer_pod(name, &v1_pod, pod_tpl_spec));
 
         // Vector 2: projected Secret volume targeting victim's Secret.
         let mut v2_pod = canonical_pod.clone();
-        v2_pod["spec"]["volumes"].as_array_mut().unwrap().push(json!({
-            "name": "stolen-projected",
-            "projected": {"sources": [{"secret": {"name": victim_secret}}]}
-        }));
+        v2_pod["spec"]["volumes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "stolen-projected",
+                "projected": {"sources": [{"secret": {"name": victim_secret}}]}
+            }));
         assert!(policy_matches_pod(victim, &v2_pod));
         assert!(!policy_admits_writer_pod(victim, &v2_pod, victim_param));
 
@@ -617,9 +630,8 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
         Config::default(),
     )));
     let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
-    let overlay = root.join(
-        "src/resources/deploy/k8s/environments/mission-control/forge-github-observer.yaml",
-    );
+    let overlay = root
+        .join("src/resources/deploy/k8s/environments/mission-control/forge-github-observer.yaml");
     let out = render
         .run(HelmTemplateInput {
             release: "forge-github-observer".into(),
@@ -641,72 +653,49 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
             .unwrap_or_else(|| panic!("missing rendered {kind}/{name}"))
     };
 
-    // 1. Paired credential Secret provisioned with hex bearer token (matching forge-runner's
-    //    load_scoped_token 32..=128 ASCII hex requirement) and HMAC secret.
-    let secret = get("Secret", "forge-github-observer-credentials");
-    let decode_b64 = |b64: &str| -> String {
-        let mut out = Vec::new();
-        let mut buf: u32 = 0;
-        let mut bits: u8 = 0;
-        for b in b64.bytes() {
-            if b == b'=' {
-                break;
-            }
-            let v: u32 = match b {
-                b'A'..=b'Z' => (b - b'A') as u32,
-                b'a'..=b'z' => (b - b'a' + 26) as u32,
-                b'0'..=b'9' => (b - b'0' + 52) as u32,
-                b'+' => 62,
-                b'/' => 63,
-                _ => panic!("unexpected base64 byte {b} in {b64}"),
-            };
-            buf = (buf << 6) | v;
-            bits += 6;
-            if bits >= 8 {
-                bits -= 8;
-                out.push(((buf >> bits) & 0xff) as u8);
-            }
-        }
-        String::from_utf8(out).expect("utf8 decoded secret")
-    };
-    let token_raw = decode_b64(
-        secret["data"]["github-observer.token"]
-            .as_str()
-            .expect("observer Secret must provision github-observer.token"),
-    );
-    assert_eq!(
-        token_raw.len(),
-        64,
-        "github-observer.token must be 64 hex chars for forge-runner load_scoped_token"
+    // 1. Observer overlay selects /owned/latest (zero hardcoded commit SHAs or host release paths),
+    //    and Helm renders ZERO Secret objects because setup-runner.sh is the sole credential owner.
+    assert!(
+        docs.iter().all(|d| d["kind"] != "Secret"),
+        "forge-github-observer chart must NOT generate Secret objects (setup-runner.sh is sole owner)"
     );
     assert!(
-        token_raw.bytes().all(|b| b.is_ascii_hexdigit()),
-        "github-observer.token must be ASCII hex to pass forge-runner load_scoped_token: {token_raw}"
-    );
-    let hmac_raw = decode_b64(
-        secret["data"]["github-observer.hmac"]
-            .as_str()
-            .expect("observer Secret must provision github-observer.hmac"),
-    );
-    assert!(
-        (16..=256).contains(&hmac_raw.len()),
-        "github-observer.hmac must be 16..=256 bytes, got {}",
-        hmac_raw.len()
+        !out.manifest_yaml.contains("/opt/homelab-forge/releases/"),
+        "observer must boot from /owned/latest, not a hardcoded host release path"
     );
 
-    // 2. Deployment runs forge-github-observer confined, read-only rootfs, zero inbound ports,
-    //    zero database socket, zero workspace PVC, zero git-writer Secret.
+    // 2. Deployment runs forge-github-observer confined from /owned/latest, read-only rootfs,
+    //    zero inbound ports, zero database socket, zero workspace PVC, zero git-writer Secret,
+    //    consuming the pre-provisioned forge-github-observer-credentials Secret.
     let deploy = get("Deployment", "forge-github-observer");
     let pod = &deploy["spec"]["template"]["spec"];
     assert_eq!(pod["automountServiceAccountToken"], false);
+    assert_eq!(
+        pod["nodeSelector"]["kubernetes.io/hostname"],
+        "mission-control"
+    );
     assert_eq!(pod["securityContext"]["runAsUser"], 10083);
-    assert!(pod["initContainers"]
-        .as_array()
-        .unwrap()
+    let inits = pod["initContainers"].as_array().unwrap();
+    let stage = inits
+        .iter()
+        .find(|c| c["name"] == "stage-owned-release")
+        .expect("observer must stage binary from /owned/latest");
+    assert!(
+        stage["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "/owned/latest/bin/forge-github-observer"),
+        "observer must copy /owned/latest/bin/forge-github-observer"
+    );
+    assert!(inits
         .iter()
         .any(|c| c["name"] == "prepare-observer-credentials"));
     let container = &pod["containers"][0];
-    assert_eq!(container["command"], json!(["/opt/forge/runtime/$(FORGE_ROLE)"]));
+    assert_eq!(
+        container["command"],
+        json!(["/opt/forge/runtime/$(FORGE_ROLE)"])
+    );
     assert!(container.get("ports").is_none());
     assert_eq!(
         container["readinessProbe"]["exec"]["command"],
@@ -718,9 +707,18 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
         ("FORGE_GITHUB_REPOSITORY", "roachmaster/homelab"),
         ("FORGE_PROJECT_ALIAS", "homelab"),
         ("FORGE_DISPATCH_BASE_URL", "http://192.168.4.162:18083"),
-        ("FORGE_OBSERVER_TOKEN_FILE", "/opt/forge/private/github-observer.token"),
-        ("FORGE_OBSERVER_HMAC_FILE", "/opt/forge/private/github-observer.hmac"),
-        ("FORGE_OBSERVER_READY_FILE", "/run/forge-observer-state/ready"),
+        (
+            "FORGE_OBSERVER_TOKEN_FILE",
+            "/opt/forge/private/github-observer.token",
+        ),
+        (
+            "FORGE_OBSERVER_HMAC_FILE",
+            "/opt/forge/private/github-observer.hmac",
+        ),
+        (
+            "FORGE_OBSERVER_READY_FILE",
+            "/run/forge-observer-state/ready",
+        ),
     ] {
         assert!(
             env.iter().any(|e| e["name"] == k && e["value"] == expected),
@@ -728,12 +726,17 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
         );
     }
     let vols = pod["volumes"].as_array().unwrap();
+    assert!(vols.iter().any(|v| v["name"] == "owned-release"
+        && v["persistentVolumeClaim"]["claimName"] == "forge-github-observer-owned"
+        && v["persistentVolumeClaim"]["readOnly"] == true));
     assert!(vols.iter().all(|v| v["name"] != "database-socket"));
-    assert!(pod_spec_secret_refs(pod)
-        .iter()
-        .all(|s| s == "forge-github-observer-credentials"));
+    assert_eq!(
+        pod_spec_secret_refs(pod),
+        vec!["forge-github-observer-credentials".to_string()]
+    );
 
-    // 3. NetworkPolicy enforces zero ingress and bounded GitHub 443 + runner egress.
+    // 3. NetworkPolicy enforces zero ingress and bounded GitHub 443 + runner egress,
+    //    and cluster Service + Endpoints expose the Mission Control forwarder endpoint.
     let net = get("NetworkPolicy", "forge-github-observer-runtime");
     assert_eq!(net["spec"]["ingress"], json!([]));
     let egress = net["spec"]["egress"].as_array().unwrap();
@@ -743,7 +746,34 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
     assert_eq!(egress[3]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
     assert_eq!(egress[3]["ports"][0]["port"], 18083);
 
-    // 4. Reject overly broad or private observer.githubCidrs at render time.
+    let svc = get("Service", "forge-runner-dispatch");
+    assert_eq!(svc["spec"]["ports"][0]["port"], 18083);
+    assert_eq!(svc["spec"]["ports"][0]["targetPort"], 18083);
+    let ep = get("Endpoints", "forge-runner-dispatch");
+    assert_eq!(ep["subsets"][0]["addresses"][0]["ip"], "192.168.4.162");
+    assert_eq!(ep["subsets"][0]["ports"][0]["port"], 18083);
+
+    // 4. Tracked host forwarder + sole-owner setup-runner.sh + firewall alignment.
+    let runner_dir = root.join("src/resources/deploy/mission-control/agent-runner");
+    let proxy_socket =
+        fs::read_to_string(runner_dir.join("forge-agent-runner-dispatch-proxy.socket")).unwrap();
+    assert!(proxy_socket.contains("ListenStream=192.168.4.162:18083"));
+    let proxy_service =
+        fs::read_to_string(runner_dir.join("forge-agent-runner-dispatch-proxy.service")).unwrap();
+    assert!(proxy_service.contains("systemd-socket-proxyd"));
+    assert!(proxy_service.contains("127.0.0.1:18083"));
+    let setup_runner = fs::read_to_string(runner_dir.join("setup-runner.sh")).unwrap();
+    assert!(setup_runner.contains("forge-github-observer-credentials"));
+    assert!(setup_runner.contains("provision-git-writer-secrets.sh"));
+    assert!(setup_runner.contains("forge-agent-runner-dispatch-proxy.socket"));
+    let firewall = fs::read_to_string(
+        root.join("src/resources/deploy/k8s/environments/mission-control/forge-host-firewall.yaml"),
+    )
+    .unwrap();
+    assert!(firewall.contains("iifname \"cni0\" accept"));
+    assert!(firewall.contains("18083"));
+
+    // 5. Reject overly broad or private observer.githubCidrs at render time.
     for bad_cidr in ["0.0.0.0/0", "10.43.0.0/16", "192.168.4.0/24"] {
         let mut set_values = BTreeMap::new();
         set_values.insert("observer.githubCidrs[0]".into(), bad_cidr.to_string());
