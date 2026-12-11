@@ -163,7 +163,7 @@ fn round2_item_a_contrary_internal_alias_cannot_suppress_pinned_external_classif
                     correlation_id, seq, sub_event_id, node_role, node_kind, node_name, actor_id, \
                     idempotency_key, payload \
                  ) VALUES ($1, 1, $2, 'starting', 'lifecycle.started', 'coding.seeded', 'system', \
-                           'seed_start_r2a', '{\"kind\":\"lifecycle.started\",\"title\":\"Seeded\",\"metadata\":{}}'::jsonb)",
+                           'seed_start_r2a', '{\"title\":\"Seeded\",\"metadata\":{}}'::jsonb)",
                 &[&task_misseeded, &Uuid::new_v4()],
             )
             .await
@@ -185,7 +185,7 @@ fn round2_item_a_contrary_internal_alias_cannot_suppress_pinned_external_classif
                     correlation_id, seq, sub_event_id, node_role, node_kind, node_name, actor_id, \
                     idempotency_key, payload \
                  ) VALUES ($1, 1, $2, 'starting', 'lifecycle.started', 'review.queued', 'system', \
-                           'seed_rev_r2a', '{\"kind\":\"lifecycle.started\",\"title\":\"Review\",\"metadata\":{}}'::jsonb)",
+                           'seed_rev_r2a', '{\"title\":\"Review\",\"metadata\":{}}'::jsonb)",
                 &[&misseeded_review, &Uuid::new_v4()],
             )
             .await
@@ -240,8 +240,8 @@ fn round2_item_a_contrary_internal_alias_cannot_suppress_pinned_external_classif
             .execute(
                 "INSERT INTO forge_agent.coding_reconciliation_receipts ( \
                     receipt_id, owner_id, project_alias, task_id, attempt_id, task_revision, \
-                    workspace_digest, stop_proof \
-                 ) VALUES ($1, $2, 'homelab', $3, $4, 2, $5, $6)",
+                    workspace_digest, stop_proof, reconciled_by \
+                 ) VALUES ($1, $2, 'homelab', $3, $4, 2, $5, $6, 'forge-reconciler')",
                 &[
                     &receipt_review_first,
                     &owner,
@@ -435,7 +435,7 @@ fn round2_item_c_cancel_with_external_alias_keeps_internal_head_and_artifacts_in
                     correlation_id, seq, sub_event_id, node_role, node_kind, node_name, actor_id, \
                     idempotency_key, artifact_sha256, payload \
                  ) VALUES ($1, 1, $2, 'starting', 'lifecycle.started', 'coding.admitted', 'operator', \
-                           'r2c-start-int', $3, '{\"kind\":\"lifecycle.started\",\"title\":\"Internal\",\"metadata\":{}}'::jsonb)",
+                           'r2c-start-int', $3, '{\"title\":\"Internal\",\"metadata\":{}}'::jsonb)",
                 &[&task_id, &Uuid::new_v4(), &secret_sha],
             )
             .await
