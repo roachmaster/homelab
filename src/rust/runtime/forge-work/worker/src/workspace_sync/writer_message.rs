@@ -10,11 +10,28 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WriterMessage {
-    Prepared { checkout: CheckoutReceipt },
-    RemoteChanged { observed: String },
-    Aborted { checkpoint: String },
-    Conflict { conflict: Conflict },
-    Retry { reason: String },
+    Prepared {
+        checkout: CheckoutReceipt,
+    },
+    Published {
+        ref_name: String,
+        before_oid: String,
+        after_oid: String,
+        tree_sha: String,
+        verification_digest: String,
+    },
+    RemoteChanged {
+        observed: String,
+    },
+    Aborted {
+        checkpoint: String,
+    },
+    Conflict {
+        conflict: Conflict,
+    },
+    Retry {
+        reason: String,
+    },
 }
 
 impl WriterMessage {
@@ -81,6 +98,30 @@ impl WriterMessage {
                     ]
                     .iter()
                     .all(|oid| revision(oid))
+            }
+            (
+                Self::Published {
+                    ref_name,
+                    before_oid,
+                    after_oid,
+                    tree_sha,
+                    verification_digest,
+                },
+                WorkspaceJobResult::Published {
+                    main_revision,
+                    feature_revision,
+                },
+            ) => {
+                ref_name == &format!("refs/heads/{}", assignment.branch)
+                    && main_revision == main
+                    && feature_revision == after_oid
+                    && revision(before_oid)
+                    && revision(after_oid)
+                    && revision(tree_sha)
+                    && verification_digest.len() == 64
+                    && verification_digest
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             }
             (Self::Conflict { conflict }, WorkspaceJobResult::Conflict { conflict: reported }) => {
                 conflict == reported && conflict.main_revision == main

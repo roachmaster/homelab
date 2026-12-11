@@ -32,6 +32,13 @@ pub enum CheckoutError {
     Operational(String),
     Uncertain(String),
     Conflict(Conflict),
+    /// Compiled-in per-agent refspec discipline refused a push targeting any
+    /// ref outside `refs/heads/feature/<agent>` before any network call.
+    CrossAgentRefRefused {
+        agent: String,
+        attempted_ref: String,
+        allowed_ref: String,
+    },
     /// Preparation observed a different main than the confirmed target.
     RemoteChanged {
         observed: String,
@@ -42,6 +49,18 @@ pub enum CheckoutError {
         expected: String,
         observed: String,
     },
+}
+
+/// Compiled-in per-agent canonical publish destination refspec (`refs/heads/feature/<agent>`).
+pub fn canonical_agent_feature_ref(agent: &str) -> Result<String, CheckoutError> {
+    match agent {
+        "agy" | "codex" | "grok" | "muse" => Ok(format!("refs/heads/feature/{agent}")),
+        other => Err(CheckoutError::CrossAgentRefRefused {
+            agent: other.to_owned(),
+            attempted_ref: format!("refs/heads/feature/{other}"),
+            allowed_ref: "refs/heads/feature/(agy|codex|grok|muse)".into(),
+        }),
+    }
 }
 
 /// The trusted caller provides the canonical remote and scoped Git I/O. The
@@ -665,12 +684,42 @@ impl<'a> WorkspaceCheckout<'a> {
             Error = String,
         >,
     ) -> Result<(), CheckoutError> {
+        let target_ref = format!("refs/heads/{}", receipt.assigned_branch);
+        self.publish_verified_ref(receipt, &target_ref, gate)
+    }
+
+    /// Compiled-in per-agent refspec discipline: a writer Job may update only its
+    /// own `refs/heads/feature/<agent>`. Any other ref (another agent's branch or
+    /// any upper branch such as `main`, `rc`, or `release`) fails locally before
+    /// any Git inspection, receipt gate, or network call.
+    pub fn publish_verified_ref(
+        &self,
+        receipt: &CheckoutReceipt,
+        target_ref: &str,
+        gate: &impl forge_core::io_client::IoClient<
+            Request = CheckoutReceipt,
+            Response = (),
+            Error = String,
+        >,
+    ) -> Result<(), CheckoutError> {
+        let allowed_ref = canonical_agent_feature_ref(&self.assignment.scope.agent)?;
+        let expected_branch = format!("feature/{}", self.assignment.scope.agent);
+        if target_ref != allowed_ref
+            || self.assignment.branch != expected_branch
+            || receipt.assigned_branch != expected_branch
+            || receipt.attempt.scope != self.assignment.scope
+        {
+            return Err(CheckoutError::CrossAgentRefRefused {
+                agent: self.assignment.scope.agent.clone(),
+                attempted_ref: target_ref.to_owned(),
+                allowed_ref,
+            });
+        }
         self.validate_snapshot(receipt)?;
         gate.execute(receipt.clone())
             .map_err(CheckoutError::Operational)?;
-        let dest = format!("refs/heads/{}", self.assignment.branch);
-        let lease = format!("--force-with-lease={dest}:{}", receipt.fetched_feature);
-        let refspec = format!("{}:{dest}", receipt.candidate);
+        let lease = format!("--force-with-lease={allowed_ref}:{}", receipt.fetched_feature);
+        let refspec = format!("{}:{allowed_ref}", receipt.candidate);
         if let Err(err) = self.git(&[
             "push",
             "--porcelain",

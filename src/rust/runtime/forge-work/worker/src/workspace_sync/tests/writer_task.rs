@@ -1,4 +1,5 @@
 //! Validate the read-only controller projection before constructing a Git writer.
+mod publish_offline;
 use super::WorkspaceJobOrder;
 use serde_json::json;
 use uuid::Uuid;
