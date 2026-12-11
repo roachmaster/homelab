@@ -36,10 +36,14 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
     };
     let healthy = revision('a', '1');
     let candidate = revision('c', '2');
-    let remote = RefCell::new(healthy.clone());
+    let remote = RefCell::new(if pass {
+        healthy.clone()
+    } else {
+        candidate.clone()
+    });
     let effects = RefCell::new(Vec::new());
     let turn = Turn {
-        id: uuid::Uuid::nil(),
+        id: uuid::Uuid::from_u128(1),
         healthy: healthy.clone(),
     };
     let failure = GateFailure {
@@ -70,6 +74,10 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
                 assert_eq!(decision, Decision::Promoted(candidate.clone()));
                 assert_eq!(notification.stream, "FORGE_WORKSPACES");
                 assert_eq!(notification.subject, "forge.workspaces.wake");
+                let payload: serde_json::Value =
+                    serde_json::from_slice(&notification.payload).unwrap();
+                assert_eq!(payload["kind"], "workspace_wake");
+                assert_eq!(payload["project"], "homelab");
             } else {
                 assert_eq!(
                     decision,
@@ -80,6 +88,11 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
                 );
                 assert_eq!(notification.stream, "FORGE_DEFECTS");
                 assert_eq!(notification.subject, "forge.defects.main.codex");
+                let payload: serde_json::Value =
+                    serde_json::from_slice(&notification.payload).unwrap();
+                assert_eq!(payload["culprit_oid"], event.after_oid);
+                assert_eq!(payload["healthy_anchor_oid"], healthy.oid);
+                assert_eq!(payload["failure_artifact_sha256"], failure.artifact_sha256);
             }
             effects.borrow_mut().push("settle");
             Ok(StoreResponse::Settled)
@@ -112,6 +125,7 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
         }
         GitRequest::TreeExactRevertCommit { head, healthy_tree } => {
             assert_eq!(head, *remote.borrow());
+            assert_ne!(head.tree, healthy.tree);
             assert_eq!(healthy_tree, healthy.tree);
             let commit = Revision {
                 oid: "d".repeat(40),
@@ -131,6 +145,7 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
     });
     let guardian = BranchGuardian::new(
         "forge/homelab",
+        "homelab",
         BranchGuardianConfig::Main,
         &git,
         &suite,

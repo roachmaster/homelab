@@ -1,5 +1,6 @@
 //! Candidate-bound branch guardian turn over injected Git, suite, and ledger ports.
 
+use crate::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
 use forge_core::bridge::DispatchError;
 use forge_core::ingress::{Envelope, Header, Payload};
 use forge_core::io_client::IoClient;
@@ -132,6 +133,7 @@ pub enum Decision {
 pub struct Notification {
     pub stream: &'static str,
     pub subject: String,
+    pub payload: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +173,7 @@ pub type GuardianStorePort<'a> =
 
 pub struct BranchGuardian<'a> {
     repository: &'a str,
+    project_alias: &'a str,
     config: BranchGuardianConfig,
     git: &'a GitRefPort<'a>,
     suites: &'a SuiteRunnerPort<'a>,
@@ -180,6 +183,7 @@ pub struct BranchGuardian<'a> {
 impl<'a> BranchGuardian<'a> {
     pub fn new(
         repository: &'a str,
+        project_alias: &'a str,
         config: BranchGuardianConfig,
         git: &'a GitRefPort<'a>,
         suites: &'a SuiteRunnerPort<'a>,
@@ -187,6 +191,7 @@ impl<'a> BranchGuardian<'a> {
     ) -> Self {
         Self {
             repository,
+            project_alias,
             config,
             git,
             suites,
@@ -224,14 +229,15 @@ impl<'a> BranchGuardian<'a> {
         else {
             return Err(GuardianError::Contract);
         };
-        if staged.source_oid != event.after_oid
+        if turn.id.is_nil()
+            || staged.source_oid != event.after_oid
             || [&staged.head, &staged.candidate, &turn.healthy]
                 .iter()
                 .any(|revision| !valid_oid(&revision.oid) || !valid_oid(&revision.tree))
         {
             return Err(GuardianError::Contract);
         }
-        let (decision, notification) = self.decide(&turn, staged, author)?;
+        let (decision, notification) = self.decide(&turn, staged, author, &event)?;
         let result = self.dispatch(StoreRequest::Settle {
             turn,
             event,
@@ -249,6 +255,7 @@ impl<'a> BranchGuardian<'a> {
         turn: &Turn,
         staged: Staged,
         author: &str,
+        source: &BranchPublished,
     ) -> Result<(Decision, Option<Notification>), GuardianError> {
         if staged.candidate.tree == turn.healthy.tree && staged.head.tree == turn.healthy.tree {
             return Ok((Decision::Echo, None));
@@ -263,6 +270,14 @@ impl<'a> BranchGuardian<'a> {
         }
         let (decision, notice) = match receipt.outcome {
             Ok(()) => {
+                let wake = DeliveryEvent {
+                    schema_version: DELIVERY_SCHEMA_VERSION,
+                    event_id: uuid::Uuid::new_v5(&turn.id, b"workspace_wake"),
+                    kind: DeliveryKind::WorkspaceWake {
+                        project: self.project_alias.to_owned(),
+                    },
+                };
+                let payload = wake.to_payload().map_err(|_| GuardianError::Contract)?;
                 let observed = self.observe(GitRequest::Promote {
                     expected: staged.head,
                     candidate: staged.candidate.clone(),
@@ -273,8 +288,9 @@ impl<'a> BranchGuardian<'a> {
                 (
                     Decision::Promoted(observed),
                     Notification {
-                        stream: "FORGE_WORKSPACES",
-                        subject: "forge.workspaces.wake".into(),
+                        stream: wake.stream(),
+                        subject: wake.subject(),
+                        payload,
                     },
                 )
             }
@@ -287,6 +303,17 @@ impl<'a> BranchGuardian<'a> {
                 {
                     return Err(GuardianError::Contract);
                 }
+                let defect_id = uuid::Uuid::new_v5(&turn.id, b"branch_defect");
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "defect_id": defect_id.to_string(),
+                    "culprit_oid": source.after_oid,
+                    "healthy_anchor_oid": turn.healthy.oid,
+                    "source_branch": source.ref_name,
+                    "repro_target": failure.repro_target,
+                    "failure_artifact_sha256": failure.artifact_sha256,
+                    "attempt_remaining": 3,
+                }))
+                .map_err(|_| GuardianError::Contract)?;
                 let restored = self.observe(GitRequest::TreeExactRevertCommit {
                     head: staged.head.clone(),
                     healthy_tree: turn.healthy.tree.clone(),
@@ -302,6 +329,7 @@ impl<'a> BranchGuardian<'a> {
                     Notification {
                         stream: "FORGE_DEFECTS",
                         subject: format!("forge.defects.main.{author}"),
+                        payload,
                     },
                 )
             }
