@@ -8,6 +8,7 @@
     "github-observer" (dict "job" (printf "forge-github-observer-build-%s" (default "" .Values.sourceCommit)) "package" "forge-host" "binary" "forge-github-observer")
     "pod-gc" (dict "job" (printf "forge-pod-gc-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-pod-gc")
     "service-stager" (dict "job" (printf "forge-service-stager-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-service-stager")
+    "release-orchestrator" (dict "job" (printf "forge-release-orchestrator-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-release-orchestrator")
     "host-firewall" (dict "job" (printf "forge-host-firewall-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-host-firewall") -}}
 {{- $layout := default "single" .Values.workspaceLayout -}}
 {{- if not (has $layout (list "single" "peers")) -}}{{ fail "unknown shipping workspace layout" }}{{- end -}}

@@ -2,8 +2,7 @@ image: localhost/forge-base:latest
 role: portal
 release:
   sourceRef: refs/heads/main
-  commit: 1d6f0f57f296db79da6c68ade336b610d0712403
-  binaryPath: /opt/homelab-forge/releases/portal-auto-1d6f0f57f296db79da6c68ade336b610d0712403-63dcb2b3-bd03-4539-a132-ab3b859e1bd8/bin/forge-ide-web-host
+  owned: true
 portal:
   bridgeImage: docker.io/library/haproxy:3.2-alpine
   configPath: /etc/homelab-forge/web/automatic-63dcb2b3-bd03-4539-a132-ab3b859e1bd8.json

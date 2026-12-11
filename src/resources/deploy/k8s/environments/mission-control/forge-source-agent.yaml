@@ -2,8 +2,8 @@ image: localhost/forge-base:latest
 role: source-agent
 release:
   sourceRef: refs/heads/main
-  commit: f26ce029d29fd0c5e8e1eaecb1ed8e7b07f8b79e
-  binaryPath: /opt/homelab-forge/releases/20261121T160817Z-f26ce02-main/bin/forge-agent
+  owned: true
 endpoint:
   configPath: /etc/homelab-forge/agent/server-20261121T160817Z-f26ce02-main.json
   bridgeImage: docker.io/library/haproxy:3.2-alpine
+  sourcePath: /var/lib/homelab-forge/source-agent/source

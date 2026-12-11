@@ -22,3 +22,4 @@ publisher:
     - {workspace: infrastructure, package: forge-host, artifact: forge-workspace-control, roles: [workspace-control], no_default_features: true, features: [host]}
     - {workspace: infrastructure, package: forge-k8s, artifact: forge-pod-gc, roles: [pod-gc]}
     - {workspace: infrastructure, package: forge-k8s, artifact: forge-service-stager, roles: [service-stager]}
+    - {workspace: infrastructure, package: forge-k8s, artifact: forge-release-orchestrator, roles: [release-orchestrator]}

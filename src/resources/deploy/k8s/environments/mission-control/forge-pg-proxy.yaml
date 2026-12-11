@@ -1,10 +1,8 @@
 image: localhost/forge-base:latest
 role: pg-proxy
-# Select the reviewed main release directory before applying.
 release:
-  sourceRef: "refs/heads/main"
-  commit: "48f17e71533d4337de8dbbe26de58061c55f329c"
-  binaryPath: "/opt/homelab-forge/releases/forge-runtime-48f17e71533d4337de8dbbe26de58061c55f329c/bin/forge-pg-proxy"
+  sourceRef: refs/heads/main
+  owned: true
   buildUid: "7eb2ee35-0f3b-4c60-87be-43ade09530e7"
 postgres:
   # The chart generates the operator bearer token inside Kubernetes.

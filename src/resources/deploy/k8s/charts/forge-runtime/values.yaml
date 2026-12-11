@@ -95,3 +95,11 @@ ownedRelease:
     dispatchSecret: ""
     natsSecret: ""
     fetchSecret: ""
+
+# Sole apps/v1 Deployment restart principal. Rendered only for role release-orchestrator.
+orchestrator:
+  natsUrl: ""
+  natsSecret: ""
+  distributionClaim: ""
+  binarySubPath: current/bin/forge-release-orchestrator
+  ownedHostRoot: /var/lib/forge-release/owned
