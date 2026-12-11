@@ -5,6 +5,8 @@
 pub mod builder;
 #[cfg(unix)]
 pub mod pvc;
+#[cfg(unix)]
+pub mod stager;
 
 use super::RuntimeRole;
 use crate::error::K8sError;
