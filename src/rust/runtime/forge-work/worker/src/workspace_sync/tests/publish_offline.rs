@@ -1,8 +1,10 @@
-//! Offline bare-remote proof for `FORGE_JOB_ACTION=publish` and per-agent ref scoping.
+//! Offline bare-remote proof for `FORGE_JOB_ACTION=publish`, independent
+//! publication receipt authority verification, and per-agent ref scoping.
 
 use crate::worker::workspace_sync::{
-    canonical_agent_feature_ref, Assignment, CheckoutError, CheckoutReceipt, PublishGrant,
-    SyncAttempt, SyncScope, WorkspaceCheckout, WorkspaceJobOrder, WorkspaceWriterTask,
+    canonical_agent_feature_ref, Assignment, CheckoutError, CheckoutReceipt,
+    FilePublishReceiptAuthority, PublishAuthorityQuery, PublishGrant, SyncAttempt, SyncScope,
+    VerifiedPublishReceipt, WorkspaceCheckout, WorkspaceJobOrder, WorkspaceWriterTask,
     WriterMessage,
 };
 use forge_clients::{
@@ -69,6 +71,7 @@ struct BareRemoteFixture {
     remote: PathBuf,
     checkout: PathBuf,
     evidence: PathBuf,
+    receipt_dir: PathBuf,
     main_oid: String,
     initial_agy_oid: String,
     initial_codex_oid: String,
@@ -83,9 +86,10 @@ impl BareRemoteFixture {
         let seed = root.path().join("seed");
         let checkout = root.path().join("workspace");
         let evidence = root.path().join("evidence");
-        std::fs::create_dir_all(&remote).unwrap();
-        std::fs::create_dir_all(&seed).unwrap();
-        std::fs::create_dir_all(&evidence).unwrap();
+        let receipt_dir = root.path().join("authority");
+        for dir in [&remote, &seed, &evidence, &receipt_dir] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
 
         let git = real_git();
         let fs = real_fs();
@@ -154,6 +158,7 @@ impl BareRemoteFixture {
             remote,
             checkout,
             evidence,
+            receipt_dir,
             main_oid,
             initial_agy_oid,
             initial_codex_oid,
@@ -241,9 +246,9 @@ impl GitOps for CountingGitSpy {
     }
 }
 
-struct DenyGate;
+struct DenyCheckoutGate;
 
-impl IoClient for DenyGate {
+impl IoClient for DenyCheckoutGate {
     type Request = CheckoutReceipt;
     type Response = ();
     type Error = String;
@@ -253,8 +258,23 @@ impl IoClient for DenyGate {
     }
 }
 
+struct EmptyAuthority;
+
+impl IoClient for EmptyAuthority {
+    type Request = PublishAuthorityQuery;
+    type Response = Option<VerifiedPublishReceipt>;
+    type Error = String;
+
+    fn execute(
+        &self,
+        _request: PublishAuthorityQuery,
+    ) -> Result<Option<VerifiedPublishReceipt>, String> {
+        Ok(None)
+    }
+}
+
 #[test]
-fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
+fn bare_remote_writer_publish_enforces_independent_authority_and_pushes_agent_branch() {
     let fixture = BareRemoteFixture::setup();
     let assignment = BareRemoteFixture::agy_assignment();
 
@@ -300,11 +320,13 @@ fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
         "prepare alone must never push to the bare remote"
     );
 
-    // Step 2: publish order WITHOUT a receipt grant is refused before touching the remote.
-    let no_receipt_lease = Uuid::new_v4();
-    let no_receipt_job = Uuid::new_v4();
-    let no_receipt_pod = Uuid::new_v4();
-    let no_receipt_json = json!({
+    // Step 2: an order attempting to self-supply its own `receipt` field is rejected at parse time.
+    let self_supplied_lease = Uuid::new_v4();
+    let self_supplied_job = Uuid::new_v4();
+    let self_supplied_pod = Uuid::new_v4();
+    let receipt_id = Uuid::new_v4();
+    let digest = "a".repeat(64);
+    let self_supplied_json = json!({
         "stopped_predecessor": {
             "generation": 1,
             "lease": prepare_lease,
@@ -312,20 +334,64 @@ fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
             "pod_uid": prepare_pod,
         },
         "generation": 2,
-        "job_uid": no_receipt_job,
-        "pod_uid": no_receipt_pod,
+        "job_uid": self_supplied_job,
+        "pod_uid": self_supplied_pod,
         "assignment": assignment,
-        "lease": no_receipt_lease,
+        "lease": self_supplied_lease,
         "kind": "Publish",
         "main": fixture.main_oid,
+        "publish": {
+            "receipt_id": receipt_id,
+            "receipt": receipt,
+            "target_ref": "refs/heads/feature/agy",
+            "verification_digest": digest,
+        },
     });
-    let no_receipt_order = WorkspaceJobOrder::read(
-        serde_json::to_vec(&no_receipt_json).unwrap().as_slice(),
+    assert!(
+        WorkspaceJobOrder::read(
+            serde_json::to_vec(&self_supplied_json).unwrap().as_slice(),
+            "workspace-job",
+            "agy",
+            &self_supplied_lease.to_string(),
+            &self_supplied_job.to_string(),
+            &self_supplied_pod.to_string(),
+        )
+        .is_err(),
+        "order payload must never be allowed to self-supply a CheckoutReceipt"
+    );
+
+    // Step 3: publish order WITHOUT an independent authority fails closed via Task::run.
+    let publish_grant = PublishGrant {
+        receipt_id,
+        target_ref: "refs/heads/feature/agy".into(),
+        verification_digest: digest.clone(),
+    };
+    let no_auth_lease = Uuid::new_v4();
+    let no_auth_job = Uuid::new_v4();
+    let no_auth_pod = Uuid::new_v4();
+    let no_auth_json = json!({
+        "stopped_predecessor": {
+            "generation": 1,
+            "lease": prepare_lease,
+            "job_uid": prepare_job,
+            "pod_uid": prepare_pod,
+        },
+        "generation": 2,
+        "job_uid": no_auth_job,
+        "pod_uid": no_auth_pod,
+        "assignment": assignment,
+        "lease": no_auth_lease,
+        "kind": "Publish",
+        "main": fixture.main_oid,
+        "publish": publish_grant,
+    });
+    let no_auth_order = WorkspaceJobOrder::read(
+        serde_json::to_vec(&no_auth_json).unwrap().as_slice(),
         "workspace-job",
         "agy",
-        &no_receipt_lease.to_string(),
-        &no_receipt_job.to_string(),
-        &no_receipt_pod.to_string(),
+        &no_auth_lease.to_string(),
+        &no_auth_job.to_string(),
+        &no_auth_pod.to_string(),
     )
     .unwrap();
     let err = WorkspaceWriterTask {
@@ -336,51 +402,29 @@ fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
         remote: fixture.remote.to_str().unwrap(),
         action: "publish",
     }
-    .run(no_receipt_order)
+    .run(no_auth_order)
     .unwrap_err();
-    assert!(err.contains("operation differs"), "unexpected error: {err}");
+    assert!(
+        err.contains("independent verified receipt authority"),
+        "unexpected error: {err}"
+    );
     assert_eq!(
         fixture.remote_ref("refs/heads/feature/agy"),
         fixture.initial_agy_oid,
-        "no receipt must mean no push"
+        "missing authority must leave remote untouched"
     );
 
-    // Step 3: publish with an explicit rejecting receipt gate also refuses the push.
-    let digest = "a".repeat(64);
-    let publish_grant = PublishGrant {
-        receipt: receipt.clone(),
-        target_ref: "refs/heads/feature/agy".into(),
-        verification_digest: digest.clone(),
-    };
-    let denied_lease = Uuid::new_v4();
-    let denied_job = Uuid::new_v4();
-    let denied_pod = Uuid::new_v4();
-    let denied_json = json!({
-        "stopped_predecessor": {
-            "generation": 1,
-            "lease": prepare_lease,
-            "job_uid": prepare_job,
-            "pod_uid": prepare_pod,
-        },
-        "generation": 2,
-        "job_uid": denied_job,
-        "pod_uid": denied_pod,
-        "assignment": assignment,
-        "lease": denied_lease,
-        "kind": "Publish",
-        "main": fixture.main_oid,
-        "publish": publish_grant,
-    });
-    let denied_order = WorkspaceJobOrder::read(
-        serde_json::to_vec(&denied_json).unwrap().as_slice(),
+    // Step 4: publish with an authority that has no matching receipt also refuses the push.
+    let missing_order = WorkspaceJobOrder::read(
+        serde_json::to_vec(&no_auth_json).unwrap().as_slice(),
         "workspace-job",
         "agy",
-        &denied_lease.to_string(),
-        &denied_job.to_string(),
-        &denied_pod.to_string(),
+        &no_auth_lease.to_string(),
+        &no_auth_job.to_string(),
+        &no_auth_pod.to_string(),
     )
     .unwrap();
-    let denied_outcome = WorkspaceWriterTask {
+    let err = WorkspaceWriterTask {
         git: &fixture.git,
         fs: &fixture.fs,
         checkout: &fixture.checkout,
@@ -388,30 +432,31 @@ fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
         remote: fixture.remote.to_str().unwrap(),
         action: "publish",
     }
-    .run_with_publish_gate(denied_order, &DenyGate)
-    .unwrap();
+    .run_with_publish_authority(missing_order, &EmptyAuthority)
+    .unwrap_err();
     assert!(
-        matches!(denied_outcome, WriterMessage::Retry { .. }),
-        "rejected gate must not publish: {denied_outcome:?}"
+        err.contains("not found in verification authority"),
+        "unexpected error: {err}"
     );
     assert_eq!(
         fixture.remote_ref("refs/heads/feature/agy"),
         fixture.initial_agy_oid,
-        "rejected receipt gate must leave remote unchanged"
+        "absent authority receipt must leave remote unchanged"
     );
 
-    // Step 4: FORGE_JOB_ACTION=publish with a valid verified receipt pushes to refs/heads/feature/agy.
+    // Step 5: FORGE_JOB_ACTION=publish backed by supervisor-projected verified-receipt.json
+    // pushes to refs/heads/feature/agy via FilePublishReceiptAuthority.
     let publish_lease = Uuid::new_v4();
     let publish_job = Uuid::new_v4();
     let publish_pod = Uuid::new_v4();
     let publish_json = json!({
         "stopped_predecessor": {
-            "generation": 2,
-            "lease": denied_lease,
-            "job_uid": denied_job,
-            "pod_uid": denied_pod,
+            "generation": 1,
+            "lease": prepare_lease,
+            "job_uid": prepare_job,
+            "pod_uid": prepare_pod,
         },
-        "generation": 3,
+        "generation": 2,
         "job_uid": publish_job,
         "pod_uid": publish_pod,
         "assignment": assignment,
@@ -429,6 +474,21 @@ fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
         &publish_pod.to_string(),
     )
     .unwrap();
+    let receipt_file = fixture.receipt_dir.join("verified-receipt.json");
+    let authoritative_receipt = VerifiedPublishReceipt {
+        receipt_id,
+        lease: publish_lease,
+        source_lease: prepare_lease,
+        target_ref: "refs/heads/feature/agy".into(),
+        verification_digest: digest.clone(),
+        receipt: receipt.clone(),
+    };
+    std::fs::write(
+        &receipt_file,
+        serde_json::to_vec(&authoritative_receipt).unwrap(),
+    )
+    .unwrap();
+    let authority = FilePublishReceiptAuthority::new(&fixture.fs, receipt_file);
     let published = WorkspaceWriterTask {
         git: &fixture.git,
         fs: &fixture.fs,
@@ -437,7 +497,7 @@ fn bare_remote_writer_publish_enforces_receipt_gate_and_pushes_agent_branch() {
         remote: fixture.remote.to_str().unwrap(),
         action: "publish",
     }
-    .run(publish_order)
+    .run_with_publish_authority(publish_order, &authority)
     .unwrap();
     assert_eq!(
         published,
@@ -503,7 +563,7 @@ fn cross_agent_and_upper_branch_publish_attempts_fail_locally_before_any_network
         "refs/tags/v1",
     ] {
         let err = checkout
-            .publish_verified_ref(&receipt, forbidden, &DenyGate)
+            .publish_verified_ref(&receipt, forbidden, &DenyCheckoutGate)
             .unwrap_err();
         assert_eq!(
             err,
@@ -532,7 +592,7 @@ fn cross_agent_and_upper_branch_publish_attempts_fail_locally_before_any_network
             "kind": "Publish",
             "main": "1".repeat(40),
             "publish": {
-                "receipt": receipt,
+                "receipt_id": Uuid::new_v4(),
                 "target_ref": forbidden,
                 "verification_digest": "b".repeat(64),
             }

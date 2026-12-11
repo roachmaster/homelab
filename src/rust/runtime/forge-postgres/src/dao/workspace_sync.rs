@@ -4,8 +4,8 @@ use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
 use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work::worker::workspace_sync::{
-    Assignment, RepairDisposition, RepairLease, RepairStop, RepairStore, SyncStoreRequest,
-    SyncStoreResponse, Target, WorkspaceLedger,
+    Assignment, PublishLease, RepairDisposition, RepairLease, RepairStop, RepairStore,
+    SyncStoreRequest, SyncStoreResponse, Target, WorkspaceLedger,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -47,6 +47,56 @@ impl PgWorkspaceStore {
 
     pub fn release_feature(&self, lease: Uuid) -> Result<bool, String> {
         self.update(false, |state| Ok(state.release_feature(lease)))
+    }
+
+    /// Record an independently verified publication receipt derived from a
+    /// stopped, bundle-ready `workspace_verification_inputs` row (M88).
+    pub fn record_verified_publish_receipt(
+        &self,
+        source_lease: Uuid,
+        verification_digest: &str,
+        verified_by: &str,
+    ) -> Result<Uuid, String> {
+        let scope = &self.assignment.scope;
+        execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
+            tx.call_scalar::<Uuid>(
+                "SELECT forge_agent.record_verified_publish_receipt($1,$2,$3,$4,$5,$6)",
+                &[
+                    &scope.owner,
+                    &scope.project,
+                    &scope.agent,
+                    &source_lease,
+                    &verification_digest,
+                    &verified_by,
+                ],
+            )?
+            .ok_or_else(|| protocol("missing verified publish receipt id"))
+        })
+        .map_err(|error| error.to_string())
+    }
+
+    /// Acquire an exclusive `Publish` writer lease bound to an independently
+    /// verified publication receipt identity.
+    pub fn acquire_publish(
+        &self,
+        target: Target,
+        verification_receipt_id: Uuid,
+    ) -> Result<Option<PublishLease>, String> {
+        self.update(true, |state| {
+            Ok(state.acquire_publish(self.holder, Uuid::new_v4(), target, verification_receipt_id))
+        })
+    }
+
+    pub fn settle_publish(&self, lease: Uuid) -> Result<bool, String> {
+        self.update(false, |state| Ok(state.settle_publish(self.holder, lease)))
+    }
+
+    pub fn publish_orders(&self) -> crate::dao::workspace_jobs::PublishOrders {
+        crate::dao::workspace_jobs::PublishOrders(crate::dao::workspace_jobs::WorkspaceOrders::new(
+            Arc::clone(&self.transactions),
+            self.assignment.clone(),
+            self.holder,
+        ))
     }
 
     fn update<T>(

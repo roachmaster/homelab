@@ -282,7 +282,12 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> IoC
                 }
                 Ok(GrantClusterResult::Pods(ids))
             }
-            GrantClusterRequest::Deliver { intent, grant, .. } => {
+            GrantClusterRequest::Deliver {
+                intent,
+                grant,
+                verified_receipt,
+                ..
+            } => {
                 let name = format!("forge-{}-writer-grant", intent.assignment.scope.agent);
                 let path = format!("{MAPS}/{name}");
                 let current = self.api.execute(ApiRequest::Get(path.clone()))?;
@@ -296,7 +301,17 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> IoC
                 }
                 let data =
                     serde_json::to_string(&grant).map_err(|_| "cannot encode writer grant")?;
-                if current.body["data"]["order.json"] == data {
+                let receipt_data = verified_receipt
+                    .as_ref()
+                    .map(|r| {
+                        serde_json::to_string(r).map_err(|_| "cannot encode verified receipt")
+                    })
+                    .transpose()?;
+                let expected_map = match &receipt_data {
+                    Some(r) => json!({"order.json": data, "verified-receipt.json": r}),
+                    None => json!({"order.json": data}),
+                };
+                if current.body["data"] == expected_map {
                     return Ok(GrantClusterResult::Delivered);
                 }
                 let generation = grant["generation"]
@@ -319,9 +334,9 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> IoC
                 {
                     return Err("missing grant compare-and-swap version".into());
                 }
-                map["data"] = json!({"order.json":data});
+                map["data"] = expected_map.clone();
                 let updated = self.api.execute(ApiRequest::Replace(path, map))?;
-                if updated.status != 200 || updated.body["data"]["order.json"] != data {
+                if updated.status != 200 || updated.body["data"] != expected_map {
                     return Err("grant map update was not confirmed".into());
                 }
                 Ok(GrantClusterResult::Delivered)

@@ -349,7 +349,8 @@ fn a_stale_controller_cannot_recreate_a_bound_job_or_replace_a_newer_projection(
             intent,
             job: JOB.parse().unwrap(),
             pod: POD.parse().unwrap(),
-            grant: json!({"generation":44})
+            grant: json!({"generation":44}),
+            verified_receipt: None,
         })
         .is_err());
     let state = api.0.lock().unwrap();

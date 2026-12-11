@@ -87,6 +87,7 @@ pub mod task_delivery;
 pub mod worker_composition;
 pub(crate) mod worker_contexts;
 
+pub use crate::dao::workspace_jobs::{PublishOrderObservation, PublishOrders};
 pub use crate::dao::workspace_sync::PgWorkspaceStore;
 pub use workspace_sync::{
     create_workspace_proxy, installed_workspace_proxy, installed_workspace_proxy_with,

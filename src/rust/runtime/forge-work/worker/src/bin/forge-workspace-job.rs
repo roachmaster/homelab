@@ -12,8 +12,10 @@ use forge_clients::{
 };
 use forge_core::task::Task;
 use forge_core::{bootstrap::Registry, provider::Factory};
-use forge_work::worker::workspace_sync::{write_termination, WriterMessage};
-use forge_work::worker::workspace_sync::{WorkspaceJobOrder, WorkspaceWriterTask};
+use forge_work::worker::workspace_sync::{
+    write_termination, FilePublishReceiptAuthority, VerifiedPublishReceipt, WorkspaceJobOrder,
+    WorkspaceWriterTask, WriterMessage,
+};
 use std::{
     env,
     fs::File,
@@ -46,7 +48,48 @@ fn freeze_grant() -> Result<(), String> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("cannot open projected grant".into()),
         }
-        if read_order(bytes.as_slice()).is_ok() {
+        if let Ok(order) = read_order(bytes.as_slice()) {
+            if order.kind() == "Publish" {
+                let Some(grant) = order.publish_grant() else {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    continue;
+                };
+                let mut receipt_bytes = vec![];
+                match File::open("/run/forge-projected/verified-receipt.json") {
+                    Ok(f) => {
+                        f.take(MAX_PROJECTED_BYTES as u64 + 1)
+                            .read_to_end(&mut receipt_bytes)
+                            .map_err(|_| "cannot read projected publish receipt")?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        continue;
+                    }
+                    Err(_) => return Err("cannot open projected publish receipt".into()),
+                }
+                if receipt_bytes.len() > MAX_PROJECTED_BYTES {
+                    return Err("oversized projected publish receipt".into());
+                }
+                let Ok(verified) = serde_json::from_slice::<VerifiedPublishReceipt>(&receipt_bytes)
+                else {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    continue;
+                };
+                if verified
+                    .validate_for(order.assignment(), order.main(), order.lease(), grant)
+                    .is_err()
+                {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    continue;
+                }
+                std::fs::write("/run/forge-job/verified-receipt.next", &receipt_bytes)
+                    .map_err(|_| "cannot stage private publish receipt")?;
+                std::fs::rename(
+                    "/run/forge-job/verified-receipt.next",
+                    "/run/forge-job/verified-receipt.json",
+                )
+                .map_err(|_| "cannot freeze private publish receipt")?;
+            }
             std::fs::write("/run/forge-job/order.next", &bytes)
                 .map_err(|_| "cannot stage private grant")?;
             return std::fs::rename("/run/forge-job/order.next", "/run/forge-job/order.json")
@@ -83,15 +126,25 @@ fn run() -> Result<WriterMessage, String> {
         .1
         .create()
         .map_err(|e| e.to_string())?;
-    WorkspaceWriterTask {
+    let action = required("FORGE_JOB_ACTION")?;
+    let fs = facade.fs().map_err(|e| e.to_string())?;
+    let task = WorkspaceWriterTask {
         git: facade.git().map_err(|e| e.to_string())?,
-        fs: facade.fs().map_err(|e| e.to_string())?,
+        fs,
         evidence: Path::new("/run/forge-reports"),
         checkout: Path::new("/workspace/homelab"),
         remote: "https://github.com/roachmaster/homelab.git",
-        action: &required("FORGE_JOB_ACTION")?,
+        action: &action,
+    };
+    if action == "publish" {
+        let authority = FilePublishReceiptAuthority::new(
+            fs,
+            PathBuf::from("/run/forge-job/verified-receipt.json"),
+        );
+        task.run_with_publish_authority(order, &authority)
+    } else {
+        task.run(order)
     }
-    .run(order)
 }
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();

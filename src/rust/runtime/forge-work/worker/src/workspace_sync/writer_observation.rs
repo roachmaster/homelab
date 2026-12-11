@@ -81,6 +81,10 @@ pub(super) fn observation(
         } => {
             action == "publish"
                 && pod["status"]["phase"] == "Succeeded"
+                && intent.publish.as_ref().is_some_and(|grant| {
+                    ref_name == &grant.target_ref
+                        && verification_digest == &grant.verification_digest
+                })
                 && ref_name == &format!("refs/heads/feature/{}", intent.assignment.scope.agent)
                 && revision(before_oid)
                 && revision(after_oid)

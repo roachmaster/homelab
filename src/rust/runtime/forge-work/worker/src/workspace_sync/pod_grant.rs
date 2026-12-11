@@ -1,5 +1,5 @@
 //! Release a writer's immutable order to one registered Pod after database admission.
-use super::{Assignment, PublishGrant, Repair, WorkspaceJobOrder};
+use super::{Assignment, PublishGrant, Repair, VerifiedPublishReceipt, WorkspaceJobOrder};
 use forge_core::{io_client::IoClient, task::Task};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -78,10 +78,16 @@ pub enum GrantStoreRequest {
         job: Uuid,
         pod: Uuid,
     },
+    VerifiedPublishReceipt {
+        lease: Uuid,
+        job: Uuid,
+        pod: Uuid,
+    },
 }
 pub enum GrantStoreResult {
     Pending(Vec<PendingWriter>),
     Bound(Option<Value>),
+    VerifiedPublishReceipt(Option<Value>),
     Recorded(bool),
     Probed { new_alert: bool },
 }
@@ -104,6 +110,7 @@ pub enum GrantClusterRequest {
         job: Uuid,
         pod: Uuid,
         grant: Value,
+        verified_receipt: Option<Value>,
     },
 }
 pub enum GrantClusterResult {
@@ -255,11 +262,36 @@ where
             &job.to_string(),
             &pod.to_string(),
         )?;
+        let verified_receipt = if intent.kind == "Publish" {
+            let publish_grant = intent
+                .publish
+                .as_ref()
+                .ok_or_else(|| "publish order missing grant reference".to_owned())?;
+            let GrantStoreResult::VerifiedPublishReceipt(raw_receipt) =
+                self.store.execute(GrantStoreRequest::VerifiedPublishReceipt {
+                    lease: intent.lease,
+                    job,
+                    pod,
+                })?
+            else {
+                return Err("missing authoritative publish receipt response".into());
+            };
+            let Some(receipt_value) = raw_receipt else {
+                return Ok(Admission::Waiting);
+            };
+            let parsed: VerifiedPublishReceipt = serde_json::from_value(receipt_value.clone())
+                .map_err(|_| "invalid authoritative publish receipt".to_owned())?;
+            parsed.validate_for(&intent.assignment, &intent.main, intent.lease, publish_grant)?;
+            Some(receipt_value)
+        } else {
+            None
+        };
         match self.cluster.execute(GrantClusterRequest::Deliver {
             intent,
             job,
             pod,
             grant,
+            verified_receipt,
         })? {
             GrantClusterResult::Delivered => Ok(Admission::Delivered),
             _ => Err("unexpected grant acknowledgment".into()),

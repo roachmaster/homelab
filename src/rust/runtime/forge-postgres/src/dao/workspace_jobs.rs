@@ -4,8 +4,8 @@ use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work::worker::workspace_sync::WorkspaceJobResult;
 use forge_work::worker::workspace_sync::{
-    Assignment, JobError, JobOutcome, RepairLease, RepairObservation, RepairStop, SyncAttempt,
-    WriterMessage,
+    Assignment, JobError, JobOutcome, PublishGrant, PublishLease, RepairLease, RepairObservation,
+    RepairStop, SyncAttempt, WriterMessage,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -23,6 +23,8 @@ pub(crate) struct WorkspaceOrders {
 pub(crate) struct SyncOrders(pub(crate) WorkspaceOrders);
 #[derive(Clone)]
 pub(crate) struct RepairOrders(pub(crate) WorkspaceOrders);
+#[derive(Clone)]
+pub struct PublishOrders(pub(crate) WorkspaceOrders);
 
 impl WorkspaceOrders {
     pub(crate) fn new(
@@ -244,5 +246,119 @@ impl IoClient for RepairOrders {
             }
             _ => Err("workspace repair has no verified publication".into()),
         }
+    }
+}
+
+/// Admitted publication order state returned by `forge_agent.admit_workspace_job(..., 'Publish', ...)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PublishOrderObservation {
+    Pending {
+        grant: PublishGrant,
+    },
+    Published {
+        ref_name: String,
+        before_oid: String,
+        after_oid: String,
+        tree_sha: String,
+        verification_digest: String,
+    },
+    Retry {
+        reason: String,
+    },
+    OomKilled,
+}
+
+impl PublishOrders {
+    pub fn admit_or_observe(&self, lease: &PublishLease) -> Result<PublishOrderObservation, String> {
+        if lease.assignment != self.0.assignment
+            || lease.lease.is_nil()
+            || lease.verification_receipt_id.is_nil()
+            || !revision(&lease.main_revision)
+        {
+            return Err("invalid publish order identity".into());
+        }
+        let scope = &self.0.assignment.scope;
+        execute_transaction(self.0.transactions.as_ref(), TransactionMode::Default, |tx| {
+            let row = tx
+                .call_json(
+                    ADMIT,
+                    &[
+                        &scope.owner,
+                        &scope.project,
+                        &scope.agent,
+                        &self.0.holder,
+                        &lease.lease,
+                        &"Publish",
+                        &lease.main_revision,
+                    ],
+                )?
+                .ok_or_else(|| bad("missing publish admission result"))?;
+            let intent = row
+                .get("intent")
+                .ok_or_else(|| bad("missing admitted publish intent"))?;
+            if intent["kind"] != "Publish"
+                || intent["lease"] != lease.lease.to_string()
+                || intent["main"] != lease.main_revision
+                || intent["assignment"] != json!(self.0.assignment)
+            {
+                return Err(bad("admitted publish intent differs from lease"));
+            }
+            let grant: PublishGrant = serde_json::from_value(intent["publish"].clone())
+                .map_err(|_| bad("missing publish grant in admitted order"))?;
+            grant
+                .validate_for(&self.0.assignment, &lease.main_revision)
+                .map_err(|e| AdapterError::Protocol(e))?;
+            if grant.receipt_id != lease.verification_receipt_id {
+                return Err(bad("admitted publish receipt id differs from lease"));
+            }
+            let result = row
+                .get("result")
+                .ok_or_else(|| bad("missing controller observation"))?;
+            if result.is_null() {
+                return Ok(PublishOrderObservation::Pending { grant });
+            }
+            let status = result["outcome"]["status"]
+                .as_str()
+                .ok_or_else(|| bad("missing publish outcome status"))?;
+            match status {
+                "published" => {
+                    let msg: WriterMessage = serde_json::from_value(result["outcome"].clone())
+                        .map_err(|_| bad("invalid published outcome"))?;
+                    let WriterMessage::Published {
+                        ref_name,
+                        before_oid,
+                        after_oid,
+                        tree_sha,
+                        verification_digest,
+                    } = msg
+                    else {
+                        return Err(bad("unexpected publish outcome variant"));
+                    };
+                    if result["pod"]["status"]["phase"] != "Succeeded"
+                        || ref_name != grant.target_ref
+                        || verification_digest != grant.verification_digest
+                    {
+                        return Err(bad("published outcome disagrees with admitted grant"));
+                    }
+                    Ok(PublishOrderObservation::Published {
+                        ref_name,
+                        before_oid,
+                        after_oid,
+                        tree_sha,
+                        verification_digest,
+                    })
+                }
+                "oom_killed" => Ok(PublishOrderObservation::OomKilled),
+                "retry" => {
+                    let reason = result["outcome"]["reason"]
+                        .as_str()
+                        .unwrap_or("publish retry requested")
+                        .to_owned();
+                    Ok(PublishOrderObservation::Retry { reason })
+                }
+                _ => Err(bad("unsupported publish order disposition")),
+            }
+        })
+        .map_err(|e| e.to_string())
     }
 }
