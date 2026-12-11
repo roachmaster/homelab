@@ -186,6 +186,18 @@ fn build_verifies_before_atomic_publication_and_confirms_the_runtime_digest() {
     assert!(report
         .containerfile
         .starts_with(&format!("FROM {}\n", base())));
+    for install in [
+        "wasm32-unknown-unknown",
+        "rustfmt",
+        "bubblewrap",
+        "nats-server",
+        "binutils",
+    ] {
+        assert!(
+            report.containerfile.contains(install),
+            "rendered Containerfile missing {install}"
+        );
+    }
     assert!(!fs.exists(STAGE.into()).unwrap());
     k3s.drained();
 }

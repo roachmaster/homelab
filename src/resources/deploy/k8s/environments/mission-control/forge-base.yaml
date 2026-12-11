@@ -21,6 +21,12 @@ smoke:
     - {name: node, command: ["node", "--version"]}
     - {name: helm, command: ["helm", "version"]}
     - {name: nft, command: ["nft", "--version"]}
+    - {name: wasm32, command: ["rustc", "--print", "cfg", "--target", "wasm32-unknown-unknown"]}
+    - {name: rustfmt, command: ["rustfmt", "--version"]}
+    - {name: readelf, command: ["readelf", "--version"]}
+    - {name: nm, command: ["nm", "--version"]}
+    - {name: bwrap, command: ["bwrap", "--version"]}
+    - {name: nats-server, command: ["nats-server", "--version"]}
     - name: workspace-write
       mountWorkspace: true
       command: ["/usr/bin/mkdir", "-p", "-m", "0700", "/workspace/.forge-volume-ready"]
