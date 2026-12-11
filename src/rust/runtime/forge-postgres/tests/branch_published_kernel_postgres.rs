@@ -199,14 +199,16 @@ fn publish_order_authority_requires_independent_receipt_and_settles_atomically_i
             revision: main_rev.clone(),
         })
         .unwrap();
+    // Run the synchronous proxy outside `rt.block_on` so `NativeSession` does not
+    // nest its own Tokio runtime inside this current-thread runtime.
+    let proxy = forge_postgres::boot::installed_workspace_proxy(
+        agent_pg.clone(),
+        assignment.clone(),
+        holder,
+    )
+    .unwrap();
+    let _ = forge_core::task::Task::run(&proxy, ()).unwrap();
     let prep_lease = rt.block_on(async {
-        let proxy = forge_postgres::boot::installed_workspace_proxy(
-            agent_pg.clone(),
-            assignment.clone(),
-            holder,
-        )
-        .unwrap();
-        let _ = forge_core::task::Task::run(&proxy, ()).unwrap();
         let admin = cluster.connect("postgres").await.unwrap();
         let prep_lease: Uuid = admin
             .query_one(
