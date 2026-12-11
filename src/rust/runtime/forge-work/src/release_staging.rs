@@ -24,6 +24,7 @@ pub const ARTIFACT_FETCH_DESTINATION: &str = "release.artifact.fetch";
 pub const ARTIFACT_FETCH_PRINCIPAL: &str = "forge_mac_node";
 pub const MAX_FETCH_REQUEST_BYTES: usize = 4 * 1024;
 pub const MAX_FETCH_CHUNK_BYTES: usize = 512 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 
 const RESTART_NAMESPACE: Uuid = Uuid::from_u128(0x4b77f8de_0c2a_4b47_8a52_310c1fb14291);
 
@@ -39,8 +40,10 @@ pub struct ServiceRestartRequestInput {
     pub deployment: String,
     pub from_version: Option<String>,
     pub target_version: String,
+    pub promotion_seq: u64,
     pub abi_epoch: u32,
     pub staged_manifest_sha256: String,
+    pub coupled_roles: Vec<Vec<String>>,
 }
 
 /// Canonical idempotency request ID for one `(service_role, target_version)` restart request.
@@ -67,8 +70,10 @@ pub fn request_service_restart(
         deployment: input.deployment.clone(),
         from_version: input.from_version.clone(),
         target_version: input.target_version.clone(),
+        promotion_seq: input.promotion_seq,
         abi_epoch: input.abi_epoch,
         staged_manifest_sha256: input.staged_manifest_sha256.clone(),
+        coupled_roles: input.coupled_roles.clone(),
     };
     event_body.validate().map_err(|_| invalid())?;
     let artifact_bytes = serde_json::to_vec(&input).map_err(|_| invalid())?;
@@ -92,6 +97,7 @@ pub fn request_service_restart(
         ("namespace".into(), input.namespace.clone()),
         ("deployment".into(), input.deployment.clone()),
         ("target_version".into(), input.target_version.clone()),
+        ("promotion_seq".into(), input.promotion_seq.to_string()),
         ("abi_epoch".into(), input.abi_epoch.to_string()),
         (
             "staged_manifest_sha256".into(),
@@ -119,8 +125,10 @@ pub fn request_service_restart(
                 "deployment": input.deployment,
                 "from_version": input.from_version,
                 "target_version": input.target_version,
+                "promotion_seq": input.promotion_seq,
                 "abi_epoch": input.abi_epoch,
                 "staged_manifest_sha256": input.staged_manifest_sha256,
+                "coupled_roles": input.coupled_roles,
             }),
             node_name: "release.service.restart_requested".into(),
             actor_id: RESTART_REQUEST_PRINCIPAL.into(),
@@ -189,6 +197,7 @@ pub struct ReleaseArtifactFetchChunk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArtifactFetchError {
     Invalid(&'static str),
+    Forbidden(&'static str),
     NotFound(String),
     Integrity(String),
     Io(String),
@@ -198,6 +207,7 @@ impl fmt::Display for ArtifactFetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Invalid(msg) => write!(f, "invalid artifact fetch request: {msg}"),
+            Self::Forbidden(msg) => write!(f, "artifact fetch forbidden: {msg}"),
             Self::NotFound(msg) => write!(f, "release artifact not found: {msg}"),
             Self::Integrity(msg) => write!(f, "release artifact integrity violation: {msg}"),
             Self::Io(msg) => write!(f, "release artifact read failure: {msg}"),
@@ -207,11 +217,21 @@ impl fmt::Display for ArtifactFetchError {
 
 impl std::error::Error for ArtifactFetchError {}
 
-/// Relative file lookup under `/global-release/releases/<version>`.
+/// Bounded range lookup under `/global-release/releases/<version>` (or companion web root).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseFileLookup {
     pub version: String,
     pub relative_path: String,
+    pub expected_sha256: Option<String>,
+    pub offset: u64,
+    pub max_bytes: usize,
+}
+
+/// Bounded window read from a release file, paired with its total byte length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseFileSlice {
+    pub bytes: Vec<u8>,
+    pub total_bytes: u64,
 }
 
 #[derive(Deserialize)]
@@ -221,19 +241,37 @@ struct ManifestDocument {
     roles: BTreeMap<String, Vec<String>>,
 }
 
-/// Serve one bounded, manifest-verified artifact chunk for a declared role slice.
+/// Serve one bounded, manifest-verified artifact chunk for the caller's
+/// authenticated role slice without reading or rehashing the whole artifact per chunk.
 pub fn serve_artifact_fetch_chunk<R>(
     reader: &R,
+    authenticated_role: &str,
     request: &ReleaseArtifactFetchRequest,
 ) -> Result<ReleaseArtifactFetchChunk, ArtifactFetchError>
 where
-    R: IoClient<Request = ReleaseFileLookup, Response = Vec<u8>, Error = ArtifactFetchError>,
+    R: IoClient<Request = ReleaseFileLookup, Response = ReleaseFileSlice, Error = ArtifactFetchError>,
 {
     validate_fetch_request(request)?;
-    let manifest_bytes = reader.execute(ReleaseFileLookup {
+    if !is_dns_label(authenticated_role) || request.role != authenticated_role {
+        return Err(ArtifactFetchError::Forbidden(
+            "fetch credential is not bound to the requested role",
+        ));
+    }
+    let manifest_slice = reader.execute(ReleaseFileLookup {
         version: request.version.clone(),
         relative_path: "manifest.json".into(),
+        expected_sha256: Some(request.manifest_sha256.clone()),
+        offset: 0,
+        max_bytes: MAX_MANIFEST_BYTES,
     })?;
+    if manifest_slice.total_bytes > MAX_MANIFEST_BYTES as u64
+        || manifest_slice.bytes.len() as u64 != manifest_slice.total_bytes
+    {
+        return Err(ArtifactFetchError::Integrity(
+            "release manifest exceeds bounded size".into(),
+        ));
+    }
+    let manifest_bytes = manifest_slice.bytes;
     let actual_manifest_sha = sha256_hex(&manifest_bytes);
     if actual_manifest_sha != request.manifest_sha256 {
         return Err(ArtifactFetchError::Integrity(
@@ -254,8 +292,19 @@ where
             "role absent from release manifest",
         ))?;
 
-    let (file_bytes, artifact_sha256) = if request.artifact_path == "manifest.json" {
-        (manifest_bytes, actual_manifest_sha)
+    let (slice_bytes, total_bytes, artifact_sha256) = if request.artifact_path == "manifest.json" {
+        let total = manifest_bytes.len() as u64;
+        if request.offset > total {
+            return Err(ArtifactFetchError::Invalid(
+                "fetch offset exceeds artifact size",
+            ));
+        }
+        let start = usize::try_from(request.offset)
+            .map_err(|_| ArtifactFetchError::Invalid("fetch offset overflow"))?;
+        let end = start
+            .saturating_add(request.max_bytes)
+            .min(manifest_bytes.len());
+        (manifest_bytes[start..end].to_vec(), total, actual_manifest_sha)
     } else {
         if !role_slice
             .iter()
@@ -276,32 +325,45 @@ where
                 "manifest contains malformed artifact digest".into(),
             ));
         }
-        let bytes = reader.execute(ReleaseFileLookup {
+        let window = reader.execute(ReleaseFileLookup {
             version: request.version.clone(),
             relative_path: request.artifact_path.clone(),
+            expected_sha256: Some(expected_sha.clone()),
+            offset: request.offset,
+            max_bytes: request.max_bytes,
         })?;
-        if sha256_hex(&bytes) != *expected_sha {
-            return Err(ArtifactFetchError::Integrity(format!(
-                "global artifact `{}` failed SHA-256 verification",
-                request.artifact_path
-            )));
+        if request.offset > window.total_bytes {
+            return Err(ArtifactFetchError::Invalid(
+                "fetch offset exceeds artifact size",
+            ));
         }
-        (bytes, expected_sha.clone())
+        if window.bytes.len() > request.max_bytes {
+            return Err(ArtifactFetchError::Io(
+                "release file reader exceeded requested chunk bound".into(),
+            ));
+        }
+        let end = request
+            .offset
+            .checked_add(window.bytes.len() as u64)
+            .ok_or(ArtifactFetchError::Invalid("fetch offset overflow"))?;
+        if end > window.total_bytes {
+            return Err(ArtifactFetchError::Io(
+                "release file reader exceeded total artifact size".into(),
+            ));
+        }
+        if request.offset < window.total_bytes && window.bytes.is_empty() {
+            return Err(ArtifactFetchError::Io(
+                "release file reader returned empty non-EOF slice".into(),
+            ));
+        }
+        (window.bytes, window.total_bytes, expected_sha.clone())
     };
 
-    let total_bytes = file_bytes.len() as u64;
-    if request.offset > total_bytes {
-        return Err(ArtifactFetchError::Invalid(
-            "fetch offset exceeds artifact size",
-        ));
-    }
-    let start = usize::try_from(request.offset)
-        .map_err(|_| ArtifactFetchError::Invalid("fetch offset overflow"))?;
-    let end = start
-        .saturating_add(request.max_bytes)
-        .min(file_bytes.len());
-    let slice = &file_bytes[start..end];
-    let eof = end == file_bytes.len();
+    let end = request
+        .offset
+        .checked_add(slice_bytes.len() as u64)
+        .ok_or(ArtifactFetchError::Invalid("fetch offset overflow"))?;
+    let eof = end == total_bytes;
     Ok(ReleaseArtifactFetchChunk {
         version: request.version.clone(),
         role: request.role.clone(),
@@ -311,8 +373,8 @@ where
         offset: request.offset,
         total_bytes,
         eof,
-        chunk_sha256: sha256_hex(slice),
-        data_base64: encode_base64(slice),
+        chunk_sha256: sha256_hex(&slice_bytes),
+        data_base64: encode_base64(&slice_bytes),
     })
 }
 
@@ -390,6 +452,22 @@ fn is_valid_artifact_path(path: &str) -> bool {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Stream-hash any `Read` source in bounded 64 KiB blocks without loading the file into memory.
+pub fn stream_sha256_hex<R: std::io::Read>(reader: &mut R) -> Result<String, ArtifactFetchError> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = reader
+            .read(&mut buf)
+            .map_err(|err| ArtifactFetchError::Io(err.to_string()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -501,18 +579,71 @@ mod tests {
 
     struct MemoryReleaseReader {
         files: BTreeMap<(String, String), Vec<u8>>,
+        verified: Mutex<BTreeMap<(String, String), String>>,
+        hash_passes: std::sync::atomic::AtomicUsize,
+        max_window_returned: std::sync::atomic::AtomicUsize,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl MemoryReleaseReader {
+        fn new(files: BTreeMap<(String, String), Vec<u8>>) -> Self {
+            Self {
+                files,
+                verified: Mutex::new(BTreeMap::new()),
+                hash_passes: std::sync::atomic::AtomicUsize::new(0),
+                max_window_returned: std::sync::atomic::AtomicUsize::new(0),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
     }
 
     impl IoClient for MemoryReleaseReader {
         type Request = ReleaseFileLookup;
-        type Response = Vec<u8>;
+        type Response = ReleaseFileSlice;
         type Error = ArtifactFetchError;
 
-        fn execute(&self, req: ReleaseFileLookup) -> Result<Vec<u8>, ArtifactFetchError> {
-            self.files
+        fn execute(&self, req: ReleaseFileLookup) -> Result<ReleaseFileSlice, ArtifactFetchError> {
+            use std::sync::atomic::Ordering;
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let full = self
+                .files
                 .get(&(req.version.clone(), req.relative_path.clone()))
-                .cloned()
-                .ok_or_else(|| ArtifactFetchError::NotFound(req.relative_path))
+                .ok_or_else(|| ArtifactFetchError::NotFound(req.relative_path.clone()))?;
+            if let Some(expected) = req.expected_sha256.as_deref() {
+                if req.relative_path != "manifest.json" {
+                    let key = (req.version.clone(), req.relative_path.clone());
+                    let cached = self.verified.lock().unwrap().get(&key).cloned();
+                    if cached.as_deref() != Some(expected) {
+                        self.hash_passes.fetch_add(1, Ordering::SeqCst);
+                        let actual = sha256_hex(full);
+                        if actual != expected {
+                            return Err(ArtifactFetchError::Integrity(format!(
+                                "global artifact `{}` failed SHA-256 verification",
+                                req.relative_path
+                            )));
+                        }
+                        self.verified.lock().unwrap().insert(key, actual);
+                    }
+                }
+            }
+            let total_bytes = full.len() as u64;
+            if req.offset > total_bytes {
+                return Err(ArtifactFetchError::Invalid(
+                    "fetch offset exceeds artifact size",
+                ));
+            }
+            let start = usize::try_from(req.offset)
+                .map_err(|_| ArtifactFetchError::Invalid("fetch offset overflow"))?;
+            let end = start.saturating_add(req.max_bytes).min(full.len());
+            let slice = full[start..end].to_vec();
+            if req.relative_path != "manifest.json" {
+                self.max_window_returned
+                    .fetch_max(slice.len(), Ordering::SeqCst);
+            }
+            Ok(ReleaseFileSlice {
+                bytes: slice,
+                total_bytes,
+            })
         }
     }
 
@@ -525,8 +656,10 @@ mod tests {
             deployment: "forge-portal".into(),
             from_version: Some("000147-11111111".into()),
             target_version: "000148-ee58a139".into(),
+            promotion_seq: 148,
             abi_epoch: 12,
             staged_manifest_sha256: "a".repeat(64),
+            coupled_roles: vec![vec!["portal".into(), "source-agent".into()]],
         };
         let req_id = restart_request_id("portal", "000148-ee58a139");
         let first = request_service_restart(&store, "mission-control", &req_id, input.clone(), 100)
@@ -551,6 +684,7 @@ mod tests {
 
     #[test]
     fn artifact_fetch_streams_verified_chunks_and_refuses_tampering_or_cross_role_paths() {
+        use std::sync::atomic::Ordering;
         let bin_bytes = b"0123456789abcdef-mac-mini-binary".to_vec();
         let other_bytes = b"other-role-secret-binary".to_vec();
         let manifest = json!({
@@ -570,22 +704,20 @@ mod tests {
         let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
         let manifest_sha = sha256_hex(&manifest_bytes);
 
-        let mut reader = MemoryReleaseReader {
-            files: BTreeMap::from([
-                (
-                    ("000148-ee58a139".into(), "manifest.json".into()),
-                    manifest_bytes,
-                ),
-                (
-                    ("000148-ee58a139".into(), "bin/forge-portal".into()),
-                    bin_bytes.clone(),
-                ),
-                (
-                    ("000148-ee58a139".into(), "bin/forge-pg-proxy".into()),
-                    other_bytes,
-                ),
-            ]),
-        };
+        let mut reader = MemoryReleaseReader::new(BTreeMap::from([
+            (
+                ("000148-ee58a139".into(), "manifest.json".into()),
+                manifest_bytes,
+            ),
+            (
+                ("000148-ee58a139".into(), "bin/forge-portal".into()),
+                bin_bytes.clone(),
+            ),
+            (
+                ("000148-ee58a139".into(), "bin/forge-pg-proxy".into()),
+                other_bytes,
+            ),
+        ]));
 
         let mut reassembled = Vec::new();
         let mut offset = 0u64;
@@ -593,6 +725,7 @@ mod tests {
         loop {
             let chunk = serve_artifact_fetch_chunk(
                 &reader,
+                "portal",
                 &ReleaseArtifactFetchRequest {
                     version: "000148-ee58a139".into(),
                     role: "portal".into(),
@@ -614,10 +747,30 @@ mod tests {
         }
         assert!(chunks >= 3);
         assert_eq!(reassembled, bin_bytes);
+        assert_eq!(reader.hash_passes.load(Ordering::SeqCst), 1);
+        assert!(reader.max_window_returned.load(Ordering::SeqCst) <= 10);
 
-        // Cross-role access is denied.
+        // Role-bound credential cannot select another role even with a valid manifest digest.
+        let calls_before = reader.calls.load(Ordering::SeqCst);
+        let forbidden = serve_artifact_fetch_chunk(
+            &reader,
+            "portal",
+            &ReleaseArtifactFetchRequest {
+                version: "000148-ee58a139".into(),
+                role: "pg-proxy".into(),
+                artifact_path: "bin/forge-pg-proxy".into(),
+                manifest_sha256: manifest_sha.clone(),
+                offset: 0,
+                max_bytes: 64,
+            },
+        );
+        assert!(matches!(forbidden, Err(ArtifactFetchError::Forbidden(_))));
+        assert_eq!(reader.calls.load(Ordering::SeqCst), calls_before);
+
+        // Cross-role path within own role is denied.
         let cross = serve_artifact_fetch_chunk(
             &reader,
+            "portal",
             &ReleaseArtifactFetchRequest {
                 version: "000148-ee58a139".into(),
                 role: "portal".into(),
@@ -630,12 +783,14 @@ mod tests {
         assert!(matches!(cross, Err(ArtifactFetchError::Invalid(_))));
 
         // Tampered artifact on disk fails integrity verification.
+        reader.verified.lock().unwrap().clear();
         reader.files.insert(
             ("000148-ee58a139".into(), "bin/forge-portal".into()),
             b"tampered".to_vec(),
         );
         let tampered = serve_artifact_fetch_chunk(
             &reader,
+            "portal",
             &ReleaseArtifactFetchRequest {
                 version: "000148-ee58a139".into(),
                 role: "portal".into(),

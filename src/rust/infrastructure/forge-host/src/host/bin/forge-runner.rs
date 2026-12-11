@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use forge_host::runner_http::{
-    configured_listener, load_artifact_fetch_token, load_drive_packet_token,
+    configured_listener, load_artifact_fetch_role_tokens, load_drive_packet_token,
     load_github_ingress_credentials, load_github_observer_credentials, load_release_publish_token,
     load_service_stager_token, load_task_control_token, load_task_submit_token, load_token,
     load_work_config, serve_with_scoped_credentials, GitHubObserverIngress,
@@ -177,7 +177,7 @@ fn main() {
         ],
     )
     .unwrap_or_else(|error| fail(&error));
-    let artifact_fetch_token = load_artifact_fetch_token(
+    let artifact_fetch_tokens = load_artifact_fetch_role_tokens(
         &environ,
         &[
             Some(token.as_str()),
@@ -219,9 +219,22 @@ fn main() {
         .get("FORGE_RELEASE_GLOBAL_ROOT")
         .cloned()
         .unwrap_or_else(|| "/global-release".into());
-    let artifact_fetch = artifact_fetch_token.map(|credential| {
-        ReleaseArtifactFetchIngress::for_global_root(global_release_root.into(), credential)
-    });
+    let global_web_root = environ
+        .get("FORGE_RELEASE_WEB_ROOT")
+        .filter(|value| !value.trim().is_empty())
+        .map(std::path::PathBuf::from);
+    let artifact_fetch = if artifact_fetch_tokens.is_empty() {
+        None
+    } else {
+        Some(
+            ReleaseArtifactFetchIngress::for_global_roots(
+                global_release_root.into(),
+                global_web_root,
+                artifact_fetch_tokens,
+            )
+            .unwrap_or_else(|error| fail(&error)),
+        )
+    };
     let release_publisher = release_publish_token
         .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
     let ready = Arc::new(AtomicBool::new(true));
