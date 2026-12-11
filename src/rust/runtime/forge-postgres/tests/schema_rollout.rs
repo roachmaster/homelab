@@ -55,7 +55,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=83 AND name='fsm_event_kernel'), \
                     bool_or(version=84 AND name='fsm_kernel_outbox_boundary_rls'), \
                     bool_or(version=85 AND name='fsm_kernel_artifact_boundary_rls'), \
-                    bool_or(version=86 AND name='fsm_kernel_sub_events_artifact_entitlement') \
+                    bool_or(version=86 AND name='fsm_kernel_sub_events_artifact_entitlement') \, \
+                    bool_or(version=87 AND name='branch_guardian_and_defects') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -80,6 +81,24 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             row.get::<_, bool>(7),
             "migration 0086 (fsm_kernel_sub_events_artifact_entitlement) must be recorded"
         );
+        assert!(
+            row.get::<_, bool>(8),
+            "migration 0087 (branch_guardian_and_defects) must be recorded"
+        );
+        let policies = peer.query(
+            "SELECT c.relname::text, c.relrowsecurity, p.polqual IS NOT NULL, p.polwithcheck IS NOT NULL \
+             FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid \
+             WHERE p.polrelid IN ('forge_kernel.branch_anchors'::regclass, 'forge_kernel.branch_defects'::regclass) \
+             ORDER BY c.relname",
+            &[],
+        ).await.unwrap();
+        let names: Vec<String> = policies.iter().map(|policy| {
+            assert!(policy.get::<_, bool>(1));
+            assert!(policy.get::<_, bool>(2));
+            assert!(policy.get::<_, bool>(3));
+            policy.get(0)
+        }).collect();
+        assert_eq!(names, ["branch_anchors", "branch_defects"]);
     });
 }
 
