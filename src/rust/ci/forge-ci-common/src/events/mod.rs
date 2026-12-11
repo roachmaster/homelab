@@ -12,7 +12,7 @@ pub use records::{
 pub use types::{
     coerce_event_kind, JenkinsBuildResult, JenkinsEventKind, JenkinsStageStatus, MAX_BRANCH_BYTES,
     MAX_BUILD_NUMBER, MAX_BUILD_URL_BYTES, MAX_DURATION_MS, MAX_ERROR_BYTES, MAX_QUEUE_ID,
-    MAX_SEQUENCE, MAX_STAGE_NAME_BYTES, MAX_SUMMARY_BYTES,     VALID_DELIVERY_STATUSES,
+    MAX_SEQUENCE, MAX_STAGE_NAME_BYTES, MAX_SUMMARY_BYTES, VALID_DELIVERY_STATUSES,
 };
 pub use validate::{
     canonical_json_bytes, parse_utc_timestamp, sanitize_error_message,
