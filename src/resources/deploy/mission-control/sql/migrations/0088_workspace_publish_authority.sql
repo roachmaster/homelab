@@ -400,7 +400,6 @@ BEGIN
        OR disposition IS DISTINCT FROM 'published'
        OR jsonb_typeof(p_evidence) IS DISTINCT FROM 'object'
        OR octet_length(p_evidence::text) > 4194304
-       OR p_evidence ? 'attachment'
        OR jsonb_typeof(outcome) IS DISTINCT FROM 'object'
        OR jsonb_typeof(specimen) IS DISTINCT FROM 'object'
        OR p_evidence#>>'{pod,metadata,namespace}' IS DISTINCT FROM 'cicd'
@@ -413,7 +412,12 @@ BEGIN
            'apiVersion', 'batch/v1', 'kind', 'Job', 'uid', p_job, 'controller', true))) IS NOT TRUE THEN
         RETURN NULL;
     END IF;
-    IF outcome - ARRAY['status', 'ref_name', 'before_oid', 'after_oid', 'tree_sha', 'verification_digest'] <> '{}'::jsonb
+    IF p_evidence - ARRAY['pod', 'outcome'] <> '{}'::jsonb
+       OR outcome - ARRAY['status', 'ref_name', 'before_oid', 'after_oid', 'tree_sha', 'verification_digest'] <> '{}'::jsonb
+       OR EXISTS (
+            SELECT FROM unnest(ARRAY['status', 'ref_name', 'before_oid', 'after_oid', 'tree_sha', 'verification_digest']) k
+             WHERE jsonb_typeof(outcome->k) IS DISTINCT FROM 'string'
+       )
        OR (SELECT count(*) FROM jsonb_array_elements(specimen#>'{metadata,ownerReferences}') ref_item
             WHERE ref_item->'controller' = 'true'::jsonb) <> 1 THEN
         RETURN NULL;
