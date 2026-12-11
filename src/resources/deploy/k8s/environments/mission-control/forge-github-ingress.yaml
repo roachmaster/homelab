@@ -1,10 +1,10 @@
 image: localhost/forge-base:latest
 role: github-ingress
-# Select the reviewed main release directory before applying.
+# The role binary is selected from the owned release PVC (/owned/latest),
+# staged by forge-service-stager from the published release manifest.
 release:
   sourceRef: "refs/heads/main"
-  commit: "cd7192f200000000000000000000000000000000"
-  binaryPath: "/opt/homelab-forge/releases/forge-runtime-cd7192f200000000000000000000000000000000/bin/forge-github-ingress"
+  owned: true
 ingress:
   listenPort: 18084
   repository: "roachmaster/homelab"
