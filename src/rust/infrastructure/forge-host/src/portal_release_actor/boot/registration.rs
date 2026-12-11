@@ -1,7 +1,6 @@
 //! Portal release actor client and factory registration.
 
 use crate::portal_release_actor::system::{FacadeSubprocessSystem, SubprocessSystem, SystemPort};
-use forge_ci_common::boot::CLIENT_BINDING as JENKINS_CLIENT_BINDING;
 use forge_clients::boot::{FacadeProvider, FACADE_BINDING};
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
@@ -148,7 +147,6 @@ impl IoClient for TcpProbeClient {
 pub struct Config {
     pub release_root: PathBuf,
     pub probe_timeout_secs: u64,
-    pub require_jenkins_client: bool,
 }
 
 impl Default for Config {
@@ -156,7 +154,6 @@ impl Default for Config {
         Self {
             release_root: PathBuf::from("/var/lib/forge/releases"),
             probe_timeout_secs: 5,
-            require_jenkins_client: true,
         }
     }
 }
@@ -342,15 +339,10 @@ pub struct GenericFactories<S, P> {
 /// Effect-free production registrar for `forge-portal-release-actor`.
 pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
-    let requires: &[&str] = if config.require_jenkins_client {
-        &[JENKINS_CLIENT_BINDING]
-    } else {
-        &[]
-    };
     PreparedGroup::new(
         GROUP_ID,
         &[SYSTEM_BINDING, PROBE_BINDING, ACTOR_BINDING],
-        requires,
+        &[],
         Factories {
             system: SystemFactory {
                 release_root: config.release_root.clone(),
@@ -417,22 +409,13 @@ impl FacadeFactories {
 }
 
 /// Effect-free facade registrar requiring `forge.clients.facade` and `forge.clients.process`
-/// (plus `forge.jenkins.client` when `config.require_jenkins_client` is true) at `Registry::freeze()`.
+/// at `Registry::freeze()`.
 pub fn register_with_facade(config: Config) -> Result<PreparedGroup<FacadeFactories>, BootError> {
     config.validate()?;
-    let requires: &[&str] = if config.require_jenkins_client {
-        &[
-            JENKINS_CLIENT_BINDING,
-            FACADE_BINDING,
-            CLIENT_PROCESS_BINDING,
-        ]
-    } else {
-        &[FACADE_BINDING, CLIENT_PROCESS_BINDING]
-    };
     PreparedGroup::new(
         GROUP_ID,
         &[SYSTEM_BINDING, PROBE_BINDING, ACTOR_BINDING],
-        requires,
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
         FacadeFactories {
             release_root: config.release_root.clone(),
             probe: ProbeFactory {

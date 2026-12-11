@@ -1,7 +1,6 @@
 use super::*;
 use crate::service::boot::register;
 use crate::service::config::ServiceConfig;
-use crate::service::ledger::JenkinsShadowVerdict;
 use forge_ci_common::pipeline_policy::PipelineScope;
 use forge_clients::boot::{register as register_clients, CoreMode, FacadeConfig};
 use forge_clients::fs::MemoryFsClient;
@@ -77,20 +76,6 @@ fn dispatch_decoder_preserves_typed_arguments_for_each_destination() {
             }),
         ),
         (
-            ROUTE_SHADOW_COMPARE,
-            json!({"run_number":14,"jenkins":{"build_number":21,"result":"SUCCESS","cleanup_confirmed":true,"branch_scope":"main"}}),
-            CiServicePayload::ShadowCompare(ShadowCompareArgs {
-                run_number: Some(14),
-                action_id: None,
-                jenkins: JenkinsShadowVerdict {
-                    build_number: Some(21),
-                    result: "SUCCESS".into(),
-                    cleanup_confirmed: true,
-                    branch_scope: Some("main".into()),
-                },
-            }),
-        ),
-        (
             ROUTE_PIPELINE_PLAN,
             json!({"scope":"main"}),
             CiServicePayload::PipelinePlan(PipelinePlanArgs {
@@ -147,12 +132,6 @@ fn dispatch_decoder_rejects_ambiguous_bodies_and_malformed_arguments() {
             r#"{"run_number":"1"}"#,
             400,
             "invalid status payload",
-        ),
-        (
-            ROUTE_SHADOW_COMPARE,
-            r#"{"run_number":1,"jenkins":{}}"#,
-            400,
-            "invalid shadow_compare payload",
         ),
         ("ci.nonexistent", "{}", 404, "unknown destination"),
     ] {

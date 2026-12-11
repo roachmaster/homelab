@@ -21,7 +21,6 @@ jetstream = ["host", "forge-postgres/jetstream"]
 test-doubles = [
     "forge-postgres?/test-doubles",
     "forge-work?/test-doubles",
-    "forge-ci-common?/test-doubles",
     "forge-usage?/test-doubles",
 ]
 

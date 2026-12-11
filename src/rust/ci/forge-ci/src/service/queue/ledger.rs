@@ -40,30 +40,6 @@ pub enum Verdict {
     Failed,
 }
 
-/// Shadow-mode parity result comparing a service run against Jenkins.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum ShadowComparison {
-    #[default]
-    NotCompared,
-    Matched {
-        jenkins_build: Option<u64>,
-    },
-    Diverged {
-        jenkins_build: Option<u64>,
-        differences: Vec<String>,
-    },
-}
-
-/// Observed Jenkins verdict supplied by a shadow caller for parity checking.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JenkinsShadowVerdict {
-    pub build_number: Option<u64>,
-    pub result: String,
-    pub cleanup_confirmed: bool,
-    pub branch_scope: Option<String>,
-}
-
 /// Persistent ledger record for a single verification run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunRecord {
@@ -86,7 +62,6 @@ pub struct RunRecord {
     pub submitted_at_ms: u64,
     pub started_at_ms: Option<u64>,
     pub finished_at_ms: Option<u64>,
-    pub shadow: ShadowComparison,
 }
 
 /// Typed submission request admitted into the durable ledger.
@@ -312,7 +287,6 @@ impl DurableLedger {
             submitted_at_ms: req.now_ms,
             started_at_ms: None,
             finished_at_ms: None,
-            shadow: ShadowComparison::NotCompared,
         };
 
         self.state.action_index.insert(canonical_action, run_number);
@@ -399,23 +373,6 @@ impl DurableLedger {
         }
     }
 
-    pub fn record_shadow_comparison(
-        &mut self,
-        fs: &dyn FsOps,
-        run_number: u64,
-        jenkins: &JenkinsShadowVerdict,
-    ) -> Result<RunRecord, LedgerError> {
-        let record = self
-            .state
-            .runs
-            .get_mut(&run_number)
-            .ok_or_else(|| LedgerError::NotFound(format!("run {run_number} not found")))?;
-        record.shadow = compare_with_jenkins(record, jenkins);
-        let cloned = record.clone();
-        self.persist(fs)?;
-        Ok(cloned)
-    }
-
     pub fn get_by_run(&self, run_number: u64) -> Option<RunRecord> {
         self.state.runs.get(&run_number).cloned()
     }
@@ -473,49 +430,6 @@ pub struct RunCompletion {
     pub output_truncated: bool,
     pub log_file: Option<String>,
     pub finished_at_ms: u64,
-}
-
-/// Pure parity check comparing a microservice [`RunRecord`] against a Jenkins observation.
-pub fn compare_with_jenkins(
-    record: &RunRecord,
-    jenkins: &JenkinsShadowVerdict,
-) -> ShadowComparison {
-    let mut differences = Vec::new();
-    let expected_verdict = if jenkins.result == "SUCCESS" && jenkins.cleanup_confirmed {
-        Verdict::Passed
-    } else {
-        Verdict::Failed
-    };
-    if record.verdict != expected_verdict {
-        differences.push(format!(
-            "verdict mismatch: service={:?}, jenkins={:?} (result={}, cleanup_confirmed={})",
-            record.verdict, expected_verdict, jenkins.result, jenkins.cleanup_confirmed
-        ));
-    }
-    if record.cleanup_confirmed != jenkins.cleanup_confirmed {
-        differences.push(format!(
-            "cleanup_confirmed mismatch: service={}, jenkins={}",
-            record.cleanup_confirmed, jenkins.cleanup_confirmed
-        ));
-    }
-    if let Some(scope) = &jenkins.branch_scope {
-        if scope != &record.branch_scope {
-            differences.push(format!(
-                "branch_scope mismatch: service={}, jenkins={}",
-                record.branch_scope, scope
-            ));
-        }
-    }
-    if differences.is_empty() {
-        ShadowComparison::Matched {
-            jenkins_build: jenkins.build_number,
-        }
-    } else {
-        ShadowComparison::Diverged {
-            jenkins_build: jenkins.build_number,
-            differences,
-        }
-    }
 }
 
 #[cfg(test)]

@@ -26,19 +26,6 @@ pub fn session_arguments(line: &str) -> Vec<OsString> {
 /// Session-only option splitting follows the selected registered kind, not a
 /// separate destination catalog. All other remainders stay literal path text.
 pub fn decode_session(info: &CommandInfo, args: &[OsString]) -> Result<Command, String> {
-    #[cfg(feature = "jenkins")]
-    if crate::terminal::jenkins::is_jenkins(info.kind) {
-        let mut words = Vec::new();
-        for arg in args {
-            words.extend(
-                arg.to_str()
-                    .ok_or("Jenkins arguments must be UTF-8")?
-                    .split_whitespace()
-                    .map(OsString::from),
-            );
-        }
-        return decode(info, &words);
-    }
     #[cfg(feature = "jobs")]
     if crate::terminal::jobs::is_job(info.kind) {
         let mut words = Vec::new();

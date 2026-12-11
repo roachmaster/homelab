@@ -16,8 +16,6 @@ pub struct Options {
     #[cfg(feature = "jobs")]
     pub jobs: bool,
     pub mode: Mode,
-    #[cfg(feature = "terminal-jenkins")]
-    pub jenkins_config: Option<std::path::PathBuf>,
     #[cfg(feature = "disk")]
     pub directory: Option<PathBuf>,
     #[cfg(feature = "disk")]
@@ -57,8 +55,6 @@ pub fn parse_options(args: Vec<OsString>) -> Result<Options, String> {
         #[cfg(feature = "jobs")]
         jobs: true,
         mode: Mode::Help,
-        #[cfg(feature = "terminal-jenkins")]
-        jenkins_config: None,
         #[cfg(feature = "disk")]
         directory: None,
         #[cfg(feature = "disk")]
@@ -79,22 +75,6 @@ pub fn parse_options(args: Vec<OsString>) -> Result<Options, String> {
                 .ok_or("--node-id needs a value")?
                 .into_string()
                 .map_err(|_| "--node-id must be UTF-8")?;
-        } else if argument == "--jenkins-config" {
-            #[cfg(feature = "terminal-jenkins")]
-            {
-                if options.jenkins_config.is_some() {
-                    return Err("--jenkins-config was supplied twice".into());
-                }
-                let value = args.next().ok_or("--jenkins-config needs a path")?;
-                if value.is_empty() {
-                    return Err("--jenkins-config needs a nonempty path".into());
-                }
-                options.jenkins_config = Some(std::path::PathBuf::from(value));
-            }
-            #[cfg(not(feature = "terminal-jenkins"))]
-            return Err(
-                "--jenkins-config is unavailable: this binary was built without jenkins".into(),
-            );
         } else if argument == "--no-jobs" {
             if jobs_seen {
                 return Err("--no-jobs was supplied twice".into());

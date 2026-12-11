@@ -301,25 +301,6 @@ exit 0
     assert_eq!(done2["payload"]["run"]["verdict"], "failed");
     assert_eq!(done2["payload"]["run"]["exit_code"], 3);
 
-    // 4. Shadow comparison parity check (matched on #1 against Jenkins SUCCESS + cleanup_confirmed).
-    let (st_sh, sh_val) = dispatch(
-        addr,
-        token,
-        "ci.verifier.shadow_compare",
-        "sh-1",
-        &json!({
-            "run_number": 1,
-            "jenkins": {
-                "build_number": 108,
-                "result": "SUCCESS",
-                "cleanup_confirmed": true,
-                "branch_scope": "branch/feature-agy"
-            }
-        }),
-    );
-    assert_eq!(st_sh, 200);
-    assert_eq!(sh_val["payload"]["run"]["shadow"]["state"], "matched");
-
     // 4b. Fail-closed receipt check over HTTP: exit 0 with cleanup_confirmed=false => failed.
     fs::write(
         results_root.join("00000000-0000-4000-8000-000000000003.json"),

@@ -2,7 +2,6 @@
 
 use super::super::*;
 use crate::portal_release_actor::boot::memory::{register_upstream, FakeSystem, MemoryProbe};
-use forge_ci_common::boot::CLIENT_BINDING as JENKINS_CLIENT_BINDING;
 use forge_clients::boot::FACADE_BINDING;
 use forge_clients::process::PROCESS_BINDING as CLIENT_PROCESS_BINDING;
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
@@ -17,14 +16,8 @@ fn conformance_register_performs_zero_io() {
 
     let cfg = Config::new("/nonexistent/forge-release-actor-root");
     let group = register(cfg).expect("register succeeds without touching disk");
-    let frozen = Registry::new()
-        .register(register_upstream().unwrap())
-        .unwrap()
-        .register(group)
-        .unwrap()
-        .freeze()
-        .unwrap();
-    let (((), ()), f) = frozen.into_factories();
+    let frozen = Registry::new().register(group).unwrap().freeze().unwrap();
+    let ((), f) = frozen.into_factories();
     assert!(matches!(f.system.create(), Err(BootError::Construction(_))));
 }
 
@@ -32,8 +25,6 @@ fn conformance_register_performs_zero_io() {
 #[test]
 fn conformance_duplicate_rejection_preserves_registry() {
     let reg = Registry::new()
-        .register(register_upstream().unwrap())
-        .unwrap()
         .register(register(Config::default()).unwrap())
         .unwrap();
     let dup = reg
@@ -62,25 +53,25 @@ fn conformance_duplicate_rejection_preserves_registry() {
             owner: GROUP_ID.into(),
         }
     );
-    assert_eq!(conflict.into_parts().0.freeze().unwrap().group_count(), 2);
+    assert_eq!(conflict.into_parts().0.freeze().unwrap().group_count(), 1);
 }
 
 // Conformance Test 3: missing or misordered requires fails at Registry::freeze()
 #[test]
 fn conformance_missing_or_misordered_requires_fails_at_freeze() {
     let missing = Registry::new()
-        .register(register(Config::default()).unwrap())
+        .register(register_with_facade(Config::default()).unwrap())
         .unwrap()
         .freeze()
-        .expect_err("missing jenkins client binding fails freeze");
+        .expect_err("missing facade binding fails freeze");
     assert!(matches!(
         missing.reason(),
         ValidationError::MissingRequirement { group, binding }
-            if group == GROUP_ID && binding == JENKINS_CLIENT_BINDING
+            if group == GROUP_ID && binding == FACADE_BINDING
     ));
 
     let misordered = Registry::new()
-        .register(register(Config::default()).unwrap())
+        .register(register_with_facade(Config::default()).unwrap())
         .unwrap()
         .register(register_upstream().unwrap())
         .unwrap()
@@ -137,8 +128,6 @@ fn facade_registration_requires_process_binding_and_runs_over_spy_memory() {
     use forge_clients::process::ProcessSpyRecorder;
 
     let missing_proc = Registry::new()
-        .register(register_upstream().unwrap())
-        .unwrap()
         .register(register_clients(FacadeConfig::empty()).unwrap())
         .unwrap()
         .register(register_with_facade(Config::default()).unwrap())
@@ -151,8 +140,6 @@ fn facade_registration_requires_process_binding_and_runs_over_spy_memory() {
     ));
 
     let missing_facade = Registry::new()
-        .register(register_upstream().unwrap())
-        .unwrap()
         .register(register_with_facade(Config::default()).unwrap())
         .unwrap()
         .freeze()
@@ -172,15 +159,13 @@ fn facade_registration_requires_process_binding_and_runs_over_spy_memory() {
     let cfg = FacadeConfig::empty().with_process(CoreMode::spy_memory(double, recorder.clone()));
 
     let frozen = Registry::new()
-        .register(register_upstream().unwrap())
-        .unwrap()
         .register(register_clients(cfg).unwrap())
         .unwrap()
         .register(register_with_facade(Config::new(&release_root)).unwrap())
         .unwrap()
         .freeze()
         .unwrap();
-    let ((((), ()), facade_factory), actor_factories) = frozen.into_factories();
+    let (((), facade_factory), actor_factories) = frozen.into_factories();
     let facade = facade_factory.create().unwrap();
     let system_client = actor_factories.bind_system(facade).unwrap();
     let resp = system_client

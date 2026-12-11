@@ -21,12 +21,6 @@ Feature: Loopback CI verifier microservice replaces Jenkins safely
     Then recovery marks the interrupted active run failed while preserving pending queue order
     And the next run number advances monotonically without reusing prior numbers
 
-  Scenario: Shadow verdict comparison highlights parity matches and divergences against Jenkins
-    Given composition can record a completed verifier run against Jenkins shadow builds
-    When callers report both a matching Jenkins success build and a diverging build result
-    Then the matched comparison stays recorded alongside the original run summary
-    And any Jenkins result or scope difference captures an explicit divergence list
-
   Scenario: Publisher dispatches a branch verification through the loopback service and carries run identity
     Given composition can wire the publication Jenkins port to a live loopback verifier service
     When the publisher submits and polls a branch scope build through the client port

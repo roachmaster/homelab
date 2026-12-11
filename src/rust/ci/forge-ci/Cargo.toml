@@ -53,6 +53,10 @@ name = "forge-ci-build-child"
 path = "src/verifier/bin/forge-ci-build-child.rs"
 
 [[bin]]
+name = "forge-ci-cache-clear"
+path = "src/verifier/bin/forge-ci-cache-clear.rs"
+
+[[bin]]
 name = "forge-ci-check"
 path = "src/verifier/bin/forge-ci-check.rs"
 

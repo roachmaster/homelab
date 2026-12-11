@@ -16,15 +16,14 @@ pub use boot::{
 };
 pub use bridge::{
     build_bridge, CiServiceError, CiServiceKind, CiServicePayload, CiServiceResponse,
-    HistoryQueryArgs, ResultLookupArgs, RunLookupArgs, ShadowCompareArgs, SubmitArgs,
-    TokenAdmission, VerifiedCallerContext, VerifierBridge, CONTRACT_VERSION, ROUTE_CANCEL,
-    ROUTE_HISTORY, ROUTE_RESULT, ROUTE_SHADOW_COMPARE, ROUTE_STATUS, ROUTE_SUBMIT,
+    HistoryQueryArgs, ResultLookupArgs, RunLookupArgs, SubmitArgs, TokenAdmission,
+    VerifiedCallerContext, VerifierBridge, CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY,
+    ROUTE_RESULT, ROUTE_STATUS, ROUTE_SUBMIT,
 };
 pub use config::{load_config_file, ConfigError, ServiceConfig};
 pub use http::{bind_loopback, serve, token_fingerprint};
 pub use ledger::{
-    compare_with_jenkins, DurableLedger, EnqueueRequest, JenkinsShadowVerdict, LedgerError,
-    RunRecord, RunStatus, ShadowComparison, Verdict, LEDGER_VERSION,
+    DurableLedger, EnqueueRequest, LedgerError, RunRecord, RunStatus, Verdict, LEDGER_VERSION,
 };
 pub use manifest::{
     build_manifest_contract, canonical_json_bytes, sha256_hex, validate_manifest_hash,

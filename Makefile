@@ -11,7 +11,6 @@ comma := ,
 local_component := $(filter forge-terminal forge-local,$(PACKAGE))
 ifeq ($(local_component),forge-terminal)
 override export PACKAGE := forge-local
-override export FEATURES := $(patsubst jenkins,terminal-jenkins,$(subst $(comma), ,$(FEATURES)))
 endif
 ifeq ($(PACKAGE),forge-ide-web)
 override export PACKAGE := forge-portal-web
@@ -132,11 +131,11 @@ component_bins := --bin forge
 ifneq ($(filter 1,$(ALL_FEATURES))$(filter durable-jobs,$(subst $(comma), ,$(FEATURES))),)
 component_bins += --bin forge-jobs
 endif
-component_tests := --test binary --test durable_jobs --test jenkins --test jobs --test metadata_help --test terminal
+component_tests := --test binary --test durable_jobs --test jobs --test metadata_help --test terminal
 component_filter := terminal::
 component_doc_filter := src/terminal/
 else ifeq ($(local_component),forge-local)
-component_tests := --test application --test jenkins_application --test jobs_application
+component_tests := --test application --test jobs_application
 component_filter := --skip terminal::
 component_doc_filter := --skip src/terminal/
 endif

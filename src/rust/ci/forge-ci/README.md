@@ -21,7 +21,7 @@ and read-only build history.
   enforcing cleared env, bounded log capture + streaming SHA-256, wall-clock
   timeout, cancellation, clean process-group reaping, and fail-closed
   `cleanup_confirmed` checking on optional verifier result receipts.
-- `bridge` & `http`: Forge `Bridge` (`ci.verifier.{submit,status,result,cancel,history,shadow_compare}@1`)
+- `bridge` & `http`: Forge `Bridge` (`ci.verifier.{submit,status,result,cancel,history}@1`)
   behind an authenticated loopback-only HTTP/1.1 front door (`127.0.0.1` +
   constant-time `Authorization: Bearer <token>`, `POST /forge/v1/dispatch`,
   `GET /v1/history` JSON/HTML, `GET /health`).

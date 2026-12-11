@@ -5,12 +5,12 @@ use crate::boot::memory::{assemble_in_memory, sample_config, MemorySeed};
 use forge_core::provider::InstanceProvider;
 use std::path::PathBuf;
 
-// Conformance Test 4: full 7-crate cross-crate Registry::freeze() + execution over memory doubles
+// Conformance Test 4: full 6-group cross-crate Registry::freeze() + execution over memory doubles
 #[test]
 fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
     let cfg = sample_config("leonardo");
     let host = assemble_in_memory(cfg, MemorySeed::default()).unwrap();
-    assert_eq!(host.frozen_group_count, 7);
+    assert_eq!(host.frozen_group_count, 6);
     assert!(host
         .work_catalog
         .acquire()

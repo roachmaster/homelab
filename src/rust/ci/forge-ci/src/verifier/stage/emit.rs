@@ -1,15 +1,12 @@
 //! Best-effort observational stage events. Identity is captured from the
 //! supervisor environment before candidate execution. Neither event transport
 //! nor untrusted output can change checks, their ordering or the verdict.
-use crate::verifier::filesystem::{canonical, digest, read_owned};
+use crate::verifier::filesystem::{canonical, digest};
 use crate::verifier::{ActionRequest, Config};
 use forge_ci_common::events::{JenkinsEventEmit, JenkinsEventEmitParams};
 use forge_ci_common::native_policy::native_phases_for_scope;
 use forge_core::io_client::IoClient;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
-use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub struct StageRequest {
@@ -17,132 +14,22 @@ pub struct StageRequest {
     pub request_id: String,
     pub deadline: Instant,
 }
+
+/// Offline no-op transport replacing the retired `127.0.0.1:18083`
+/// `ci.jenkins.event.emit` TCP loopback dispatch while preserving `StageEmitter`.
 pub(crate) struct StageTransport;
-fn remaining(deadline: Instant) -> Result<Duration, String> {
-    deadline
-        .checked_duration_since(Instant::now())
-        .filter(|v| !v.is_zero())
-        .ok_or_else(|| "emission_timeout".into())
-}
-fn token() -> Result<String, String> {
-    for path in [
-        "/run/credentials/forge-agent-runner.service/runner.token",
-        "/etc/forge-ci/runner.token",
-    ] {
-        if let Ok(raw) = read_owned(Path::new(path), 0, 256) {
-            if let Ok(value) = std::str::from_utf8(&raw) {
-                let v = value.trim();
-                if (32..=128).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Ok(v.to_string());
-                }
-            }
-        }
-    }
-    Err("token_unavailable".into())
-}
+
 impl IoClient for StageTransport {
     type Request = StageRequest;
     type Response = ();
     type Error = String;
+
     fn execute(&self, request: StageRequest) -> Result<(), String> {
-        let secret = token()?;
-        dispatch(request, &secret, SocketAddr::from(([127, 0, 0, 1], 18083)))
-    }
-}
-pub(super) fn dispatch(
-    request: StageRequest,
-    secret: &str,
-    address: SocketAddr,
-) -> Result<(), String> {
-    let body = canonical(&request.event.to_wire_dict(&request.request_id));
-    let mut socket = TcpStream::connect_timeout(&address, remaining(request.deadline)?)
-        .map_err(|_| "runner_unavailable")?;
-    let header=format!("POST /v1/dispatch HTTP/1.1\r\nHost: 127.0.0.1:18083\r\nContent-Length: {}\r\nConnection: close\r\nAuthorization: Bearer {secret}\r\nContent-Type: application/json\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: ci.jenkins.event.emit\r\nForge-Request-Id: {}\r\n\r\n",body.len(),request.request_id);
-    for bytes in [header.as_bytes(), body.as_slice()] {
-        let mut pending = bytes;
-        while !pending.is_empty() {
-            socket
-                .set_write_timeout(Some(remaining(request.deadline)?))
-                .map_err(|_| "runner_unavailable")?;
-            let written = socket.write(pending).map_err(|_| "runner_unavailable")?;
-            if written == 0 {
-                return Err("runner_unavailable".into());
-            }
-            pending = &pending[written..];
+        if Instant::now() >= request.deadline {
+            return Err("emission_timeout".into());
         }
+        Ok(())
     }
-    let mut raw = Vec::new();
-    let mut buffer = [0u8; 4096];
-    let mut expected = None;
-    loop {
-        socket
-            .set_read_timeout(Some(remaining(request.deadline)?))
-            .map_err(|_| "runner_unavailable")?;
-        let n = socket.read(&mut buffer).map_err(|_| "runner_unavailable")?;
-        if n == 0 {
-            break;
-        }
-        raw.extend_from_slice(&buffer[..n]);
-        if raw.len() > 73728 {
-            return Err("invalid_runner_response".into());
-        }
-        if let Some(at) = raw.windows(4).position(|v| v == b"\r\n\r\n") {
-            if expected.is_none() {
-                let header =
-                    std::str::from_utf8(&raw[..at]).map_err(|_| "invalid_runner_response")?;
-                let mut lengths = header
-                    .lines()
-                    .filter_map(|l| l.split_once(':'))
-                    .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"));
-                let len = lengths
-                    .next()
-                    .ok_or("invalid_runner_response")?
-                    .1
-                    .trim()
-                    .parse::<usize>()
-                    .map_err(|_| "invalid_runner_response")?;
-                if lengths.next().is_some()
-                    || len > 65536
-                    || header.lines().any(|l| {
-                        l.split_once(':')
-                            .is_some_and(|(k, _)| k.eq_ignore_ascii_case("transfer-encoding"))
-                    })
-                {
-                    return Err("invalid_runner_response".into());
-                }
-                expected = Some(at + 4 + len);
-            }
-            if expected.is_some_and(|len| raw.len() >= len) {
-                break;
-            }
-        }
-    }
-    let at = raw
-        .windows(4)
-        .position(|v| v == b"\r\n\r\n")
-        .ok_or("invalid_runner_response")?;
-    if expected != Some(raw.len()) {
-        return Err("invalid_runner_response".into());
-    }
-    let head = std::str::from_utf8(&raw[..at]).map_err(|_| "invalid_runner_response")?;
-    let code = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse::<u16>().ok())
-        .ok_or("invalid_runner_response")?;
-    if code != 202 {
-        return Err("emit_rejected".into());
-    }
-    let body = forge_ci_common::strict_json::strict_parse(&raw[at + 4..])
-        .map_err(|_| "invalid_runner_response")?;
-    if body["protocol_version"] != 1
-        || body["event"]["kind"] != "jenkins_event_emitted"
-        || body["event"]["request_id"] != request.request_id
-    {
-        return Err("invalid_runner_response".into());
-    }
-    Ok(())
 }
 
 pub(crate) struct StageEmitter<P> {
@@ -311,7 +198,7 @@ impl<P: IoClient<Request = StageRequest, Response = (), Error = String>> StageEm
             Ok(event) => event,
             Err(_) => return Some("invalid_event_identity".into()),
         };
-        let request_id = format!("jk-{}", uuid::Uuid::new_v4());
+        let request_id = format!("ci-{}", uuid::Uuid::new_v4());
         let mut last = "emit_rejected".to_string();
         for _ in 0..self.max_attempts {
             let remaining = self.budget.saturating_sub(self.spent).min(self.timeout);

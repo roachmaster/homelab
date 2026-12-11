@@ -18,11 +18,11 @@ struct World {
 fn steps() -> Steps<World> {
     Steps::new()
         .given(
-            "the host boot group needs upstream storage, work, worker, publication, Jenkins, and usage bindings",
+            "the host boot group needs upstream storage, work, worker, publication, and usage bindings",
             |_: &mut World, _| Ok(()),
         )
         .given(
-            "the host composition root can compose all seven crates over PostgreSQL memory doubles",
+            "the host composition root can compose all six groups over PostgreSQL memory doubles",
             |_, _| Ok(()),
         )
         .when("host is staged alone and frozen", |w, _| {
@@ -58,9 +58,9 @@ fn steps() -> Steps<World> {
             |w, _| ensure(w.freeze_failed, "expected freeze failure"),
         )
         .then(
-            "all seven groups freeze and every daemon plan and catalog resolves cleanly",
+            "all six groups freeze and every daemon plan and catalog resolves cleanly",
             |w, _| {
-                ensure(w.group_count == 7, format!("got {} groups", w.group_count))?;
+                ensure(w.group_count == 6, format!("got {} groups", w.group_count))?;
                 ensure(w.catalog_ok, "work catalog missing homelab")?;
                 ensure(w.all_daemons_ok, "one or more daemon plans mismatched")
             },

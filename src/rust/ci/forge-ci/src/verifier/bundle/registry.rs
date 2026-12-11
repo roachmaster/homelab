@@ -186,15 +186,15 @@ impl Inventory {
 }
 
 #[derive(Debug)]
-pub(super) struct Selection {
+pub struct Selection {
     path: PathBuf,
 }
 impl Selection {
-    pub(super) fn load(path: &Path) -> Result<Self, String> {
+    pub fn load(path: &Path) -> Result<Self, String> {
         if !nix::unistd::geteuid().is_root() {
             return Err("Registry selection requires root".into());
         }
-        super::bundle::trusted_directory(Path::new("/opt/forge-ci"))?;
+        super::package::trusted_directory(Path::new("/opt/forge-ci"))?;
         Self::load_under(path, Path::new("/opt/forge-ci"), 0, 0)
     }
     fn load_under(path: &Path, parent: &Path, owner: u32, group: u32) -> Result<Self, String> {
@@ -241,7 +241,7 @@ impl Selection {
         }
         Ok(Self { path: path.into() })
     }
-    pub(super) fn apply(&self, config: &mut Value) -> Result<(), String> {
+    pub fn apply(&self, config: &mut Value) -> Result<(), String> {
         let object = config.as_object_mut().ok_or("Expected pipeline object")?;
         object.insert("cargo_registry".into(), serde_json::json!(self.path));
         Ok(())

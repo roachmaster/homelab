@@ -55,7 +55,6 @@ pub(super) struct Resources<C, D> {
 pub(super) fn finish_registration<G, C, D>(
     pending: Registry<G>,
     #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsConfig>,
-    #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
     create: impl FnOnce(G) -> Result<Resources<C, D>, BootstrapError>,
 ) -> Result<Application, BootstrapError>
 where
@@ -73,12 +72,7 @@ where
         let (groups, jobs) = frozen.into_factories();
         let resources = create(groups)?;
         let jobs = jobs.service.create().map_err(BootstrapError::Jobs)?;
-        return assemble(
-            resources,
-            Some(jobs),
-            #[cfg(feature = "jenkins")]
-            jenkins,
-        );
+        return assemble(resources, Some(jobs));
     }
     let frozen = pending
         .freeze()
@@ -87,15 +81,12 @@ where
         create(frozen.into_factories())?,
         #[cfg(feature = "jobs")]
         None,
-        #[cfg(feature = "jenkins")]
-        jenkins,
     )
 }
 
 fn assemble<C, D>(
     resources: Resources<C, D>,
     #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsHandle>,
-    #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
 ) -> Result<Application, BootstrapError>
 where
     C: IoClient<Request = NodeRequest, Response = NodeResponse, Error = NodeError> + 'static,
@@ -134,10 +125,6 @@ where
     #[cfg(feature = "jobs")]
     if let Some(jobs) = jobs {
         bind_jobs(&mut bindings, jobs)?;
-    }
-    #[cfg(feature = "jenkins")]
-    if let Some(client) = jenkins {
-        crate::jenkins::bind(&mut bindings, Ready(Rc::new(Singleton::new(client))))?;
     }
     bindings.finish()
 }

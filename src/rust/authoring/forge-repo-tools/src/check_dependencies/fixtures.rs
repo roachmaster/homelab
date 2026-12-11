@@ -25,11 +25,11 @@ pub(super) fn verify_negative_fixtures(
     }
     {
         let mut bad = packages.clone();
-        let dependency = bad.get_mut("forge-local").unwrap()["dependencies"]
+        let dependency = bad.get_mut("forge-template").unwrap()["dependencies"]
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|dependency| dependency["name"] == "forge-ci-common")
+            .find(|dependency| dependency["name"] == "forge-core")
             .unwrap();
         dependency["path"] = json!(rust_root.join("wrong-package").to_string_lossy());
         fixtures.push(("wrong dependency origin", bad));
@@ -41,8 +41,16 @@ pub(super) fn verify_negative_fixtures(
     }
     {
         let mut bad = packages.clone();
-        bad.get_mut("forge-local").unwrap()["features"]["terminal-jenkins"] = json!([]);
-        fixtures.push(("terminal missing application Jenkins feature", bad));
+        bad.get_mut("forge-ci-common").unwrap()["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "name": "ureq",
+                "kind": null,
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "optional": true
+            }));
+        fixtures.push(("HTTP transport in zero-I/O CI contract crate", bad));
     }
     {
         let mut bad = packages.clone();

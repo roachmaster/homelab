@@ -2,7 +2,7 @@
 //!
 //! Wraps `SystemPort` (`SystemRequest` / `SystemResponse`) and portal health
 //! probing (`ProbeRequest` / `ProbeResponse`) behind `IoClient` ports and
-//! `Factory` impls, declares `requires: [forge.jenkins.client]`, and exports
+//! `Factory` impls, enforces `forge.clients.process` on facade wiring, and exports
 //! `boot::memory::FakeSystem` and `MemoryProbe`.
 
 mod registration;

@@ -1,4 +1,4 @@
-//! Install a qualified native verifier bundle. The public Jenkins command
+//! Install a qualified native verifier bundle. The public verifier command
 //! and its private child have different permissions; only the former is in sudoers.
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use forge_ci_common::native_policy::{
     native_policy_descriptor, peer_policy_descriptor, NATIVE_PROFILE,
 };
-use forge_ci_common::provisioning::{directory, install_file, read_owned, run, sha256_hex};
+use super::fs::{directory, install_file, read_owned, run_bounded, sha256_hex};
+use super::pipeline::NATIVE_RESULTS;
 use forge_ci_common::strict_json::strict_parse;
 use serde_json::{json, Value};
 
 const MAX_BINARY_BYTES: usize = 64 * 1024 * 1024;
 const PRIVATE_CHILD: &str = "forge-ci-build-child";
 
-pub(super) struct Bundle {
+pub struct Bundle {
     public: Vec<u8>,
     child: Vec<u8>,
     policy: Vec<u8>,
@@ -21,7 +22,7 @@ pub(super) struct Bundle {
     release: PathBuf,
 }
 
-pub(super) fn trusted_directory(path: &Path) -> Result<(), String> {
+pub fn trusted_directory(path: &Path) -> Result<(), String> {
     if !path.is_absolute() {
         return Err("Verifier bundle needs an absolute directory".into());
     }
@@ -49,7 +50,7 @@ fn read_elf(path: &Path) -> Result<Vec<u8>, String> {
 }
 
 impl Bundle {
-    pub(super) fn load(package: &Path, native: bool, peers: bool) -> Result<Self, String> {
+    pub fn load(package: &Path, native: bool, peers: bool) -> Result<Self, String> {
         trusted_directory(package)?;
         let (binary_name, prefix) = if native {
             ("forge-native-ci-check", "native-verifier")
@@ -59,7 +60,7 @@ impl Bundle {
         let binary = package.join(binary_name);
         let public = read_elf(&binary)?;
         let child = read_elf(&package.join(PRIVATE_CHILD))?;
-        let descriptor = run(
+        let descriptor = run_bounded(
             &[
                 "/usr/bin/setpriv".into(),
                 "--reuid=nobody".into(),
@@ -106,10 +107,10 @@ impl Bundle {
         }
     }
 
-    pub(super) fn bind(&self, pipeline: &mut Value) -> Result<(), String> {
+    pub fn bind(&self, pipeline: &mut Value) -> Result<(), String> {
         let config = pipeline
             .as_object_mut()
-            .ok_or("Expected Jenkins pipeline configuration")?;
+            .ok_or("Expected CI pipeline configuration")?;
         config.insert("verification_profile".into(), json!(NATIVE_PROFILE));
         config.insert("result_version".into(), json!(4));
         config.insert("verifier_sha256".into(), json!(self.digest()));
@@ -122,15 +123,15 @@ impl Bundle {
         Ok(())
     }
 
-    pub(super) fn policy_sha256(&self) -> String {
+    pub fn policy_sha256(&self) -> String {
         sha256_hex(&self.policy)
     }
 
-    pub(super) fn digest(&self) -> String {
+    pub fn digest(&self) -> String {
         sha256_hex(&self.public)
     }
 
-    pub(super) fn stage(&self) -> Result<(), String> {
+    pub fn stage(&self) -> Result<(), String> {
         trusted_directory(Path::new("/opt/forge-ci"))?;
         match self.release.symlink_metadata() {
             Ok(_) => trusted_directory(&self.release)?,
@@ -158,7 +159,7 @@ impl Bundle {
         Ok(())
     }
 
-    pub(super) fn activate(&self, config_path: &Path, mut config: Value) -> Result<(), String> {
+    pub fn activate(&self, config_path: &Path, mut config: Value) -> Result<(), String> {
         use nix::fcntl::{Flock, FlockArg};
         use std::os::unix::fs::OpenOptionsExt;
         // The same per-scope lock is held throughout each verification.
@@ -168,7 +169,7 @@ impl Bundle {
                 .ok_or("Missing results directory")?,
         );
         let expected = if self.binary_name == "forge-native-ci-check" {
-            super::NATIVE_RESULTS
+            NATIVE_RESULTS
         } else {
             "/mnt/data/forge-homelab/ci-results"
         };
@@ -226,5 +227,5 @@ impl Bundle {
 }
 
 #[cfg(test)]
-#[path = "bundle_test.rs"]
+#[path = "package_test.rs"]
 mod tests;

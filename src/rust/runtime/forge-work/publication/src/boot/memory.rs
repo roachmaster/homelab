@@ -10,7 +10,7 @@ use crate::publication::artifact_source::{MemorySourceConfig, SourceLimits};
 use crate::publication::boot::fs::{
     PublicationFsError, PublicationFsRequest, PublicationFsResponse,
 };
-use crate::publication::boot::{BootError, JENKINS_CLIENT_BINDING, STORE_BINDING};
+use crate::publication::boot::{BootError, STORE_BINDING};
 use crate::publication::delivery_stores::{
     DeliveryStorePort, MergeStorePort, NativeMergeFailureError, PostMergeStorePort,
     StageEvidencePort,
@@ -742,13 +742,13 @@ pub fn register_store(seed: FakeStore) -> Result<PreparedGroup<MemoryStoreFactor
     .map_err(BootError::Registration)
 }
 
-/// Stage all upstream in-memory doubles (`process_exec`, `store`, and
-/// `jenkins.client`) so `crate::publication::boot::register(config)` can
-/// freeze and execute end-to-end without PostgreSQL, Jenkins, or OS subprocesses.
+/// Stage all upstream in-memory doubles (`process_exec` and `store`) so
+/// `crate::publication::boot::register(config)` can freeze and execute
+/// end-to-end without PostgreSQL or OS subprocesses.
 pub fn register(seed: MemorySeed) -> Result<PreparedGroup<MemoryFactories>, BootError> {
     PreparedGroup::new(
         MEMORY_UPSTREAM_GROUP_ID,
-        &[PROCESS_EXEC_BINDING, STORE_BINDING, JENKINS_CLIENT_BINDING],
+        &[PROCESS_EXEC_BINDING, STORE_BINDING],
         &[],
         MemoryFactories {
             process_exec: MemoryExecFactory { exec: seed.exec },

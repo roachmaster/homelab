@@ -2,12 +2,10 @@
 //!
 //! Swaps `forge_postgres::boot::register` for `forge_postgres::boot::memory::register`
 //! while keeping every downstream capability crate's real `boot::register(...)`
-//! unchanged, proving the entire 7-crate binding graph freezes cleanly with zero
-//! PostgreSQL, Jenkins, disk, or subprocess I/O.
+//! unchanged, proving the entire 6-group binding graph freezes cleanly with zero
+//! PostgreSQL, disk, or subprocess I/O.
 
 use crate::boot::{register, BootError, Config, DaemonPlan};
-use forge_ci_common::boot as jenkins_boot;
-use forge_ci_common::{Config as JenkinsClientConfig, Credentials};
 use forge_core::bootstrap::Registry;
 use forge_core::provider::{Factory, Singleton};
 use forge_postgres::boot::memory::{
@@ -28,10 +26,6 @@ pub fn sample_config(owner: &str) -> Config {
         work: work_boot::Config::new(vec![FakeCatalog::sample_project("homelab")]),
         worker: worker_boot::Config::default(),
         publication: publication_boot::Config::default(),
-        jenkins: jenkins_boot::Config::new(
-            JenkinsClientConfig::new("http://127.0.0.1:18084").expect("valid loopback url"),
-            Credentials::new("jenkins-bot", "test-token").expect("valid credentials"),
-        ),
         usage: usage_boot::Config::default(),
     }
 }
@@ -42,7 +36,7 @@ pub struct MemorySeed {
     pub proof_fs: MemoryProofFs,
 }
 
-/// Fully frozen 7-crate in-memory host assembly output.
+/// Fully frozen 6-group in-memory host assembly output.
 pub struct InMemoryHost {
     pub frozen_group_count: usize,
     pub proof_fs: Singleton<MemoryProofFs>,
@@ -54,9 +48,9 @@ pub struct InMemoryHost {
     pub gpu_worker_plan: DaemonPlan,
 }
 
-/// Stage all 7 crates (`postgres::memory -> usage -> jenkins -> work ->
-/// work-worker -> work-publication -> host`), freeze, and construct in-memory
-/// providers with zero OS or database I/O.
+/// Stage all 6 groups (`postgres::memory -> usage -> work -> work-worker ->
+/// work-publication -> host`), freeze, and construct in-memory providers with
+/// zero OS or database I/O.
 pub fn assemble_in_memory(config: Config, seed: MemorySeed) -> Result<InMemoryHost, BootError> {
     config.validate()?;
     let host_group = register(&config)?;
@@ -71,11 +65,6 @@ pub fn assemble_in_memory(config: Config, seed: MemorySeed) -> Result<InMemoryHo
         .map_err(|err| BootError::Registration(err.reason().clone()))?
         .register(
             usage_boot::register(config.usage)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
-            jenkins_boot::register(config.jenkins)
                 .map_err(|err| BootError::Configuration(err.to_string()))?,
         )
         .map_err(|err| BootError::Registration(err.reason().clone()))?
@@ -100,8 +89,7 @@ pub fn assemble_in_memory(config: Config, seed: MemorySeed) -> Result<InMemoryHo
         .map_err(|err| BootError::Validation(err.reason().clone()))?;
 
     let frozen_group_count = frozen.group_count();
-    let ((((((((), pg_mem), _usage), _jenkins), work), _worker), _publication), host) =
-        frozen.into_factories();
+    let (((((((), pg_mem), _usage), work), _worker), _publication), host) = frozen.into_factories();
     let proof_fs = Singleton::new(
         pg_mem
             .create()

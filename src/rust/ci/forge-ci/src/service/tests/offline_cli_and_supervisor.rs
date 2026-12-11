@@ -2,8 +2,7 @@
 //! dispatch/history/health/auth, `ServiceConfig` validation, and CLI entrypoint).
 
 use forge_ci::service::bridge::{
-    ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN, ROUTE_RESULT, ROUTE_SHADOW_COMPARE,
-    ROUTE_STATUS, ROUTE_SUBMIT,
+    ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN, ROUTE_RESULT, ROUTE_STATUS, ROUTE_SUBMIT,
 };
 use forge_ci::service::config::{load_config_file, ServiceConfig, ServiceMode};
 use forge_ci::service::http::{bind_loopback, serve};
@@ -229,21 +228,6 @@ fn ci_service_supervisor_and_http_serve_dispatch_history_and_errors_offline() {
         ),
     );
     assert_eq!(s, 404);
-
-    let shadow_body = json!({
-        "run_number": 1,
-        "jenkins": { "passed": true, "summary": "ok" }
-    })
-    .to_string();
-    let (s, _) = send_http(
-        addr,
-        &format!(
-            "POST /forge/v1/dispatch HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {ROUTE_SHADOW_COMPARE}\r\nForge-Request-Id: req-sh-1\r\nContent-Length: {}\r\n\r\n{}",
-            shadow_body.len(),
-            shadow_body
-        ),
-    );
-    assert!(s == 200 || s == 400);
 
     let plan_body = json!({"scope": "main"}).to_string();
     let (s, _) = send_http(

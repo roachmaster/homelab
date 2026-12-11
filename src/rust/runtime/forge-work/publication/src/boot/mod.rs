@@ -21,7 +21,7 @@ pub use registration::{
     GenericFactories, InjectedClientFactory, IoClientCommandExecutor, MergeFactory, MergeHandle,
     MergeRecipe, NativePostfixPassFactory, ObserverExecFactory, ObserverExecRecipe,
     PublicationFsError, PublicationFsRequest, PublicationFsResponse, SystemPublicationFs,
-    AST_PORT_BINDING, DELIVERY_BINDING, FS_BINDING, GROUP_ID, JENKINS_CLIENT_BINDING,
-    MERGE_BINDING, NATIVE_PASS_PROOF_BINDING, NATIVE_PASS_PROOF_GROUP_ID, OBSERVER_EXEC_BINDING,
+    AST_PORT_BINDING, DELIVERY_BINDING, FS_BINDING, GROUP_ID, MERGE_BINDING,
+    NATIVE_PASS_PROOF_BINDING, NATIVE_PASS_PROOF_GROUP_ID, OBSERVER_EXEC_BINDING,
     STORE_BINDING,
 };

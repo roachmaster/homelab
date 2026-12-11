@@ -3,8 +3,8 @@
 //! `Registry` of `boot::memory` doubles:
 //!   WorkApiService (submit) -> CodingWorker (native plan) -> plan_decide(Resume)
 //!   -> CodingWorker (native implement) -> peer review approval ->
-//!   PublicationWorker (CI via forge-ci-common::boot::memory, merge & post-merge
-//!   verification via forge_work::publication::boot::memory) -> completed.
+//!   PublicationWorker (CI, merge & post-merge verification via
+//!   forge_work::publication::boot::memory) -> completed.
 
 #[path = "saga_worker_harness.rs"]
 mod saga_worker_harness;
@@ -12,11 +12,6 @@ mod saga_worker_harness;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
-use forge_ci_common::boot::{
-    register_with as register_jenkins_with, Config as JenkinsBootConfig, DispatchIoRequest,
-};
-use forge_ci_common::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
@@ -162,9 +157,6 @@ struct World {
     pub_fs: Option<MemoryPublicationFs>,
     pub_exec: Option<StubExec>,
     pub_store: Option<Arc<FakeStore>>,
-    jenkins_transport: Option<StubTransport>,
-    jenkins_emitter: Option<StubConnection>,
-    jenkins_fs: Option<MemoryJenkinsFs>,
     script: RunnerScript,
     worker: Option<BuiltWorker>,
     task_id: Option<Uuid>,
@@ -185,9 +177,6 @@ impl Default for World {
             pub_fs: None,
             pub_exec: None,
             pub_store: None,
-            jenkins_transport: None,
-            jenkins_emitter: None,
-            jenkins_fs: None,
             script: RunnerScript::new(),
             worker: None,
             task_id: None,
@@ -207,17 +196,6 @@ impl World {
         let pub_exec = StubExec::ok(0, b"ci=SUCCESS;post_merge=VERIFIED", b"");
         let pub_fs = MemoryPublicationFs::new();
         let pub_store = Arc::new(FakeStore::new());
-        let j_transport = StubTransport::json(
-            200,
-            r#"{"result":"SUCCESS","building":false,"number":42}"#,
-            Some("2.492"),
-        );
-        let j_emitter = StubConnection::ok(202, b"{\"queued\":true,\"build\":42}");
-        let j_fs = MemoryJenkinsFs::new();
-        let j_cfg = JenkinsBootConfig::new(
-            JenkinsClientConfig::new("http://127.0.0.1:18084").map_err(|e| e.to_string())?,
-            JenkinsCredentials::new("jenkins-bot", "token-123").map_err(|e| e.to_string())?,
-        );
 
         let frozen = Registry::new()
             .register(register_work_memory(WorkMemorySeed::default()).map_err(|e| e.to_string())?)
@@ -240,15 +218,10 @@ impl World {
                 .map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?
-            .register(
-                register_jenkins_with(j_cfg, j_transport.clone(), j_emitter.clone(), j_fs.clone())
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?
             .freeze()
             .map_err(|e| e.to_string())?;
 
-        let (((((), _work_mem), work_f), _pub_f), _jenkins_f) = frozen.into_factories();
+        let ((((), _work_mem), work_f), _pub_f) = frozen.into_factories();
         self.catalog = Some(Singleton::new(
             work_f.catalog.create().map_err(|e| e.to_string())?,
         ));
@@ -256,9 +229,6 @@ impl World {
         self.pub_exec = Some(pub_exec);
         self.pub_fs = Some(pub_fs);
         self.pub_store = Some(pub_store);
-        self.jenkins_transport = Some(j_transport);
-        self.jenkins_emitter = Some(j_emitter);
-        self.jenkins_fs = Some(j_fs);
         lock_db(&self.db).main_head = Some(BASE_REV.to_string());
 
         let wcfg = saga_worker_config(
@@ -516,14 +486,8 @@ fn saga_happy_path_feature() {
                 let task_id = w.task_id.ok_or("task_id missing")?;
                 let wf_id = w.workflow_id.ok_or("workflow_id missing")?;
 
-                // 1. Trigger & observe green CI through real forge-ci-common::boot::memory
-                //    and forge_work::publication::boot::memory doubles.
-                let j_cfg = JenkinsBootConfig::new(
-                    JenkinsClientConfig::new("http://127.0.0.1:18084")
-                        .map_err(|e| e.to_string())?,
-                    JenkinsCredentials::new("jenkins-bot", "token-123")
-                        .map_err(|e| e.to_string())?,
-                );
+                // 1. Observe green CI and post-merge verification through
+                //    forge_work::publication::boot::memory doubles.
                 let frozen_pub = Registry::new()
                     .register(
                         register_pub_with(
@@ -536,40 +500,17 @@ fn saga_happy_path_feature() {
                         .map_err(|e| e.to_string())?,
                     )
                     .map_err(|e| e.to_string())?
-                    .register(
-                        register_jenkins_with(
-                            j_cfg,
-                            w.jenkins_transport.clone().ok_or("jenkins transport missing")?,
-                            w.jenkins_emitter.clone().ok_or("jenkins emitter missing")?,
-                            w.jenkins_fs.clone().ok_or("jenkins fs missing")?,
-                        )
-                        .map_err(|e| e.to_string())?,
-                    )
-                    .map_err(|e| e.to_string())?
                     .freeze()
                     .map_err(|e| e.to_string())?;
-                let (((), pub_f), jenkins_f) = frozen_pub.into_factories();
-
-                let emitter = jenkins_f.emitter.create().map_err(|e| e.to_string())?;
-                let dispatch_resp = emitter
-                    .execute(DispatchIoRequest {
-                        path: "/job/homelab-ci/buildWithParameters".to_string(),
-                        headers: Vec::new(),
-                        body: format!("COMMIT={CANDIDATE_COMMIT}").into_bytes(),
-                    })
-                    .map_err(|e| format!("jenkins dispatch failed: {e}"))?;
-                ensure(
-                    dispatch_resp.status == 202,
-                    format!("expected Jenkins 202 dispatch, got {}", dispatch_resp.status),
-                )?;
+                let ((), pub_f) = frozen_pub.into_factories();
 
                 let observer = pub_f.observer_exec.create().map_err(|e| e.to_string())?;
                 let obs_bytes = observer
                     .execute(
                         &[
-                            "/usr/bin/jenkins-observe".to_string(),
-                            "--build".to_string(),
-                            "42".to_string(),
+                            "/usr/bin/forge-ci-observe".to_string(),
+                            "--commit".to_string(),
+                            CANDIDATE_COMMIT.to_string(),
                         ],
                         &[],
                         5.0,

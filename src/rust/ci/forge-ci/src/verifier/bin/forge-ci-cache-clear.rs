@@ -1,5 +1,5 @@
 //! forge-ci-cache-clear: root-only operator tool to clear local
-//! Jenkins Cargo build caches under locks (clear-ci-cache.py).
+//! Forge CI Cargo build caches under locks.
 //! Installed to /usr/local/sbin/forge-ci-cache-clear; coordinates
 //! with verify-candidate.py through the executor and cache locks.
 
@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use forge_ci_common::provisioning::read_owned;
+use forge_ci::verifier::bundle::read_owned;
 use nix::fcntl::{Flock, FlockArg};
 use serde_json::{json, Map, Value};
 

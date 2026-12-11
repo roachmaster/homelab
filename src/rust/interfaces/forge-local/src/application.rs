@@ -104,8 +104,6 @@ impl Application {
             config,
             #[cfg(feature = "jobs")]
             None,
-            #[cfg(feature = "jenkins")]
-            None,
         )
     }
 
@@ -126,8 +124,6 @@ impl Application {
             registrar,
             #[cfg(feature = "jobs")]
             None,
-            #[cfg(feature = "jenkins")]
-            None,
         )
     }
 
@@ -138,12 +134,7 @@ impl Application {
         config: LocalConfig,
         jobs: crate::jobs::JobsConfig,
     ) -> Result<Self, BootstrapError> {
-        Self::bootstrap_facade(
-            config,
-            Some(jobs),
-            #[cfg(feature = "jenkins")]
-            None,
-        )
+        Self::bootstrap_facade(config, Some(jobs))
     }
 
     /// Select the node implementation and the local jobs configuration explicitly.
@@ -158,59 +149,12 @@ impl Application {
         C: IoClient<Request = NodeRequest, Response = NodeResponse, Error = NodeError> + 'static,
         R: FnOnce(NodeConfig) -> Result<PreparedGroup<NodeFactories<F>>, NodeConfigError>,
     {
-        Self::bootstrap_selected(
-            config,
-            registrar,
-            Some(jobs),
-            #[cfg(feature = "jenkins")]
-            None,
-        )
-    }
-
-    /// Inject an explicitly selected Jenkins port shared by this application's
-    /// admitted Jenkins commands. No transport or credentials are selected here.
-    #[cfg(feature = "jenkins")]
-    pub fn bootstrap_with_jenkins<C>(config: LocalConfig, client: C) -> Result<Self, BootstrapError>
-    where
-        C: IoClient<
-                Request = forge_ci_common::Request,
-                Response = forge_ci_common::Response,
-                Error = forge_ci_common::Error,
-            > + 'static,
-    {
-        Self::bootstrap_facade(
-            config,
-            #[cfg(feature = "jobs")]
-            None,
-            Some(crate::jenkins::JenkinsHandle::new(client)),
-        )
-    }
-
-    /// Select local cooperative jobs and a ready Jenkins port independently.
-    #[cfg(all(feature = "jenkins", feature = "jobs"))]
-    pub fn bootstrap_with_jobs_and_jenkins<C>(
-        config: LocalConfig,
-        jobs: crate::jobs::JobsConfig,
-        client: C,
-    ) -> Result<Self, BootstrapError>
-    where
-        C: IoClient<
-                Request = forge_ci_common::Request,
-                Response = forge_ci_common::Response,
-                Error = forge_ci_common::Error,
-            > + 'static,
-    {
-        Self::bootstrap_facade(
-            config,
-            Some(jobs),
-            Some(crate::jenkins::JenkinsHandle::new(client)),
-        )
+        Self::bootstrap_selected(config, registrar, Some(jobs))
     }
 
     fn bootstrap_facade(
         config: LocalConfig,
         #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsConfig>,
-        #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
     ) -> Result<Self, BootstrapError> {
         let node_cfg = NodeConfig::Local { id: config.node_id };
         node_cfg.validate().map_err(BootstrapError::NodeConfig)?;
@@ -241,8 +185,6 @@ impl Application {
             pending,
             #[cfg(feature = "jobs")]
             jobs,
-            #[cfg(feature = "jenkins")]
-            jenkins,
             |((), facade_factory)| {
                 let provider = facade_factory.create().map_err(facade_err)?;
                 let node = FacadeNodeIo(Arc::clone(provider.node().map_err(facade_err)?.raw()));
@@ -269,7 +211,6 @@ impl Application {
         config: LocalConfig,
         registrar: R,
         #[cfg(feature = "jobs")] jobs: Option<crate::jobs::JobsConfig>,
-        #[cfg(feature = "jenkins")] jenkins: Option<crate::jenkins::JenkinsHandle>,
     ) -> Result<Self, BootstrapError>
     where
         F: Factory<C, Error = NodeError>,
@@ -292,8 +233,6 @@ impl Application {
                 pending,
                 #[cfg(feature = "jobs")]
                 jobs,
-                #[cfg(feature = "jenkins")]
-                jenkins,
                 |(((), node), disk)| {
                     let node = node.client.create().map_err(BootstrapError::NodeFactory)?;
                     let disk = disk.client.create().map_err(BootstrapError::DiskFactory)?;
@@ -313,8 +252,6 @@ impl Application {
             pending,
             #[cfg(feature = "jobs")]
             jobs,
-            #[cfg(feature = "jenkins")]
-            jenkins,
             |((), node)| {
                 Ok(Resources {
                     node: node.client.create().map_err(BootstrapError::NodeFactory)?,

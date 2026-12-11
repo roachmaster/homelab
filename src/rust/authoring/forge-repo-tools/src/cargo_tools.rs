@@ -198,13 +198,6 @@ where
                 .features
                 .split(|ch: char| ch == ',' || ch.is_whitespace())
                 .filter(|f| !f.is_empty())
-                .map(|f| {
-                    if f == "jenkins" {
-                        "terminal-jenkins"
-                    } else {
-                        f
-                    }
-                })
                 .collect::<Vec<_>>()
                 .join(",");
             let fargs = feature_args(opts.all_features, opts.no_default_features, &features)?;

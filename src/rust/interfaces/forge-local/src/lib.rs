@@ -11,8 +11,6 @@ pub use forge_core::command::{
 mod application;
 #[cfg(feature = "disk")]
 mod disk;
-#[cfg(feature = "jenkins")]
-pub mod jenkins;
 #[cfg(feature = "jobs")]
 pub mod jobs;
 

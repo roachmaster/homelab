@@ -474,14 +474,11 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 name = "forge-ci-common"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "forge-core",
  "forge-macros",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "ureq",
- "url",
 ]
 
 [[package]]
@@ -516,14 +513,11 @@ name = "forge-local"
 version = "0.1.0"
 dependencies = [
  "ctrlc",
- "forge-ci-common",
  "forge-clients",
  "forge-core",
  "forge-jobs",
  "forge-macros",
  "nix 0.31.3",
- "serde",
- "serde_json",
 ]
 
 [[package]]

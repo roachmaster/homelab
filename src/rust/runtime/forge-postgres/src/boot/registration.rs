@@ -35,7 +35,6 @@ pub const WORK_STORE_BINDING: &str = forge_work::boot::STORE_BINDING;
 pub const WORK_EXTERNAL_BINDING: &str = forge_work::boot::EXTERNAL_BINDING;
 pub const WORKER_STORE_BINDING: &str = forge_work::worker::boot::STORE_BINDING;
 pub const PUBLICATION_STORE_BINDING: &str = forge_work::publication::boot::STORE_BINDING;
-pub const CI_EVENT_STORE_BINDING: &str = forge_ci_common::boot::STORE_BINDING;
 pub const USAGE_STORE_BINDING: &str = forge_usage::boot::STORE_BINDING;
 
 /// Prepared filesystem read/write request for `candidate_source` and `model_route_proofs`.
@@ -400,7 +399,6 @@ fn register_with_requires(
             WORK_EXTERNAL_BINDING,
             WORKER_STORE_BINDING,
             PUBLICATION_STORE_BINDING,
-            CI_EVENT_STORE_BINDING,
             USAGE_STORE_BINDING,
         ],
         requires,
@@ -461,7 +459,6 @@ where
             WORK_EXTERNAL_BINDING,
             WORKER_STORE_BINDING,
             PUBLICATION_STORE_BINDING,
-            CI_EVENT_STORE_BINDING,
             USAGE_STORE_BINDING,
         ],
         &[],
