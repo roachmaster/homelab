@@ -342,3 +342,6 @@ mod pvc_publisher;
 #[cfg(unix)]
 #[path = "release_pvc_stager/stager.rs"]
 mod pvc_stager;
+
+#[path = "release_pvc_orchestrator/orchestrator.rs"]
+mod pvc_orchestrator;
