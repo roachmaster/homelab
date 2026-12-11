@@ -261,6 +261,14 @@ BEGIN
   REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA forge_agent FROM forge_agent, forge_coding_worker, forge_coding_reconciler;
   REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA forge_external_workflow FROM forge_agent, forge_coding_worker, forge_coding_reconciler;
   REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA forge_external_agent FROM forge_agent, forge_coding_worker, forge_coding_reconciler;
+  -- M62 workspace_sync is written directly by workspace-control (connecting as
+  -- forge_agent) even on post-M55 proxy-cutover databases; verify-workspace-sync.sql
+  -- requires SELECT, INSERT, and column-scoped UPDATE (state) on workspace_sync.
+  IF EXISTS(
+   SELECT FROM forge_agent.schema_migrations WHERE version=62 AND name='workspace_sync'
+  ) THEN
+   GRANT SELECT, INSERT, UPDATE (state) ON forge_agent.workspace_sync TO forge_agent;
+  END IF;
   IF EXISTS(SELECT FROM pg_roles WHERE rolname='muse_events') THEN
    REVOKE EXECUTE ON FUNCTION forge_external_agent_api.advertise(text,text,text) FROM muse_events;
    REVOKE EXECUTE ON FUNCTION forge_external_agent_api.claim(text,text) FROM muse_events;
@@ -275,3 +283,57 @@ BEGIN
  END IF;
 END;
 $grant_runner_cutover$;
+
+-- Live databases with optional reader default privileges (ALTER DEFAULT PRIVILEGES
+-- FOR ROLE forge_agent_owner IN SCHEMA forge_agent GRANT SELECT ON TABLES TO
+-- muse_events) automatically stamp SELECT onto new forge_agent tables created in
+-- migrations 0060..0080 unless explicitly revoked before verify.sql runs.
+DO $revoke_post_m59_optional_readers$
+DECLARE
+ reader_role text;
+ internal_rel text;
+BEGIN
+ FOREACH reader_role IN ARRAY ARRAY['muse_events', 'homelab_mcp'] LOOP
+  IF pg_catalog.to_regrole(reader_role) IS NOT NULL THEN
+   FOREACH internal_rel IN ARRAY ARRAY[
+    'forge_agent.main_verification_retries',
+    'forge_agent.jetstream_relay_owners',
+    'forge_agent.jetstream_outbox',
+    'forge_agent.workspace_sync',
+    'forge_agent.workspace_main_target',
+    'forge_agent.workspace_merge_wakeups',
+    'forge_agent.workspace_job_orders',
+    'forge_agent.retired_dispatch',
+    'forge_agent.main_release_candidates',
+    'forge_agent.main_merge_observations',
+    'forge_agent.expired_merge_observations',
+    'forge_agent.task_delivery_alerts',
+    'forge_agent.release_build_orders',
+    'forge_agent.release_ref_grants',
+    'forge_agent.release_ref_presence',
+    'forge_agent.release_ref_attempts',
+    'forge_agent.workspace_verification_inputs'
+   ] LOOP
+    IF pg_catalog.to_regclass(internal_rel) IS NOT NULL THEN
+     EXECUTE pg_catalog.format(
+      'REVOKE ALL ON TABLE %s FROM %I', internal_rel, reader_role
+     );
+    END IF;
+   END LOOP;
+   IF EXISTS (
+    SELECT FROM pg_catalog.pg_namespace WHERE nspname = 'forge_kernel'
+   ) THEN
+    EXECUTE pg_catalog.format(
+     'REVOKE ALL ON SCHEMA forge_kernel FROM %I', reader_role
+    );
+    EXECUTE pg_catalog.format(
+     'REVOKE ALL ON ALL TABLES IN SCHEMA forge_kernel FROM %I', reader_role
+    );
+    EXECUTE pg_catalog.format(
+     'REVOKE ALL ON ALL SEQUENCES IN SCHEMA forge_kernel FROM %I', reader_role
+    );
+   END IF;
+  END IF;
+ END LOOP;
+END;
+$revoke_post_m59_optional_readers$;
