@@ -1,7 +1,8 @@
 //! One admitted proxy turn combining durable writer admission and job observation.
 
 use super::{
-    Assignment, JobError, JobOutcome, RepairLease, SyncAttempt, SyncError, SyncOutcome,
+    Assignment, DisabledPublishOrders, JobError, JobOutcome, PublishDisposition, PublishLease,
+    PublishOrderObservation, PublishStop, RepairLease, SyncAttempt, SyncError, SyncOutcome,
     SyncStoreRequest, SyncStoreResponse, WorkspaceSync,
 };
 use forge_core::{io_client::IoClient, task::Task};
@@ -48,10 +49,13 @@ pub enum Turn {
     RepairPending(RepairLease),
     RepairStopped(RepairDisposition),
     RepairFinished { current: bool },
+    PublishPending(PublishLease),
+    PublishStopped(PublishDisposition),
+    PublishFinished { current: bool },
 }
 
-/// The proxy retries observations using the same repair lease. The job port must
-/// resolve the existing Job by that identity before starting a new Job.
+/// The proxy retries observations using the same repair or publish lease. The job port
+/// must resolve the existing Job by that identity before starting a new Job.
 pub trait RepairStore {
     fn acquire_repair(&self) -> Result<Option<RepairLease>, String>;
     fn stop_repair(
@@ -60,38 +64,103 @@ pub trait RepairStore {
         outcome: RepairStop,
     ) -> Result<RepairDisposition, String>;
     fn finish_repair(&self, lease: RepairLease, main: String) -> Result<bool, String>;
+
+    fn active_publish(&self) -> Result<Option<PublishLease>, String> {
+        Ok(None)
+    }
+
+    fn finish_publish(&self, _lease: &PublishLease) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn fail_publish(
+        &self,
+        _lease: &PublishLease,
+        _stop: PublishStop,
+    ) -> Result<PublishDisposition, String> {
+        Ok(PublishDisposition::Superseded)
+    }
 }
 
-pub struct Proxy<S, J, R> {
+pub struct Proxy<S, J, R, P = DisabledPublishOrders> {
     assignment: Assignment,
     store: S,
     sync: J,
     repair: R,
+    publish: P,
 }
 
-impl<S, J, R> Proxy<S, J, R> {
-    pub(crate) fn new(assignment: Assignment, store: S, sync: J, repair: R) -> Self {
+impl<S, J, R, P> Proxy<S, J, R, P> {
+    pub(crate) fn with_publish(
+        assignment: Assignment,
+        store: S,
+        sync: J,
+        repair: R,
+        publish: P,
+    ) -> Self {
         Self {
             assignment,
             store,
             sync,
             repair,
+            publish,
         }
     }
 }
 
-impl<S, J, R> Task for Proxy<S, J, R>
+impl<S, J, R, P> Task for Proxy<S, J, R, P>
 where
     S: RepairStore
         + IoClient<Request = SyncStoreRequest, Response = SyncStoreResponse, Error = String>,
     J: IoClient<Request = SyncAttempt, Response = JobOutcome, Error = JobError>,
     R: IoClient<Request = RepairLease, Response = RepairObservation, Error = String>,
+    P: IoClient<Request = PublishLease, Response = PublishOrderObservation, Error = String>,
 {
     type Input = ();
     type Output = Turn;
     type Error = SyncError;
 
     fn run(&self, _: ()) -> Result<Turn, SyncError> {
+        if let Some(lease) = self.store.active_publish().map_err(SyncError::Store)? {
+            if lease.assignment != self.assignment
+                || lease.lease.is_nil()
+                || lease.verification_receipt_id.is_nil()
+                || !super::coordinator::revision(&lease.main_revision)
+            {
+                return Err(SyncError::Contract("invalid workspace publish lease"));
+            }
+            return match self
+                .publish
+                .execute(lease.clone())
+                .map_err(SyncError::JobUncertain)?
+            {
+                PublishOrderObservation::Pending { grant } => {
+                    if grant.receipt_id != lease.verification_receipt_id {
+                        return Err(SyncError::Contract(
+                            "publish grant differs from the recorded verification receipt",
+                        ));
+                    }
+                    Ok(Turn::PublishPending(lease))
+                }
+                PublishOrderObservation::Published { .. } => {
+                    let current = self
+                        .store
+                        .finish_publish(&lease)
+                        .map_err(SyncError::Store)?;
+                    Ok(Turn::PublishFinished { current })
+                }
+                PublishOrderObservation::Retry { reason } => self
+                    .store
+                    .fail_publish(&lease, PublishStop::Retry { reason })
+                    .map(Turn::PublishStopped)
+                    .map_err(SyncError::Store),
+                PublishOrderObservation::OomKilled => self
+                    .store
+                    .fail_publish(&lease, PublishStop::OomKilled)
+                    .map(Turn::PublishStopped)
+                    .map_err(SyncError::Store),
+            };
+        }
         if let Some(lease) = self.store.acquire_repair().map_err(SyncError::Store)? {
             if lease.assignment != self.assignment
                 || lease.lease.is_nil()

@@ -1,8 +1,14 @@
 //! Trusted, per-assignment coordinator. Its only client command means "observe
 //! durable state"; all authorization, writer identities and targets come from the store.
+use forge_core::task::Task;
 use forge_host::workspace_wake::{CoordinatorHealth, Request, SOCKET};
-use forge_postgres::{boot::installed_workspace_proxy, PgConfig};
-use forge_work::worker::workspace_sync::{Assignment, SyncScope};
+use forge_postgres::{
+    boot::{installed_workspace_proxy, installed_workspace_publish_handoff},
+    PgConfig,
+};
+use forge_work::worker::workspace_sync::{
+    Assignment, BundleVerificationCompletion, PublishOrderObservation, SyncScope,
+};
 use std::{
     env, fs,
     os::unix::{
@@ -15,25 +21,7 @@ use std::{
     time::Duration,
 };
 
-fn run() -> Result<(), String> {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    if args == ["--check-writer-admission"] {
-        return forge_host::workspace_supervisor::check_admission();
-    }
-    if args == ["--supervise"] {
-        return forge_host::workspace_supervisor::run();
-    }
-    if args == ["--ready"] {
-        return Request::Readiness
-            .send(SOCKET.as_ref())
-            .ok()
-            .filter(|ok| *ok)
-            .map(|_| ())
-            .ok_or_else(|| "coordinator has no recent successful turn".to_string());
-    }
-    if !args.is_empty() {
-        return Err("unsupported workspace coordinator operation".into());
-    }
+fn configured_assignment() -> Result<(String, Assignment), String> {
     let agent = env::var("FORGE_AGENT").map_err(|_| "missing agent")?;
     if env::var("FORGE_ROLE").as_deref() != Ok("workspace-control")
         || !matches!(agent.as_str(), "grok" | "agy" | "codex" | "muse")
@@ -50,6 +38,89 @@ fn run() -> Result<(), String> {
         claim: format!("forge-{agent}-proxy-smoke-workspace"),
         branch: env::var("FORGE_AGENT_BRANCH").map_err(|_| "missing branch")?,
     };
+    Ok((agent, assignment))
+}
+
+fn complete_verification(args: &[std::ffi::OsString]) -> Result<(), String> {
+    let mut source_lease: Option<String> = None;
+    let mut verification_digest: Option<String> = None;
+    let mut verified_by: Option<String> = None;
+    let mut idx = 1;
+    while idx < args.len() {
+        let flag = args[idx]
+            .to_str()
+            .ok_or("invalid UTF-8 verification completion flag")?;
+        let val = args
+            .get(idx + 1)
+            .and_then(|s| s.to_str())
+            .ok_or("missing verification completion argument value")?;
+        match flag {
+            "--source-lease" => source_lease = Some(val.to_owned()),
+            "--verification-digest" => verification_digest = Some(val.to_owned()),
+            "--verified-by" => verified_by = Some(val.to_owned()),
+            _ => return Err("unsupported verification completion flag".into()),
+        }
+        idx += 2;
+    }
+    let completion = BundleVerificationCompletion::from_strings(
+        source_lease.as_deref().ok_or("missing --source-lease")?,
+        verification_digest.ok_or("missing --verification-digest")?,
+        verified_by.ok_or("missing --verified-by")?,
+    )?;
+    let (_, assignment) = configured_assignment()?;
+    let holder = assignment.coordinator_id()?;
+    let pg_host = env::var("FORGE_PG_HOST").unwrap_or_else(|_| "/database-socket".into());
+    let handoff = installed_workspace_publish_handoff(
+        PgConfig {
+            host: pg_host,
+            user: "forge_agent".into(),
+            ..PgConfig::new("mission-control")
+        },
+        assignment,
+        holder,
+    )?;
+    let outcome = handoff.run(completion)?;
+    let status = match &outcome.observation {
+        PublishOrderObservation::Pending { .. } => "pending",
+        PublishOrderObservation::Published { .. } => "published",
+        PublishOrderObservation::Retry { .. } => "retry",
+        PublishOrderObservation::OomKilled => "oom_killed",
+    };
+    println!(
+        "{}",
+        serde_json::json!({
+            "receipt_id": outcome.receipt_id,
+            "publish_lease": outcome.lease.lease,
+            "main_revision": outcome.lease.main_revision,
+            "status": status,
+        })
+    );
+    Ok(())
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args == ["--check-writer-admission"] {
+        return forge_host::workspace_supervisor::check_admission();
+    }
+    if args == ["--supervise"] {
+        return forge_host::workspace_supervisor::run();
+    }
+    if args.first().and_then(|s| s.to_str()) == Some("--complete-verification") {
+        return complete_verification(&args);
+    }
+    if args == ["--ready"] {
+        return Request::Readiness
+            .send(SOCKET.as_ref())
+            .ok()
+            .filter(|ok| *ok)
+            .map(|_| ())
+            .ok_or_else(|| "coordinator has no recent successful turn".to_string());
+    }
+    if !args.is_empty() {
+        return Err("unsupported workspace coordinator operation".into());
+    }
+    let (agent, assignment) = configured_assignment()?;
     // A stable logical observer can resume an existing lease after replacement.
     // Every writer is a distinct immutable Job, fenced by its recorded lease and Pod UID.
     let holder = assignment.coordinator_id()?;

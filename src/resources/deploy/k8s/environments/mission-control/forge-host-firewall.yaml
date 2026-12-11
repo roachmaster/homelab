@@ -16,7 +16,7 @@ policy:
             iifname "lo" accept
             iifname "cni0" accept
             ip saddr 192.168.4.95 tcp dport { 6443, 10250 } accept
-            tcp dport { 6443, 10250 } reject
+            tcp dport { 6443, 10250, 18083 } reject
         }
     }
   preserve:

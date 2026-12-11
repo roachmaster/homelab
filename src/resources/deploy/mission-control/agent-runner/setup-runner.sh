@@ -74,6 +74,24 @@ ensure_disjoint_token "$secrets/github-observer.hmac" "$secrets/github-observer.
 ensure_disjoint_token "$secrets/github-ingress.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token"
 ensure_disjoint_token "$secrets/github-ingress.hmac" "$secrets/github-ingress.token" "$secrets/github-observer.hmac"
 
+# Provision Kubernetes Secrets from this sole host owner:
+# 1. Paired observer credentials (`Secret/forge-github-observer-credentials` in `cicd`)
+#    matching `/etc/homelab-forge/agent-runner/github-observer.{token,hmac}` loaded by forge-runner.
+# 2. Four distinct per-agent GitHub writer Secrets (`Secret/forge-<agent>-git-writer` in `cicd`)
+#    from operator-supplied `.netrc` files (fails closed if any are missing or duplicated).
+if command -v k3s >/dev/null 2>&1; then
+    k3s kubectl create secret generic forge-github-observer-credentials \
+        --namespace cicd \
+        --from-file="github-observer.token=$secrets/github-observer.token" \
+        --from-file="github-observer.hmac=$secrets/github-observer.hmac" \
+        --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+else
+    die 'k3s is required to provision forge-github-observer-credentials in namespace cicd.'
+fi
+"$directory/provision-git-writer-secrets.sh" \
+    --source-dir "${FORGE_GIT_WRITERS_DIR:-/etc/homelab-forge/git-writers}" \
+    --namespace cicd
+
 runner_cfg_dir=/etc/homelab-forge/agent-runner-config
 install -d -m 0750 -o root -g forge_agent "$runner_cfg_dir"
 if [[ ! -f "$runner_cfg_dir/work.json" && -f /etc/homelab-forge/coding-worker/work.json ]]; then
@@ -91,6 +109,8 @@ if [[ ! -e "$secrets/runner.env" && -f "$runner_cfg_dir/work.json" ]]; then
     chmod 0600 "$secrets/runner.env"
 fi
 install -m 0644 -o root -g root "$directory/forge-agent-runner-dispatch.service" "/etc/systemd/system/$unit"
+install -m 0644 -o root -g root "$directory/forge-agent-runner-dispatch-proxy.socket" /etc/systemd/system/forge-agent-runner-dispatch-proxy.socket
+install -m 0644 -o root -g root "$directory/forge-agent-runner-dispatch-proxy.service" /etc/systemd/system/forge-agent-runner-dispatch-proxy.service
 # Archive any legacy drop-ins (the Nov-16 Python runner's ExecStart overrides
 # and admission hold) outside the live drop-in directory so they cannot leak
 # into the native unit; the renamed directory is not a systemd drop-in path.
@@ -102,6 +122,7 @@ systemctl daemon-reload
 start=$(systemctl show -p ExecStart --value "$unit")
 [[ $start == "{ path=$selected/bin/forge-runner ;"* ]] || die 'A service override selects a different runner.'
 systemctl enable --now "$unit"
+systemctl enable --now forge-agent-runner-dispatch-proxy.socket
 for ((attempt=0; attempt<40; attempt++)); do
     # curl reads the authorization header from a pipe, never from argv.
     if { printf 'Authorization: Bearer '; cat "$secrets/token"; } |

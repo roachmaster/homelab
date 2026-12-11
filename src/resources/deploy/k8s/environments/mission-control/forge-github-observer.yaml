@@ -12,12 +12,14 @@ observer:
   dispatchBaseUrl: "http://192.168.4.162:18083"
   dispatchPort: 18083
   pollIntervalSecs: 15
-  # The chart provisions github-observer.token and github-observer.hmac in this Secret.
+  # Sole owner is setup-runner.sh, which provisions github-observer.token and
+  # github-observer.hmac into this Secret; the chart consumes the existing Secret.
   credentialsSecret: forge-github-observer-credentials
   # Official GitHub API HTTPS IPv4 ranges (https://api.github.com/meta).
   githubCidrs:
     - 140.82.112.0/20
     - 192.30.252.0/22
-  # Explicit /32 endpoint CIDR for the Mission Control runner front door.
+  # Explicit /32 endpoint CIDR for the Mission Control runner dispatch forwarder
+  # (forge-agent-runner-dispatch-proxy.socket -> 127.0.0.1:18083).
   runnerCidrs:
     - 192.168.4.162/32

@@ -123,6 +123,83 @@ impl StatementClient for SupervisorWire {
                 }
                 Ok(one(FixtureColumn::new("record_stop", Type::BOOL, &true)))
             }
+            "SELECT forge_workspace_supervisor_api.verified_publish_receipt($1,$2,$3)" => {
+                let lease: Uuid = arg(&s, 0, Type::UUID);
+                let job: Uuid = arg(&s, 1, Type::UUID);
+                let pod: Uuid = arg(&s, 2, Type::UUID);
+                let obs = observations.get(&lease);
+                let intent = orders.get(&lease);
+                let receipts = self.0.publish_receipts.lock().unwrap();
+                let value = intent.and_then(|intent| {
+                    let row = obs?;
+                    if intent["kind"] != "Publish"
+                        || row["job_uid"] != job.to_string()
+                        || row["pod_uid"] != pod.to_string()
+                    {
+                        return None;
+                    }
+                    let receipt_id: Uuid =
+                        intent["publish"]["receipt_id"].as_str()?.parse().ok()?;
+                    let r = receipts.get(&receipt_id)?;
+                    Some(json!({
+                        "receipt_id": r["receipt_id"],
+                        "lease": lease,
+                        "source_lease": r["source_lease"],
+                        "target_ref": r["target_ref"],
+                        "verification_digest": r["verification_digest"],
+                        "receipt": r["checkout"],
+                    }))
+                });
+                Ok(one(FixtureColumn::new(
+                    "verified_publish_receipt",
+                    Type::JSONB,
+                    &value,
+                )))
+            }
+            "SELECT forge_workspace_supervisor_api.record_published($1,$2,$3,$4)" => {
+                let lease: Uuid = arg(&s, 0, Type::UUID);
+                let job: Uuid = arg(&s, 1, Type::UUID);
+                let pod: Uuid = arg(&s, 2, Type::UUID);
+                let evidence: Value = arg(&s, 3, Type::JSONB);
+                let row = observations.get_mut(&lease).unwrap();
+                assert_eq!(row["job_uid"], job.to_string());
+                assert_eq!(row["pod_uid"], pod.to_string());
+                let intent = &orders[&lease];
+                let receipt_id: Uuid = intent["publish"]["receipt_id"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap();
+                let receipts = self.0.publish_receipts.lock().unwrap();
+                let r = &receipts[&receipt_id];
+                row["stop"] = evidence.clone();
+                row["result"] = evidence;
+                let settled = Some(json!({
+                    "owner_id": r["owner_id"],
+                    "project_alias": r["project_alias"],
+                    "agent": r["agent"],
+                    "repository": "roachmaster/homelab",
+                    "ref_name": r["target_ref"],
+                    "before_oid": r["checkout"]["fetched_feature"],
+                    "after_oid": r["checkout"]["candidate"],
+                    "tree_sha": r["checkout"]["candidate_tree"],
+                    "verification_digest": r["verification_digest"],
+                    "receipt_id": r["receipt_id"],
+                    "replayed": false,
+                }));
+                Ok(one(FixtureColumn::new(
+                    "record_published",
+                    Type::JSONB,
+                    &settled,
+                )))
+            }
+            sql if sql.contains("set_config('forge.kernel_owner'") => {
+                Ok(StatementResult::Affected(1))
+            }
+            sql if sql.contains("FROM forge_kernel.orchestrations") => {
+                Ok(StatementResult::Rows(Vec::new()))
+            }
+            sql if sql.contains("INSERT INTO forge_kernel.") => Ok(StatementResult::Affected(1)),
             other => panic!("unexpected controller statement {other}"),
         }
     }

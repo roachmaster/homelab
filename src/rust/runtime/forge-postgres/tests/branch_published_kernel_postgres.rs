@@ -11,9 +11,10 @@
 
 #![cfg(feature = "test-support")]
 
-use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory};
+use forge_core::{bootstrap::Registry, io_client::IoClient, provider::Factory, task::Task};
 use forge_postgres::boot::{
-    register_workspace_store, DatabaseSessionFactory, PgWriterGrants, PublishOrderObservation,
+    installed_workspace_proxy, installed_workspace_publish_handoff, register_workspace_store,
+    register_workspace_supervisor, DatabaseSessionFactory, PgWriterGrants, PublishOrderObservation,
 };
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
 use forge_postgres::record_branch_published_pg;
@@ -27,7 +28,9 @@ use forge_work::event_delivery::{
 };
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::worker::workspace_sync::{
-    Assignment, GrantStoreRequest, GrantStoreResult, SyncScope, Target, VerifiedPublishReceipt,
+    Assignment, BundleVerificationCompletion, GrantClusterRequest, GrantClusterResult,
+    GrantStoreRequest, GrantStoreResult, SyncOutcome, SyncScope, Target, Turn,
+    VerifiedPublishReceipt,
 };
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -321,7 +324,9 @@ fn publish_order_authority_requires_independent_receipt_and_settles_atomically_i
             .unwrap_err();
         assert!(
             err.as_db_error()
-                .map(|db| db.message().contains("missing verified publication receipt"))
+                .map(|db| db
+                    .message()
+                    .contains("missing verified publication receipt"))
                 .unwrap_or(false),
             "unexpected SQL error: {err}"
         );
@@ -478,6 +483,398 @@ fn publish_order_authority_requires_independent_receipt_and_settles_atomically_i
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0].stream(), GUARDIAN_STREAM);
     assert_eq!(delivered[0].subject(), GUARDIAN_MAIN_EVALUATE_SUBJECT);
+    assert_eq!(
+        delivered[0].kind,
+        DeliveryKind::BranchPublished(BranchPublishedEvent {
+            repository: "roachmaster/homelab".into(),
+            ref_name: "refs/heads/feature/agy".into(),
+            before_oid,
+            after_oid: candidate_oid,
+            source: SOURCE_WORKSPACE_PUBLISH.into(),
+            agent: Some("agy".into()),
+        })
+    );
+}
+
+#[derive(Clone, Default)]
+struct ProductionClusterDouble {
+    state: Arc<Mutex<ClusterDoubleState>>,
+}
+
+#[derive(Default)]
+struct ClusterDoubleState {
+    jobs: std::collections::BTreeMap<Uuid, (Uuid, Uuid, serde_json::Value)>,
+    delivered_grants: Vec<(String, serde_json::Value, Option<serde_json::Value>)>,
+}
+
+impl ProductionClusterDouble {
+    fn complete_pod(&self, lease: Uuid, outcome: serde_json::Value) {
+        let mut guard = self.state.lock().unwrap();
+        let (job, pod, specimen) = guard
+            .jobs
+            .get_mut(&lease)
+            .expect("cluster double has bound job for lease");
+        let (job, pod) = (*job, *pod);
+        *specimen = json!({
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "namespace": "cicd",
+                "uid": pod,
+                "ownerReferences": [{
+                    "apiVersion": "batch/v1",
+                    "kind": "Job",
+                    "uid": job,
+                    "controller": true
+                }]
+            },
+            "spec": {"containers": [{"name": "writer"}]},
+            "status": {
+                "phase": "Succeeded",
+                "containerStatuses": [{
+                    "name": "writer",
+                    "state": {"terminated": {
+                        "exitCode": 0,
+                        "finishedAt": "2026-12-11T12:15:00Z",
+                        "message": outcome.to_string()
+                    }}
+                }]
+            }
+        });
+    }
+}
+
+impl IoClient for ProductionClusterDouble {
+    type Request = GrantClusterRequest;
+    type Response = GrantClusterResult;
+    type Error = String;
+
+    fn execute(&self, request: GrantClusterRequest) -> Result<GrantClusterResult, String> {
+        let mut guard = self.state.lock().unwrap();
+        match request {
+            GrantClusterRequest::EnsureJob { intent, bound } => {
+                let entry = guard.jobs.entry(intent.lease).or_insert_with(|| {
+                    let job = bound.unwrap_or_else(Uuid::new_v4);
+                    let pod = Uuid::new_v4();
+                    let specimen = json!({
+                        "apiVersion": "v1",
+                        "kind": "Pod",
+                        "metadata": {"namespace": "cicd", "uid": pod},
+                        "status": {"phase": "Running"}
+                    });
+                    (job, pod, specimen)
+                });
+                Ok(GrantClusterResult::Job(entry.0))
+            }
+            GrantClusterRequest::ObservePods { intent, .. } => {
+                let (_, pod, specimen) = guard
+                    .jobs
+                    .get(&intent.lease)
+                    .expect("EnsureJob runs before ObservePods");
+                Ok(GrantClusterResult::Pods(vec![(*pod, specimen.clone())]))
+            }
+            GrantClusterRequest::Deliver {
+                intent,
+                grant,
+                verified_receipt,
+                ..
+            } => {
+                guard
+                    .delivered_grants
+                    .push((intent.kind, grant, verified_receipt));
+                Ok(GrantClusterResult::Delivered)
+            }
+            GrantClusterRequest::ReadAttachment { .. } => {
+                Err("unexpected attachment read in publish handoff test".into())
+            }
+        }
+    }
+}
+
+#[test]
+fn production_verification_handoff_records_receipt_admits_publish_and_refuses_unrecorded_in_pg16() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let agent_pg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_agent".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let supervisor_pg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_workspace_supervisor".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let relay_pg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_event_relay".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let agy_assignment = Assignment {
+        scope: SyncScope {
+            owner: "mission-control".into(),
+            project: "homelab".into(),
+            agent: "agy".into(),
+        },
+        namespace: "cicd".into(),
+        claim: "forge-agy-proxy-smoke-workspace".into(),
+        branch: "feature/agy".into(),
+    };
+    let agy_holder = agy_assignment.coordinator_id().unwrap();
+    let main_rev = "e".repeat(40);
+    let before_oid = "1".repeat(40);
+    let checkpoint_oid = "2".repeat(40);
+    let candidate_oid = "3".repeat(40);
+    let tree_sha = "4".repeat(40);
+    let verification_digest = "f".repeat(64);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    // Seed confirmed main target so the installed proxy discovers it on its first turn.
+    rt.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let seed_task = Uuid::new_v4();
+        let seed_digest = "0".repeat(64);
+        let seed_recipe = json!({
+            "version": 2,
+            "backend": "muse",
+            "model": "external-runner",
+            "resource_profile": "forge-external-db-v2",
+            "mode": "implement",
+            "generation_token_limit": null,
+            "policy_digest": seed_digest
+        });
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_tasks (owner_id, project_alias, id, correlation_id, idempotency_key, intent_digest, base_revision, mode, agent_profile, prompt, acceptance_criteria, pinned_recipe, recipe_digest, status, revision, review_required)
+                 VALUES ('mission-control', 'homelab', $1, $1, 'handoff-target-seed', $2, $3, 'implement', 'codex-author', 'Seed', 'Seed', $4, $2, 'queued', 1, true)",
+                &[&seed_task, &seed_digest, &main_rev, &seed_recipe],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.post_merge_verifications (owner_id, project_alias, source_kind, workflow_id, source_action_id, root_task_id, merge_commit, merge_tree, merge_receipt)
+                 VALUES ('mission-control', 'homelab', 'external', gen_random_uuid(), gen_random_uuid(), $1, $2, repeat('f', 40), jsonb_build_object('receipt', jsonb_build_object('expected_main', $2::text)))",
+                &[&seed_task, &main_rev],
+            )
+            .await
+            .unwrap();
+    });
+
+    // Compose ONLY production entry points: installed proxy, installed supervisor, installed handoff.
+    let proxy =
+        installed_workspace_proxy(agent_pg.clone(), agy_assignment.clone(), agy_holder).unwrap();
+    let handoff =
+        installed_workspace_publish_handoff(agent_pg.clone(), agy_assignment.clone(), agy_holder)
+            .unwrap();
+    let fake_cluster = ProductionClusterDouble::default();
+    let supervisor = Registry::new()
+        .register(
+            register_workspace_supervisor(
+                DatabaseSessionFactory::new(supervisor_pg),
+                fake_cluster.clone(),
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .freeze()
+        .unwrap()
+        .into_factories()
+        .1
+        .create()
+        .unwrap();
+
+    // 1. Production proxy admits Sync order; production supervisor binds and delivers Sync grant.
+    assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
+    assert_eq!(supervisor.run(()).unwrap().delivered, 1);
+
+    let prep_lease: Uuid = rt.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        admin
+            .query_one(
+                "SELECT lease FROM forge_agent.workspace_job_orders WHERE agent='agy' AND intent->>'kind'='Sync'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    });
+
+    // 2. Refusal proof A: driving the production completion entry point BEFORE `bundle_ready`
+    //    fails closed and admits zero receipts and zero Publish orders.
+    let early_err = handoff
+        .run(BundleVerificationCompletion {
+            source_lease: prep_lease,
+            verification_digest: verification_digest.clone(),
+            verified_by: "forge-ci-verifier".into(),
+        })
+        .unwrap_err();
+    assert!(
+        early_err.contains("missing bundle-ready workspace verification input"),
+        "expected missing bundle-ready refusal, got: {early_err}"
+    );
+
+    // 3. Refusal proof B: admission via the production installed proxy refuses a Publish lease
+    //    whose receipt the verifier never recorded (no Publish order enters workspace_job_orders).
+    let codex_assignment = Assignment {
+        scope: SyncScope {
+            owner: "mission-control".into(),
+            project: "homelab".into(),
+            agent: "codex".into(),
+        },
+        namespace: "cicd".into(),
+        claim: "forge-codex-proxy-smoke-workspace".into(),
+        branch: "feature/codex".into(),
+    };
+    let codex_holder = codex_assignment.coordinator_id().unwrap();
+    let unrecorded_receipt = Uuid::new_v4();
+    let forged_publish_lease = Uuid::new_v4();
+    rt.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let forged_state = json!({
+            "assignment": codex_assignment,
+            "desired": {"sequence": 1, "revision": main_rev},
+            "synced": null,
+            "writer": {
+                "Publish": {
+                    "lease": forged_publish_lease,
+                    "holder": codex_holder,
+                    "target": {"sequence": 1, "revision": main_rev},
+                    "verification_receipt_id": unrecorded_receipt
+                }
+            },
+            "repair": null,
+            "last_sync": null,
+            "failures": 0
+        });
+        admin
+            .execute(
+                "INSERT INTO forge_agent.workspace_sync (owner_id, project_alias, agent, namespace, claim, state)
+                 VALUES ('mission-control', 'homelab', 'codex', 'cicd', 'forge-codex-proxy-smoke-workspace', $1)",
+                &[&forged_state],
+            )
+            .await
+            .unwrap();
+    });
+    let codex_proxy =
+        installed_workspace_proxy(agent_pg.clone(), codex_assignment, codex_holder).unwrap();
+    let codex_err = codex_proxy.run(()).unwrap_err();
+    assert!(
+        codex_err
+            .to_string()
+            .contains("missing verified publication receipt"),
+        "expected production proxy admission refusal for unrecorded receipt, got: {codex_err}"
+    );
+    rt.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        let count: i64 = admin
+            .query_one(
+                "SELECT count(*) FROM forge_agent.workspace_job_orders WHERE agent='codex'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            count, 0,
+            "forged Publish must not enter workspace_job_orders"
+        );
+    });
+
+    // 4. Sync writer stops with `prepared` + VerificationBundle -> production supervisor records
+    //    `bundle_ready` into `forge_agent.workspace_verification_inputs`.
+    fake_cluster.complete_pod(
+        prep_lease,
+        json!({
+            "status": "prepared",
+            "checkout": {
+                "attempt": {
+                    "scope": agy_assignment.scope,
+                    "lease": prep_lease,
+                    "main_revision": main_rev
+                },
+                "assigned_branch": "feature/agy",
+                "fetched_feature": before_oid,
+                "checkpoint": checkpoint_oid,
+                "candidate": candidate_oid,
+                "candidate_tree": tree_sha,
+                "bundle": {"bytes": 4096, "sha256": "b".repeat(64)}
+            }
+        }),
+    );
+    assert_eq!(supervisor.run(()).unwrap().recorded, 1);
+    // Sync lease stays fenced until verification completes.
+    assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
+
+    // 5. Production completion entry point records authoritative receipt in PG, promotes the
+    //    fenced Sync lease to Publish, and admits the Publish order via PublishOrders.
+    let handoff_outcome = handoff
+        .run(BundleVerificationCompletion {
+            source_lease: prep_lease,
+            verification_digest: verification_digest.clone(),
+            verified_by: "forge-ci-verifier".into(),
+        })
+        .unwrap();
+    let PublishOrderObservation::Pending { grant } = &handoff_outcome.observation else {
+        panic!("expected Pending publish order from production handoff");
+    };
+    assert_eq!(grant.receipt_id, handoff_outcome.receipt_id);
+    assert_eq!(grant.target_ref, "refs/heads/feature/agy");
+    assert_eq!(grant.verification_digest, verification_digest);
+    assert_eq!(
+        proxy.run(()).unwrap(),
+        Turn::PublishPending(handoff_outcome.lease.clone())
+    );
+
+    // 6. Production supervisor binds Publish Pod and delivers order.json + DB-sourced receipt.
+    assert_eq!(supervisor.run(()).unwrap().delivered, 1);
+    {
+        let guard = fake_cluster.state.lock().unwrap();
+        let (kind, _, projected_receipt) = guard
+            .delivered_grants
+            .last()
+            .expect("delivered publish grant");
+        assert_eq!(kind, "Publish");
+        let verified: VerifiedPublishReceipt =
+            serde_json::from_value(projected_receipt.clone().expect("DB-sourced receipt")).unwrap();
+        assert_eq!(verified.receipt_id, handoff_outcome.receipt_id);
+        assert_eq!(verified.source_lease, prep_lease);
+        assert_eq!(verified.receipt.candidate, candidate_oid);
+        assert_eq!(verified.verification_digest, verification_digest);
+    }
+
+    // 7. Publish Pod finishes -> production supervisor settles atomically -> production proxy
+    //    observes Published and marks workspace synced -> PgKernelOutbox relays guardian wake.
+    fake_cluster.complete_pod(
+        handoff_outcome.lease.lease,
+        json!({
+            "status": "published",
+            "ref_name": "refs/heads/feature/agy",
+            "before_oid": before_oid,
+            "after_oid": candidate_oid,
+            "tree_sha": tree_sha,
+            "verification_digest": verification_digest,
+        }),
+    );
+    assert_eq!(supervisor.run(()).unwrap().recorded, 1);
+    assert_eq!(
+        proxy.run(()).unwrap(),
+        Turn::PublishFinished { current: true }
+    );
+    assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::UpToDate));
+
+    let spy = SpyGuardianPublisher::default();
+    let relay = OutboxRelay::new(PgKernelOutbox::new(relay_pg), spy.clone());
+    assert_eq!(relay.run_once(16).unwrap(), 1);
+    assert_eq!(relay.run_once(16).unwrap(), 0);
+    let delivered = spy.0.lock().unwrap();
+    assert_eq!(delivered.len(), 1);
     assert_eq!(
         delivered[0].kind,
         DeliveryKind::BranchPublished(BranchPublishedEvent {

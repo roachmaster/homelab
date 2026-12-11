@@ -533,71 +533,10 @@ impl WorkspaceLedger {
         self.writer = None;
         current_target
     }
-
-    /// Acquire an exclusive `Publish` writer lease pinned to an independently
-    /// verified publication receipt identity in `forge_kernel.workspace_publish_receipts`.
-    pub fn acquire_publish(
-        &mut self,
-        holder: Uuid,
-        lease: Uuid,
-        target: Target,
-        verification_receipt_id: Uuid,
-    ) -> Option<PublishLease> {
-        if holder.is_nil()
-            || lease.is_nil()
-            || verification_receipt_id.is_nil()
-            || target.sequence == 0
-            || !revision(&target.revision)
-            || self.repair.is_some()
-        {
-            return None;
-        }
-        let active_lease = match &self.writer {
-            Some(Writer::Publish {
-                lease: current_lease,
-                holder: current_holder,
-                target: current_target,
-                verification_receipt_id: current_receipt,
-            }) if *current_holder == holder
-                && *current_target == target
-                && *current_receipt == verification_receipt_id =>
-            {
-                *current_lease
-            }
-            None => {
-                self.writer = Some(Writer::Publish {
-                    lease,
-                    holder,
-                    target: target.clone(),
-                    verification_receipt_id,
-                });
-                lease
-            }
-            _ => return None,
-        };
-        Some(PublishLease {
-            assignment: self.assignment.clone(),
-            lease: active_lease,
-            main_revision: target.revision,
-            verification_receipt_id,
-        })
-    }
-
-    /// Release the active `Publish` writer lease after verified settlement.
-    pub fn settle_publish(&mut self, holder: Uuid, lease: Uuid) -> bool {
-        match &self.writer {
-            Some(Writer::Publish {
-                lease: current_lease,
-                holder: current_holder,
-                ..
-            }) if *current_holder == holder && *current_lease == lease => {
-                self.writer = None;
-                true
-            }
-            _ => false,
-        }
-    }
 }
+
+#[path = "ledger_publish.rs"]
+mod ledger_publish;
 
 #[cfg(test)]
 #[path = "tests/mod.rs"]

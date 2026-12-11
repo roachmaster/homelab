@@ -4,8 +4,8 @@ use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work::worker::workspace_sync::WorkspaceJobResult;
 use forge_work::worker::workspace_sync::{
-    Assignment, JobError, JobOutcome, PublishGrant, PublishLease, RepairLease, RepairObservation,
-    RepairStop, SyncAttempt, WriterMessage,
+    Assignment, JobError, JobOutcome, PublishGrant, PublishLease, PublishOrderObservation,
+    RepairLease, RepairObservation, RepairStop, SyncAttempt, WriterMessage,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -249,25 +249,6 @@ impl IoClient for RepairOrders {
     }
 }
 
-/// Admitted publication order state returned by `forge_agent.admit_workspace_job(..., 'Publish', ...)`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PublishOrderObservation {
-    Pending {
-        grant: PublishGrant,
-    },
-    Published {
-        ref_name: String,
-        before_oid: String,
-        after_oid: String,
-        tree_sha: String,
-        verification_digest: String,
-    },
-    Retry {
-        reason: String,
-    },
-    OomKilled,
-}
-
 impl PublishOrders {
     pub fn admit_or_observe(
         &self,
@@ -447,5 +428,15 @@ impl PublishOrders {
             },
         )
         .map_err(|e| e.to_string())
+    }
+}
+
+impl IoClient for PublishOrders {
+    type Request = PublishLease;
+    type Response = PublishOrderObservation;
+    type Error = String;
+
+    fn execute(&self, request: PublishLease) -> Result<PublishOrderObservation, String> {
+        self.admit_or_observe(&request)
     }
 }

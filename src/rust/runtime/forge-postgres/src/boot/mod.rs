@@ -52,9 +52,8 @@ pub use registration::{
     Factories, GenericFactories, GpuStoreFactory, InjectedFactory, ProofFsFactory, ProofFsRequest,
     ProofFsResponse, ProxyBootFactory, PublicationStoreFactory, ReviewStoreFactory, SessionFactory,
     SystemProofFs, UsageStoreFactory, WorkStoreFactory, FS_BINDING, GROUP_ID, PROXY_BINDING,
-    PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING,
-    USAGE_STORE_BINDING, WORKER_SESSION_BINDING, WORKER_STORE_BINDING, WORK_EXTERNAL_BINDING,
-    WORK_STORE_BINDING,
+    PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING, USAGE_STORE_BINDING,
+    WORKER_SESSION_BINDING, WORKER_STORE_BINDING, WORK_EXTERNAL_BINDING, WORK_STORE_BINDING,
 };
 
 pub(crate) use workflow_transactions::native_transactions;
@@ -87,11 +86,14 @@ pub mod task_delivery;
 pub mod worker_composition;
 pub(crate) mod worker_contexts;
 
-pub use crate::dao::workspace_jobs::{PublishOrderObservation, PublishOrders};
+pub use crate::dao::workspace_jobs::PublishOrders;
 pub use crate::dao::workspace_sync::PgWorkspaceStore;
+pub use forge_work::worker::workspace_sync::PublishOrderObservation;
 pub use workspace_sync::{
-    create_workspace_proxy, installed_workspace_proxy, installed_workspace_proxy_with,
-    register_workspace_store, register_workspace_store_with, WorkspaceStoreFactory,
+    create_workspace_proxy, create_workspace_proxy_with_publish, installed_workspace_proxy,
+    installed_workspace_proxy_with, installed_workspace_publish_handoff,
+    installed_workspace_publish_handoff_with, register_workspace_store,
+    register_workspace_store_with, WorkspaceStoreFactory,
 };
 
 mod admitted_session;
