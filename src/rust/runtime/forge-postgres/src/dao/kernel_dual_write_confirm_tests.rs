@@ -27,23 +27,23 @@ use tokio_postgres::types::Type;
 use uuid::Uuid;
 
 #[derive(Clone)]
-struct FakeHead {
-    correlation_id: Uuid,
-    parent_correlation_id: Option<Uuid>,
-    owner_id: String,
-    project_alias: String,
-    lifecycle_kind: String,
-    visibility_boundary: String,
-    current_stage: String,
-    status: String,
-    assigned_queue: Option<String>,
-    lease_holder: Option<String>,
-    lease_token: Option<Uuid>,
-    lease_expires_at: Option<DateTime<Utc>>,
-    version: i64,
-    last_seq: i64,
-    overview: Value,
-    ts: DateTime<Utc>,
+pub(super) struct FakeHead {
+    pub(super) correlation_id: Uuid,
+    pub(super) parent_correlation_id: Option<Uuid>,
+    pub(super) owner_id: String,
+    pub(super) project_alias: String,
+    pub(super) lifecycle_kind: String,
+    pub(super) visibility_boundary: String,
+    pub(super) current_stage: String,
+    pub(super) status: String,
+    pub(super) assigned_queue: Option<String>,
+    pub(super) lease_holder: Option<String>,
+    pub(super) lease_token: Option<Uuid>,
+    pub(super) lease_expires_at: Option<DateTime<Utc>>,
+    pub(super) version: i64,
+    pub(super) last_seq: i64,
+    pub(super) overview: Value,
+    pub(super) ts: DateTime<Utc>,
 }
 
 impl FakeHead {
@@ -83,19 +83,23 @@ impl FakeHead {
 }
 
 #[derive(Default)]
-struct StatefulKernelSql {
-    coding_task_recipes: Mutex<BTreeMap<Uuid, Value>>,
-    attempt_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
-    review_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
-    next_review_claim_job: Mutex<Option<Value>>,
-    next_renew_deadline_json: Mutex<Option<Value>>,
-    heads: Mutex<BTreeMap<Uuid, FakeHead>>,
-    recorded: Mutex<Vec<(String, Vec<String>)>>,
+pub(super) struct StatefulKernelSql {
+    pub(super) coding_task_recipes: Mutex<BTreeMap<Uuid, Value>>,
+    pub(super) attempt_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
+    pub(super) review_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
+    pub(super) review_updated_at: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
+    pub(super) next_review_claim_job: Mutex<Option<Value>>,
+    pub(super) next_review_finish_receipt: Mutex<Option<Value>>,
+    pub(super) next_publish_receipt: Mutex<Option<Value>>,
+    pub(super) next_renew_deadline_json: Mutex<Option<Value>>,
+    pub(super) heads: Mutex<BTreeMap<Uuid, FakeHead>>,
+    pub(super) lease_expiry_writes: Mutex<Vec<(Uuid, Option<DateTime<Utc>>)>>,
+    pub(super) recorded: Mutex<Vec<(String, Vec<String>)>>,
 }
 
-struct StatefulHandle<'a>(&'a StatefulKernelSql);
+pub(super) struct StatefulHandle<'a>(pub(super) &'a StatefulKernelSql);
 
-struct ArcStatefulSession(Arc<StatefulKernelSql>);
+pub(super) struct ArcStatefulSession(pub(super) Arc<StatefulKernelSql>);
 
 impl StatementClient for ArcStatefulSession {
     fn execute(&mut self, stmt: Statement<'_>) -> Result<StatementResult, AdapterError> {
@@ -115,7 +119,7 @@ impl SessionClient for ArcStatefulSession {
     }
 }
 
-struct ArcStatefulProvider(Arc<StatefulKernelSql>);
+pub(super) struct ArcStatefulProvider(pub(super) Arc<StatefulKernelSql>);
 
 impl SessionProvider for ArcStatefulProvider {
     fn acquire(&self) -> Result<Box<dyn SessionClient>, AdapterError> {
@@ -225,6 +229,43 @@ impl StatementClient for StatefulHandle<'_> {
             )])]));
         }
 
+        if sql.contains("forge_coding_reconciler_api.review_finish") {
+            let review_id = extract_uuid_from_debug(&params[0]).unwrap();
+            // Legacy review_finish clears coding_reviews.lease_expires_at = NULL.
+            self.0.review_leases.lock().unwrap().remove(&review_id);
+            let val = self.0.next_review_finish_receipt.lock().unwrap().clone();
+            return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
+                "review_finish",
+                Type::JSONB,
+                &val,
+            )])]));
+        }
+
+        if sql.contains("forge_coding_worker_api.publish") {
+            let attempt_id = extract_uuid_from_debug(&params[0]).unwrap();
+            // Legacy publish clears coding_attempts.lease_expires_at = NULL.
+            self.0.attempt_leases.lock().unwrap().remove(&attempt_id);
+            let val = self.0.next_publish_receipt.lock().unwrap().clone();
+            return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
+                "publish",
+                Type::JSONB,
+                &val,
+            )])]));
+        }
+
+        if sql.contains("FROM forge_agent.coding_reviews") && sql.contains("updated_at") {
+            let review_id = extract_uuid_from_debug(&params[0]).unwrap();
+            let map = self.0.review_updated_at.lock().unwrap();
+            if let Some(ts) = map.get(&review_id).copied() {
+                return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
+                    "updated_at",
+                    Type::TIMESTAMPTZ,
+                    &ts,
+                )])]));
+            }
+            return Ok(reply(vec![]));
+        }
+
         if sql.contains("FROM forge_agent.coding_attempts") && sql.contains("lease_expires_at") {
             let attempt_id = extract_uuid_from_debug(&params[0]).unwrap();
             let leases = self.0.attempt_leases.lock().unwrap();
@@ -331,19 +372,29 @@ impl StatementClient for StatefulHandle<'_> {
         }
 
         if sql.contains("UPDATE forge_kernel.orchestrations")
-            && sql.contains("SET lease_expires_at = GREATEST(lease_expires_at")
+            && (sql.contains("SET lease_expires_at = GREATEST(lease_expires_at")
+                || sql.contains("SET lease_expires_at = $1"))
         {
             let next_exp = extract_dt_from_debug(&params[0]).expect("lease_expires_at param");
-            let corr = params
-                .iter()
-                .skip(1)
-                .find_map(|p| extract_uuid_from_debug(p))
-                .expect("correlation_id param");
+            let corr = extract_uuid_from_debug(&params[1]).expect("correlation_id param");
+            let tok = extract_uuid_from_debug(&params[2]).expect("lease_token param");
+            let uses_greatest = sql.contains("GREATEST(lease_expires_at");
             let mut heads = self.0.heads.lock().unwrap();
             if let Some(h) = heads.get_mut(&corr) {
-                let merged = h.lease_expires_at.map_or(next_exp, |cur| cur.max(next_exp));
-                h.lease_expires_at = Some(merged);
-                return Ok(reply(vec![h.to_row()]));
+                if h.status == "leased" && h.lease_token == Some(tok) {
+                    let updated = if uses_greatest {
+                        h.lease_expires_at.map_or(next_exp, |cur| cur.max(next_exp))
+                    } else {
+                        next_exp
+                    };
+                    h.lease_expires_at = Some(updated);
+                    self.0
+                        .lease_expiry_writes
+                        .lock()
+                        .unwrap()
+                        .push((corr, Some(updated)));
+                    return Ok(reply(vec![h.to_row()]));
+                }
             }
             return Ok(reply(vec![]));
         }
@@ -358,7 +409,9 @@ impl StatementClient for StatefulHandle<'_> {
                 h.status = extract_str_from_debug(&params[1]);
                 h.lease_token = extract_uuid_from_debug(&params[4]);
                 if updates_lease_exp {
-                    h.lease_expires_at = extract_dt_from_debug(&params[5]);
+                    let exp = extract_dt_from_debug(&params[5]);
+                    h.lease_expires_at = exp;
+                    self.0.lease_expiry_writes.lock().unwrap().push((corr, exp));
                 }
                 h.version += 1;
                 h.last_seq += 1;
@@ -391,7 +444,7 @@ impl TransactionClient for StatefulKernelSql {
     }
 }
 
-fn external_pinned_recipe() -> Value {
+pub(super) fn external_pinned_recipe() -> Value {
     json!({
         "version": 2,
         "backend": "muse",
@@ -401,7 +454,7 @@ fn external_pinned_recipe() -> Value {
     })
 }
 
-fn sample_external_claim(task_id: Uuid, recipe: Value) -> Claim {
+pub(super) fn sample_external_claim(task_id: Uuid, recipe: Value) -> Claim {
     let deadline = (Utc::now() + chrono::Duration::seconds(300)).to_rfc3339();
     Claim {
         task_id: task_id.to_string(),

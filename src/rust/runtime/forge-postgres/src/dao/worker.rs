@@ -755,6 +755,12 @@ impl WorkerApi {
         }
         let owner = self.session.config().owner.clone();
         self.session.in_tx(|tx| {
+            let pre_publish_lease_expires_at =
+                crate::dao::kernel_dual_write::try_read_attempt_lease_expiry_tx(
+                    tx,
+                    claim.attempt_id,
+                    claim.attempt_token,
+                )?;
             let has_with_cause = outcome == "failed"
                 && failure_cause.is_some()
                 && tx.call_bool("SELECT to_regprocedure($1) IS NOT NULL", &[&with_cause_sig])?;
@@ -799,6 +805,7 @@ impl WorkerApi {
                     usage.as_ref(),
                     summary,
                     failure_cause,
+                    pre_publish_lease_expires_at,
                 )?;
             }
             Ok(parsed)

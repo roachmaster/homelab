@@ -2,10 +2,12 @@
 
 pub(crate) use super::kernel_dual_write_review::{
     on_review_claim, on_review_finish, on_review_renew, read_review_lease_expiry_tx,
+    try_read_review_lease_expiry_tx,
 };
 pub(crate) use super::kernel_dual_write_worker::{
     on_worker_checkpoint, on_worker_claim, on_worker_publish, on_worker_queue_review,
     on_worker_renew, on_worker_stop, read_attempt_lease_expiry_tx,
+    try_read_attempt_lease_expiry_tx,
 };
 use super::kernel_store::PgKernelStore;
 use super::kernel_store_rows::map_adapter_err;
@@ -85,12 +87,25 @@ pub(super) fn recipe_visibility_evidence(recipe: &Value) -> Option<VisibilityBou
     }
 }
 
-fn store_visibility_evidence(
-    store: &PgWorkStore,
-    agent_profile: &str,
-) -> Option<VisibilityBoundary> {
-    let profile = store.catalog.as_ref()?.profile(agent_profile)?;
-    Some(if profile.is_external() {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BoundaryEvidence {
+    /// Authoritative evidence from the task's own pinned recipe or attempt/review record.
+    TaskPinned(VisibilityBoundary),
+    /// Fallback hint from today's catalog configuration for `agent_profile`.
+    CatalogAlias(VisibilityBoundary),
+    /// No caller-supplied evidence.
+    None,
+}
+
+fn store_visibility_evidence(store: &PgWorkStore, agent_profile: &str) -> BoundaryEvidence {
+    let Some(profile) = store
+        .catalog
+        .as_ref()
+        .and_then(|c| c.profile(agent_profile))
+    else {
+        return BoundaryEvidence::None;
+    };
+    BoundaryEvidence::CatalogAlias(if profile.is_external() {
         VisibilityBoundary::External
     } else {
         VisibilityBoundary::Internal
@@ -128,14 +143,14 @@ pub(super) struct SeedSpec<'a> {
     pub agent_profile: &'a str,
     pub base_revision: Option<&'a str>,
     pub actor_id: &'a str,
-    pub visibility_boundary: Option<VisibilityBoundary>,
+    pub visibility_evidence: BoundaryEvidence,
 }
 
 /// Ensure a parent `CodingTask` orchestration exists in `forge_kernel.orchestrations`
 /// so rolling upgrades or raw-SQL-seeded fixtures transition without missing-head errors.
-/// Missing caller evidence falls back to `forge_agent.coding_tasks.pinned_recipe`, and
-/// later positive `External` evidence monotonically repairs an earlier default `Internal`
-/// seed (and its child orchestrations) without ever allowing a downgrade.
+/// Task-pinned evidence (`coding_tasks.pinned_recipe` / `TaskPinned`) is authoritative for
+/// the head's boundary: present-day catalog alias hints never override a task's own pin on
+/// first insert and never promote an existing `internal` head to `external`.
 pub(super) fn ensure_coding_head_tx(
     tx: &mut Tx<'_, '_>,
     seed: SeedSpec<'_>,
@@ -149,26 +164,26 @@ pub(super) fn ensure_coding_head_tx(
         true,
     )? {
         if existing.visibility_boundary == VisibilityBoundary::Internal {
-            let promote = match seed.visibility_boundary {
-                Some(VisibilityBoundary::External) => true,
-                Some(VisibilityBoundary::Internal) => false,
-                None => {
-                    let is_seeded = existing
-                        .overview
-                        .get("seeded")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    if is_seeded {
+            let is_seeded = existing
+                .overview
+                .get("seeded")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let promote = if is_seeded {
+                match seed.visibility_evidence {
+                    BoundaryEvidence::TaskPinned(VisibilityBoundary::External) => true,
+                    BoundaryEvidence::TaskPinned(VisibilityBoundary::Internal) => false,
+                    BoundaryEvidence::CatalogAlias(_) | BoundaryEvidence::None => {
                         query_task_boundary_from_coding_tasks_tx(
                             tx,
                             seed.owner_id,
                             seed.project_alias,
                             seed.task_id,
                         )? == Some(VisibilityBoundary::External)
-                    } else {
-                        false
                     }
                 }
+            } else {
+                false
             };
             if promote {
                 PgKernelStore::promote_boundary_to_external_in_tx(tx, seed.owner_id, seed.task_id)?;
@@ -177,9 +192,16 @@ pub(super) fn ensure_coding_head_tx(
         }
         return Ok(existing);
     }
-    let resolved_boundary = match seed.visibility_boundary {
-        Some(boundary) => boundary,
-        None => query_task_boundary_from_coding_tasks_tx(
+    let resolved_boundary = match seed.visibility_evidence {
+        BoundaryEvidence::TaskPinned(boundary) => boundary,
+        BoundaryEvidence::CatalogAlias(alias_boundary) => query_task_boundary_from_coding_tasks_tx(
+            tx,
+            seed.owner_id,
+            seed.project_alias,
+            seed.task_id,
+        )?
+        .unwrap_or(alias_boundary),
+        BoundaryEvidence::None => query_task_boundary_from_coding_tasks_tx(
             tx,
             seed.owner_id,
             seed.project_alias,
@@ -376,7 +398,7 @@ pub(crate) fn on_resume(
             agent_profile: &request.agent_profile,
             base_revision: None,
             actor_id: &request.actor.id,
-            visibility_boundary: store_visibility_evidence(store, &request.agent_profile),
+            visibility_evidence: store_visibility_evidence(store, &request.agent_profile),
         },
         ts,
     )
@@ -434,7 +456,7 @@ pub(crate) fn on_cancel(
             agent_profile,
             base_revision: None,
             actor_id: &request.actor.id,
-            visibility_boundary: store_visibility_evidence(store, agent_profile),
+            visibility_evidence: store_visibility_evidence(store, agent_profile),
         },
         ts,
     )
@@ -490,7 +512,7 @@ pub(crate) fn on_accept(
             agent_profile,
             base_revision: None,
             actor_id: &request.actor.id,
-            visibility_boundary: store_visibility_evidence(store, agent_profile),
+            visibility_evidence: store_visibility_evidence(store, agent_profile),
         },
         ts,
     )
@@ -560,7 +582,7 @@ pub(crate) fn on_review_decide(
             agent_profile: seed_profile,
             base_revision: None,
             actor_id: &request.actor.id,
-            visibility_boundary: store_visibility_evidence(store, seed_profile),
+            visibility_evidence: store_visibility_evidence(store, seed_profile),
         },
         ts,
     )

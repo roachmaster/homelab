@@ -510,8 +510,9 @@ fn finding3_lazy_seeding_preserves_external_visibility_for_pre_slice2_external_t
 
     let task_id = Uuid::new_v4();
     let ts = Utc::now();
-    // 1. ensure_coding_head_tx -> load_head_in_tx (set_config + SELECT -> empty)
+    // 1. ensure_coding_head_tx -> load_head_in_tx (set_config + SELECT -> empty) + pinned_recipe lookup (empty)
     client.push(Ok(StatementResult::Affected(1)));
+    client.push(Ok(StatementResult::Rows(vec![])));
     client.push(Ok(StatementResult::Rows(vec![])));
     // 2. Start seeded head (set_config + load_head -> empty + INSERT orchestrations + INSERT sub_events)
     client.push(Ok(StatementResult::Affected(1)));
@@ -582,8 +583,9 @@ fn finding3_lazy_seeding_preserves_external_visibility_for_pre_slice2_external_t
     .unwrap()
     .with_kernel_dual_write(true);
     let task2 = Uuid::new_v4();
-    // 1. ensure_coding_head_tx -> load_head_in_tx (set_config + SELECT -> empty)
+    // 1. ensure_coding_head_tx -> load_head_in_tx (set_config + SELECT -> empty) + pinned_recipe lookup (empty)
     client2.push(Ok(StatementResult::Affected(1)));
+    client2.push(Ok(StatementResult::Rows(vec![])));
     client2.push(Ok(StatementResult::Rows(vec![])));
     // 2. Start seeded head (set_config + load_head -> empty + INSERT orchestrations + INSERT sub_events)
     client2.push(Ok(StatementResult::Affected(1)));
@@ -772,6 +774,7 @@ fn finding4_retried_worker_publish_resolves_replay_without_requeueing_blocked_he
             None,
             None,
             "ready for review",
+            None,
             None,
         )
         .unwrap();

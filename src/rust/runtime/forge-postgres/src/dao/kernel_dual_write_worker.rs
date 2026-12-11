@@ -1,7 +1,7 @@
 //! Single-transaction ACID dual-write bridges from coding worker paths onto `PgKernelStore`.
 
 use super::kernel_dual_write::{
-    ensure_coding_head_tx, now_ms, recipe_visibility_evidence, SeedSpec,
+    ensure_coding_head_tx, now_ms, recipe_visibility_evidence, BoundaryEvidence, SeedSpec,
 };
 use super::kernel_store::PgKernelStore;
 use super::worker::{Claim, PublishReceipt};
@@ -18,8 +18,11 @@ use forge_work::kernel::{
 use serde_json::Value;
 use uuid::Uuid;
 
-fn claim_visibility_evidence(claim: &Claim) -> Option<VisibilityBoundary> {
-    recipe_visibility_evidence(&claim.recipe)
+fn claim_visibility_evidence(claim: &Claim) -> BoundaryEvidence {
+    match recipe_visibility_evidence(&claim.recipe) {
+        Some(boundary) => BoundaryEvidence::TaskPinned(boundary),
+        None => BoundaryEvidence::None,
+    }
 }
 
 fn parse_sql_rfc3339_utc(raw: &str, label: &str) -> Result<DateTime<Utc>, AdapterError> {
@@ -30,29 +33,39 @@ fn parse_sql_rfc3339_utc(raw: &str, label: &str) -> Result<DateTime<Utc>, Adapte
         })
 }
 
+/// Read the authoritative SQL `lease_expires_at` (capped by `deadline_at` when non-null)
+/// on `forge_agent.coding_attempts`, returning `None` if the row is absent or already cleared.
+pub(crate) fn try_read_attempt_lease_expiry_tx(
+    tx: &mut Tx<'_, '_>,
+    attempt_id: Uuid,
+    attempt_token: Uuid,
+) -> Result<Option<DateTime<Utc>>, AdapterError> {
+    let rows = tx.query_rows(
+        "SELECT CASE \
+                  WHEN lease_expires_at IS NULL THEN NULL \
+                  WHEN deadline_at IS NULL THEN lease_expires_at \
+                  ELSE LEAST(lease_expires_at, deadline_at) \
+                END AS lease_expires_at \
+           FROM forge_agent.coding_attempts \
+          WHERE attempt_id = $1 AND attempt_token = $2",
+        &[&attempt_id, &attempt_token],
+    )?;
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    row.try_get("lease_expires_at")
+        .map_err(|e| AdapterError::Protocol(e.to_string()))
+}
+
 /// Read the authoritative SQL `lease_expires_at` committed on `forge_agent.coding_attempts`.
 pub(crate) fn read_attempt_lease_expiry_tx(
     tx: &mut Tx<'_, '_>,
     attempt_id: Uuid,
     attempt_token: Uuid,
 ) -> Result<DateTime<Utc>, AdapterError> {
-    let rows = tx.query_rows(
-        "SELECT lease_expires_at \
-           FROM forge_agent.coding_attempts \
-          WHERE attempt_id = $1 AND attempt_token = $2",
-        &[&attempt_id, &attempt_token],
-    )?;
-    let row = rows.first().ok_or_else(|| {
+    try_read_attempt_lease_expiry_tx(tx, attempt_id, attempt_token)?.ok_or_else(|| {
         AdapterError::Protocol(format!(
-            "coding attempt `{attempt_id}` missing authoritative lease_expires_at"
-        ))
-    })?;
-    let exp: Option<DateTime<Utc>> = row
-        .try_get("lease_expires_at")
-        .map_err(|e| AdapterError::Protocol(e.to_string()))?;
-    exp.ok_or_else(|| {
-        AdapterError::Protocol(format!(
-            "coding attempt `{attempt_id}` has NULL lease_expires_at after lease operation"
+            "coding attempt `{attempt_id}` missing or NULL authoritative lease_expires_at"
         ))
     })
 }
@@ -88,18 +101,11 @@ fn ensure_coding_leased_tx(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_evidence(claim),
+            visibility_evidence: claim_visibility_evidence(claim),
         },
         now_unix_ms,
     )?;
-    let target_exp_ms = authoritative_lease_expires_at.timestamp_millis();
     if head.status == OrchestrationStatus::Leased && head.lease_token == Some(claim.attempt_token) {
-        if head
-            .lease_expires_at_ms
-            .is_some_and(|exp| exp >= target_exp_ms)
-        {
-            return Ok(head);
-        }
         if let Some(renewed) = PgKernelStore::renew_lease_until_in_tx(
             tx,
             owner_id,
@@ -377,6 +383,7 @@ pub(crate) fn on_worker_publish(
     usage_json: Option<&Value>,
     summary: &str,
     failure_cause: Option<&str>,
+    pre_publish_lease_expires_at: Option<DateTime<Utc>>,
 ) -> Result<(), AdapterError> {
     if !enabled {
         return Ok(());
@@ -434,7 +441,12 @@ pub(crate) fn on_worker_publish(
             h
         }
         _ => {
-            let sql_exp = parse_sql_rfc3339_utc(&claim.lease_expires_at, "claim.lease_expires_at")?;
+            let sql_exp = pre_publish_lease_expires_at.ok_or_else(|| {
+                AdapterError::Protocol(format!(
+                    "coding attempt `{}` missing authoritative pre-publish lease_expires_at for mirror recovery",
+                    claim.attempt_id
+                ))
+            })?;
             ensure_coding_leased_tx(tx, owner_id, claim, receipt.task_id, sql_exp, ts)
                 .map_err(to_adapter_err)?
         }
@@ -483,7 +495,7 @@ pub(crate) fn on_worker_stop(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_evidence(claim),
+            visibility_evidence: claim_visibility_evidence(claim),
         },
         ts,
     )
@@ -540,7 +552,7 @@ pub(crate) fn on_worker_queue_review(
             agent_profile: &claim.agent_profile,
             base_revision: Some(&claim.base_revision),
             actor_id: &claim.worker_id,
-            visibility_boundary: claim_visibility_evidence(claim),
+            visibility_evidence: claim_visibility_evidence(claim),
         },
         ts,
     )
