@@ -1,0 +1,325 @@
+#!/bin/bash
+# Install, validate, and bootstrap the headless `forge-mac-drive-tunnel` (UID 0 SSH loopback forward)
+# and `forge-mac-drive-worker` (operator-UID loopback consumer & git executor) LaunchDaemons on macOS.
+#
+# Contains zero embedded credentials, usernames, or IP addresses: all paths and endpoints are read
+# at runtime from the operator's local `~/.config/forge-mac-drive/mac-drive-worker.json` and
+# `~/.config/forge-mac-drive/ssh.conf` (outside Git).
+#
+# Usage:
+#   sudo ./tools/macos/install-forge-mac-drive-worker \
+#     [--config /path/to/mac-drive-worker.json] \
+#     [--ssh-config /path/to/ssh.conf] \
+#     [--ssh-host forge-mission-control] \
+#     [--binary /path/to/forge-mac-drive-worker]
+
+set -euo pipefail
+
+TUNNEL_LABEL="com.forgelab.forge-mac-drive-tunnel"
+WORKER_LABEL="com.forgelab.forge-mac-drive-worker"
+DEST_BIN="/usr/local/bin/forge-mac-drive-worker"
+DEST_TUNNEL_PLIST="/Library/LaunchDaemons/${TUNNEL_LABEL}.plist"
+DEST_WORKER_PLIST="/Library/LaunchDaemons/${WORKER_LABEL}.plist"
+ROOT_ETC_DIR="/etc/forge-mac-drive"
+ROOT_SSH_CONF="${ROOT_ETC_DIR}/ssh.conf"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+TUNNEL_PLIST_TEMPLATE="${REPO_ROOT}/src/resources/deploy/k8s/examples/${TUNNEL_LABEL}.plist"
+WORKER_PLIST_TEMPLATE="${REPO_ROOT}/src/resources/deploy/k8s/examples/${WORKER_LABEL}.plist"
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "error: run with sudo so LaunchDaemons can be installed and bootstrapped in launchd system domain" >&2
+  exit 1
+fi
+
+TARGET_USER="${FORGE_MAC_USER:-${SUDO_USER:-}}"
+if [[ -z "${TARGET_USER}" || "${TARGET_USER}" == "root" ]]; then
+  echo "error: set FORGE_MAC_USER=<macos-username> or invoke via sudo from your operator account" >&2
+  exit 1
+fi
+
+TARGET_UID="$(id -u "${TARGET_USER}")"
+TARGET_GID="$(id -g "${TARGET_USER}")"
+TARGET_GROUP="$(id -gn "${TARGET_USER}")"
+TARGET_HOME="$(dscl . -read "/Users/${TARGET_USER}" NFSHomeDirectory | awk '{print $2}')"
+if [[ -z "${TARGET_HOME}" || ! -d "${TARGET_HOME}" ]]; then
+  echo "error: unable to resolve home directory for user ${TARGET_USER}" >&2
+  exit 1
+fi
+
+CONFIG_DIR="${TARGET_HOME}/.config/forge-mac-drive"
+CONFIG_PATH="${FORGE_MAC_DRIVE_WORKER_CONFIG:-${CONFIG_DIR}/mac-drive-worker.json}"
+SSH_CONF_PATH="${FORGE_MAC_DRIVE_SSH_CONFIG:-${CONFIG_DIR}/ssh.conf}"
+SSH_HOST_ALIAS="${FORGE_MAC_DRIVE_SSH_HOST:-forge-mission-control}"
+SOURCE_BIN="${FORGE_MAC_DRIVE_WORKER_BIN:-}"
+STATE_DIR="${FORGE_MAC_DRIVE_STATE_DIR:-${TARGET_HOME}/.local/state/forge-mac-drive}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config)
+      CONFIG_PATH="$2"
+      shift 2
+      ;;
+    --ssh-config)
+      SSH_CONF_PATH="$2"
+      shift 2
+      ;;
+    --ssh-host)
+      SSH_HOST_ALIAS="$2"
+      shift 2
+      ;;
+    --binary)
+      SOURCE_BIN="$2"
+      shift 2
+      ;;
+    -h|--help)
+      echo "usage: sudo $0 [--config <mac-drive-worker.json>] [--ssh-config <ssh.conf>] [--ssh-host <alias>] [--binary <forge-mac-drive-worker>]"
+      exit 0
+      ;;
+    *)
+      echo "error: unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "${SOURCE_BIN}" ]]; then
+  for candidate in \
+    "${REPO_ROOT}/src/rust/target/release/forge-mac-drive-worker" \
+    "${REPO_ROOT}/src/rust/infrastructure/target/release/forge-mac-drive-worker" \
+    "${TARGET_HOME}/.local/bin/forge-mac-drive-worker" \
+    "${DEST_BIN}"; do
+    if [[ -x "${candidate}" ]]; then
+      SOURCE_BIN="${candidate}"
+      break
+    fi
+  done
+fi
+
+if [[ -z "${SOURCE_BIN}" || ! -x "${SOURCE_BIN}" ]]; then
+  echo "error: forge-mac-drive-worker binary not found; pass --binary <path> or build release binary first" >&2
+  exit 1
+fi
+for required in "${CONFIG_PATH}" "${SSH_CONF_PATH}" "${TUNNEL_PLIST_TEMPLATE}" "${WORKER_PLIST_TEMPLATE}"; do
+  if [[ ! -f "${required}" ]]; then
+    echo "error: required file not found at ${required}" >&2
+    exit 1
+  fi
+done
+
+echo "==> Validating ${CONFIG_PATH} with forge-mac-drive-worker --validate-config..."
+"${SOURCE_BIN}" --validate-config --config "${CONFIG_PATH}"
+
+PARSED_META="$(/usr/bin/python3 - "${CONFIG_PATH}" "${TARGET_UID}" "${TARGET_GID}" << 'PY'
+import json, os, stat, sys, urllib.parse
+
+cfg_path, uid_s, gid_s = sys.argv[1:4]
+uid, gid = int(uid_s), int(gid_s)
+cfg = json.load(open(cfg_path, "r", encoding="utf-8"))
+
+dispatch = urllib.parse.urlparse(cfg["dispatch_url"])
+jetstream = urllib.parse.urlparse(cfg["jetstream_url"])
+for label, parsed in [("dispatch_url", dispatch), ("jetstream_url", jetstream)]:
+    if parsed.hostname not in ("127.0.0.1", "localhost"):
+        raise SystemExit(
+            f"error: {label} host must be 127.0.0.1 or localhost (got {parsed.hostname!r}) "
+            "so non-root worker avoids macOS TN3179 LAN drops and keeps NATS/runner off the LAN"
+        )
+    if parsed.port is None:
+        raise SystemExit(f"error: {label} must specify an explicit loopback port")
+
+cred_file = cfg["credential_file"]
+js_dir = cfg["jetstream_credential_dir"]
+js_user = os.path.join(js_dir, "username")
+js_pass = os.path.join(js_dir, "password")
+
+for secret_path in [cred_file, js_user, js_pass]:
+    if not os.path.isfile(secret_path):
+        raise SystemExit(f"error: missing credential file {secret_path}")
+    if os.path.getsize(secret_path) == 0:
+        raise SystemExit(f"error: empty credential file {secret_path}")
+    os.chown(secret_path, uid, gid)
+    os.chmod(secret_path, 0o600)
+
+if open(js_user, "r", encoding="utf-8").read().strip() != "worker":
+    raise SystemExit(f"error: {js_user} must contain 'worker'")
+
+if os.path.isdir(js_dir):
+    os.chown(js_dir, uid, gid)
+    os.chmod(js_dir, 0o700)
+
+print(json.dumps({
+    "dispatch_port": dispatch.port,
+    "jetstream_port": jetstream.port,
+    "drive_mount_root": cfg["drive_mount_root"],
+    "repo_mirror_dir": cfg["repo_mirror_dir"],
+    "scratch_worktree_root": cfg["scratch_worktree_root"],
+    "git_binary": cfg.get("git_binary") or "/usr/bin/git",
+}))
+PY
+)"
+
+DRIVE_MOUNT_ROOT="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["drive_mount_root"])' "${PARSED_META}")"
+REPO_MIRROR_DIR="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["repo_mirror_dir"])' "${PARSED_META}")"
+SCRATCH_ROOT="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["scratch_worktree_root"])' "${PARSED_META}")"
+GIT_BIN="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["git_binary"])' "${PARSED_META}")"
+DISPATCH_PORT="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["dispatch_port"])' "${PARSED_META}")"
+JETSTREAM_PORT="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1])["jetstream_port"])' "${PARSED_META}")"
+
+if [[ ! -d "${DRIVE_MOUNT_ROOT}" ]]; then
+  echo "error: drive_mount_root '${DRIVE_MOUNT_ROOT}' does not exist; mount the volume first" >&2
+  exit 1
+fi
+if [[ ! -d "${REPO_MIRROR_DIR}" ]]; then
+  echo "error: repo_mirror_dir '${REPO_MIRROR_DIR}' does not exist" >&2
+  exit 1
+fi
+
+echo "==> Preparing scratch worktree root ${SCRATCH_ROOT} and log directory ${STATE_DIR}..."
+install -d -m 0755 -o "${TARGET_UID}" -g "${TARGET_GID}" "${SCRATCH_ROOT}"
+install -d -m 0755 -o "${TARGET_UID}" -g "${TARGET_GID}" "${STATE_DIR}"
+
+echo "==> Staging root-owned OpenSSH config in ${ROOT_ETC_DIR} (StrictModes compliance for UID 0 tunnel)..."
+install -d -m 0700 -o root -g wheel "${ROOT_ETC_DIR}"
+/usr/bin/python3 - "${SSH_CONF_PATH}" "${ROOT_ETC_DIR}" "${ROOT_SSH_CONF}" "${TARGET_HOME}" << 'PY'
+import os, re, shutil, sys
+
+src_conf, root_dir, dst_conf, target_home = sys.argv[1:5]
+lines = open(src_conf, "r", encoding="utf-8").read().splitlines()
+out_lines = []
+
+def expand_user_path(raw: str) -> str:
+    raw = raw.strip().strip('"')
+    if raw.startswith("~/"):
+        return os.path.join(target_home, raw[2:])
+    return raw
+
+for line in lines:
+    m_id = re.match(r"^(\s*IdentityFile\s+)(.+)$", line, re.I)
+    m_kh = re.match(r"^(\s*UserKnownHostsFile\s+)(.+)$", line, re.I)
+    if m_id:
+        src_key = expand_user_path(m_id.group(2))
+        if not os.path.isfile(src_key):
+            raise SystemExit(f"error: tunnel IdentityFile not found: {src_key}")
+        dst_key = os.path.join(root_dir, "tunnel_id_ed25519")
+        shutil.copyfile(src_key, dst_key)
+        os.chown(dst_key, 0, 0)
+        os.chmod(dst_key, 0o600)
+        out_lines.append(f"{m_id.group(1)}{dst_key}")
+    elif m_kh:
+        src_kh = expand_user_path(m_kh.group(2))
+        if not os.path.isfile(src_kh):
+            raise SystemExit(f"error: tunnel UserKnownHostsFile not found: {src_kh}")
+        dst_kh = os.path.join(root_dir, "known_hosts")
+        shutil.copyfile(src_kh, dst_kh)
+        os.chown(dst_kh, 0, 0)
+        os.chmod(dst_kh, 0o600)
+        out_lines.append(f"{m_kh.group(1)}{dst_kh}")
+    else:
+        out_lines.append(line)
+
+open(dst_conf, "w", encoding="utf-8").write("\n".join(out_lines) + "\n")
+os.chown(dst_conf, 0, 0)
+os.chmod(dst_conf, 0o600)
+PY
+
+echo "==> Verifying OpenSSH client config syntax..."
+/usr/bin/ssh -G -F "${ROOT_SSH_CONF}" "${SSH_HOST_ALIAS}" >/dev/null
+
+echo "==> Installing ${DEST_BIN} and rendering LaunchDaemon plists..."
+if [[ "$(cd "$(dirname "${SOURCE_BIN}")" && pwd)/$(basename "${SOURCE_BIN}")" != "${DEST_BIN}" ]]; then
+  install -m 0755 -o root -g wheel "${SOURCE_BIN}" "${DEST_BIN}"
+fi
+
+TMP_TUNNEL_PLIST="$(mktemp /tmp/forge-mac-drive-tunnel.plist.XXXXXX)"
+TMP_WORKER_PLIST="$(mktemp /tmp/forge-mac-drive-worker.plist.XXXXXX)"
+trap 'rm -f "${TMP_TUNNEL_PLIST}" "${TMP_WORKER_PLIST}"' EXIT
+
+/usr/bin/python3 - \
+  "${TUNNEL_PLIST_TEMPLATE}" "${TMP_TUNNEL_PLIST}" \
+  "${WORKER_PLIST_TEMPLATE}" "${TMP_WORKER_PLIST}" \
+  "${ROOT_SSH_CONF}" "${SSH_HOST_ALIAS}" "${STATE_DIR}" \
+  "${TARGET_USER}" "${TARGET_GROUP}" "${CONFIG_PATH}" "${DRIVE_MOUNT_ROOT}" << 'PY'
+import sys
+(
+    t_tpl, t_out, w_tpl, w_out,
+    root_ssh, ssh_host, state_dir,
+    mac_user, mac_group, cfg_path, drive_root,
+) = sys.argv[1:12]
+
+t_txt = (
+    open(t_tpl, "r", encoding="utf-8").read()
+    .replace("__FORGE_ROOT_SSH_CONF__", root_ssh)
+    .replace("__FORGE_SSH_HOST_ALIAS__", ssh_host)
+    .replace("__FORGE_STATE_DIR__", state_dir)
+)
+open(t_out, "w", encoding="utf-8").write(t_txt)
+
+w_txt = (
+    open(w_tpl, "r", encoding="utf-8").read()
+    .replace("__FORGE_MAC_USER__", mac_user)
+    .replace("__FORGE_MAC_GROUP__", mac_group)
+    .replace("__FORGE_CONFIG_PATH__", cfg_path)
+    .replace("__FORGE_DRIVE_MOUNT_ROOT__", drive_root)
+    .replace("__FORGE_STATE_DIR__", state_dir)
+)
+open(w_out, "w", encoding="utf-8").write(w_txt)
+PY
+
+plutil -lint "${TMP_TUNNEL_PLIST}"
+plutil -lint "${TMP_WORKER_PLIST}"
+install -m 0644 -o root -g wheel "${TMP_TUNNEL_PLIST}" "${DEST_TUNNEL_PLIST}"
+install -m 0644 -o root -g wheel "${TMP_WORKER_PLIST}" "${DEST_WORKER_PLIST}"
+
+echo "==> Verifying sanitized operator-UID Git probe on ${REPO_MIRROR_DIR}..."
+sudo -u "${TARGET_USER}" env -i \
+  HOME="${TARGET_HOME}" \
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
+  GIT_CONFIG_GLOBAL=/dev/null \
+  GIT_CONFIG_NOSYSTEM=1 \
+  GIT_TERMINAL_PROMPT=0 \
+  "${GIT_BIN}" --git-dir="${REPO_MIRROR_DIR}" rev-parse --verify HEAD >/dev/null
+echo "git sanitized probe (${REPO_MIRROR_DIR} as ${TARGET_USER}): OK"
+
+echo "==> Bootstrapping system/${TUNNEL_LABEL}..."
+launchctl bootout "system/${TUNNEL_LABEL}" 2>/dev/null || true
+launchctl bootstrap system "${DEST_TUNNEL_PLIST}"
+launchctl kickstart -k "system/${TUNNEL_LABEL}"
+
+echo "==> Probing loopback forwards (127.0.0.1:${DISPATCH_PORT} and 127.0.0.1:${JETSTREAM_PORT})..."
+/usr/bin/python3 - "${DISPATCH_PORT}" "${JETSTREAM_PORT}" << 'PY'
+import socket, sys, time
+
+ports = [int(sys.argv[1]), int(sys.argv[2])]
+deadline = time.time() + 10.0
+pending = set(ports)
+while time.time() < deadline and pending:
+    for p in list(pending):
+        try:
+            with socket.create_connection(("127.0.0.1", p), timeout=0.5):
+                pending.remove(p)
+        except OSError:
+            pass
+    if pending:
+        time.sleep(0.25)
+
+if pending:
+    raise SystemExit(f"error: loopback tunnel ports did not open within 10s: {sorted(pending)}")
+print(f"Loopback forwards reachable on 127.0.0.1:{ports[0]} and 127.0.0.1:{ports[1]}")
+PY
+
+echo "==> Bootstrapping system/${WORKER_LABEL}..."
+launchctl bootout "gui/${TARGET_UID}/${WORKER_LABEL}" 2>/dev/null || true
+launchctl bootout "system/${WORKER_LABEL}" 2>/dev/null || true
+launchctl bootstrap system "${DEST_WORKER_PLIST}"
+launchctl kickstart -k "system/${WORKER_LABEL}"
+
+sleep 2
+echo "==> launchctl status:"
+for svc in "${TUNNEL_LABEL}" "${WORKER_LABEL}"; do
+  echo "--- system/${svc} ---"
+  launchctl print "system/${svc}" | grep -E "state =|pid =|last exit code =" || true
+done
+
+echo "==> Done."

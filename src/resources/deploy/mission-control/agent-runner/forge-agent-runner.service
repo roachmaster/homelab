@@ -8,7 +8,9 @@ After=postgresql@16-main.service homelab-forge-chat-tunnel.service
 User=forge_agent
 Group=forge_agent
 ExecStart=/opt/homelab-forge/event-current/bin/forge-runner
+EnvironmentFile=-/etc/homelab-forge/agent-runner/runner.env
 LoadCredential=runner.token:/etc/homelab-forge/agent-runner/token
+LoadCredential=drive-packet.token:/etc/homelab-forge/agent-runner/drive-packet.token
 LoadCredential=forge.token:/etc/homelab-forge/web/llama.token
 # The selected cohort uses direct PostgreSQL at schema 54 and later.
 Restart=on-failure

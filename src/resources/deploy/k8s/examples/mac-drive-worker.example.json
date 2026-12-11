@@ -1,0 +1,27 @@
+{
+  "worker_id": "mac-mini-drive-01",
+  "dispatch_url": "http://127.0.0.1:18083/forge/v1/dispatch",
+  "credential_file": "/Users/example-operator/.config/forge-mac-drive/drive-packet.token",
+  "jetstream_url": "nats://127.0.0.1:14222",
+  "jetstream_credential_dir": "/Users/example-operator/.config/forge-mac-drive/jetstream",
+  "lease_ttl_secs": 300,
+  "pull_wait_ms": 1000,
+  "poll_when_idle": false,
+  "drive_mount_root": "/Volumes/ForgeSSD",
+  "repo_mirror_dir": "/Volumes/ForgeSSD/ide/mirrors/homelab.git",
+  "scratch_worktree_root": "/Volumes/ForgeSSD/ide/scratch/drive-worktrees",
+  "git_binary": "/usr/bin/git",
+  "git_remote": "origin",
+  "git_author_name": "Forge Mac Drive Bot",
+  "git_author_email": "forge-mac-bot@homelab.local",
+  "git_ssh_command": "/usr/bin/ssh -i /Users/example-operator/.ssh/forge_mac_drive_homelab_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/Users/example-operator/.ssh/known_hosts -o StrictHostKeyChecking=yes",
+  "plan_commit_subdir": "docs/plans",
+  "candidate_test_argv": [
+    "/usr/bin/git",
+    "status",
+    "--short"
+  ],
+  "pull_request_verify_argv": null,
+  "git_timeout_secs": 120,
+  "verify_timeout_secs": 900
+}
