@@ -102,8 +102,8 @@ fn migration_0082_drops_stale_tables_from_scratch_and_idempotently() {
     });
     assert!(version_82, "migration 0082 must be recorded");
     assert_eq!(
-        surviving_count, 66,
-        "fresh full migration chain must leave the 66 surviving forge_agent base tables"
+        surviving_count, 67,
+        "fresh full migration chain must leave the 67 surviving forge_agent base tables"
     );
 
     // Re-executing migration 0082 directly when the 11 tables and 3 FKs are
@@ -129,5 +129,142 @@ fn migration_0082_drops_stale_tables_from_scratch_and_idempotently() {
             .unwrap()
             .get(0);
         assert_eq!(after_count, surviving_count);
+    });
+}
+
+fn run_cluster_psql(
+    cluster: &DisposablePostgresCluster,
+    user: &str,
+    extra_args: &[String],
+) {
+    let client = forge_clients::process::SystemProcessClient::new(
+        forge_clients::process::Config::default(),
+    );
+    let mut args = vec![
+        "-h".to_string(),
+        cluster.root.to_string_lossy().into_owned(),
+        "-U".to_string(),
+        user.to_string(),
+        "-X".to_string(),
+        "-v".to_string(),
+        "ON_ERROR_STOP=1".to_string(),
+    ];
+    args.extend_from_slice(extra_args);
+    forge_postgres::pg_fixture::run_with(&client, "psql", &args, 40).unwrap();
+}
+
+#[test]
+fn live_m59_with_muse_events_and_m55_upgrades_cleanly_through_head_and_verifies() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start_provisioned().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let peer = rt.block_on(cluster.connect("postgres")).unwrap();
+    let sql_dir = forge_postgres::pg_fixture::sql_dir();
+
+    // 1. Seed the exact Dec 1 live topology: migrations 0001..0059 + optional
+    //    reader logins (`muse_events` with future-table SELECT default ACL,
+    //    `homelab_mcp` with reviewed direct read) + M55 pg_proxy cutover.
+    let apply_raw = std::fs::read_to_string(sql_dir.join("apply.sql")).unwrap();
+    let m60_marker =
+        "SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=60)";
+    let m59_prefix = apply_raw
+        .split_once(m60_marker)
+        .expect("migration 60 marker in apply.sql")
+        .0;
+    let abs_mig = format!("\\i {}/migrations/", sql_dir.display());
+    let apply_m59 = format!(
+        "{}\nCOMMIT;\n",
+        m59_prefix.replace("\\ir migrations/", &abs_mig)
+    );
+    let apply_m59_path = cluster.root.join("apply-up-to-m59.sql");
+    std::fs::write(&apply_m59_path, apply_m59).unwrap();
+
+    rt.block_on(async {
+        peer.batch_execute(
+            "CREATE ROLE muse_events LOGIN NOINHERIT; \
+             CREATE ROLE homelab_mcp LOGIN NOINHERIT;",
+        )
+        .await
+        .unwrap();
+    });
+
+    run_cluster_psql(
+        &cluster,
+        "postgres",
+        &[
+            "-d".to_string(),
+            "forge_agent".to_string(),
+            "-c".to_string(),
+            "SET ROLE forge_agent_owner".to_string(),
+            "-f".to_string(),
+            apply_m59_path.to_string_lossy().into_owned(),
+            "-f".to_string(),
+            sql_dir
+                .join("management/grant-runner.sql")
+                .to_string_lossy()
+                .into_owned(),
+            "-f".to_string(),
+            sql_dir
+                .join("management/grant-muse-read-access.sql")
+                .to_string_lossy()
+                .into_owned(),
+        ],
+    );
+    cluster.apply_cutover().unwrap();
+    rt.block_on(async {
+        peer.batch_execute(
+            "SET ROLE forge_agent_owner; \
+             GRANT USAGE ON SCHEMA forge_agent TO homelab_mcp; \
+             GRANT SELECT ON forge_agent.coding_tasks TO homelab_mcp; \
+             RESET ROLE;",
+        )
+        .await
+        .unwrap();
+    });
+
+    // 2. Run ROLLBACK preflight first, confirming live DB remains at M59.
+    cluster.preflight_migrations().unwrap();
+    let pre_max: i32 = rt.block_on(async {
+        peer.query_one(
+            "SELECT max(version) FROM forge_agent.schema_migrations",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0)
+    });
+    assert_eq!(pre_max, 59);
+
+    // 3. Execute full live upgrade twice (0060..HEAD + grant-runner.sql
+    //    + verify.sql + verify-runner-privileges.sql) to prove both cutover
+    //    correctness and re-run idempotency.
+    cluster.apply_and_verify().unwrap();
+    cluster.apply_and_verify().unwrap();
+
+    let check_sql = concat!(
+        "SELECT (SELECT max(version) FROM forge_agent.schema_migrations) >= 84, ",
+        "to_regclass('forge_agent.jenkins_events') IS NULL, ",
+        "to_regclass('forge_agent.mail_threads') IS NULL, ",
+        "to_regclass('forge_kernel.orchestrations') IS NOT NULL, ",
+        "has_table_privilege('forge_agent', 'forge_agent.workspace_sync', 'INSERT'), ",
+        "has_column_privilege(",
+        "'forge_agent', 'forge_agent.workspace_sync', 'state', 'UPDATE'), ",
+        "NOT has_table_privilege(",
+        "'muse_events', 'forge_agent.jetstream_outbox', 'SELECT'), ",
+        "has_table_privilege('muse_events', 'forge_agent.coding_tasks', 'SELECT')",
+    );
+    rt.block_on(async {
+        let row = peer.query_one(check_sql, &[]).await.unwrap();
+        for idx in 0..8 {
+            assert!(
+                row.get::<_, bool>(idx),
+                "live cutover invariant {idx} failed"
+            );
+        }
     });
 }
