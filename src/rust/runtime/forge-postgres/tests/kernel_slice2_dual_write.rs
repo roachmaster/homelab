@@ -820,3 +820,158 @@ fn round2_item_a_contrary_internal_alias_cannot_suppress_pinned_external_classif
         assert_eq!(head.visibility_boundary, VisibilityBoundary::External);
     }
 }
+
+#[test]
+fn round2_item_c_cancel_with_external_alias_keeps_internal_head_and_artifacts_invisible_externally_on_pg16(
+) {
+    if !pg16_available() {
+        return;
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let owner = "mission-control";
+    let host = cluster.root.to_string_lossy().into_owned();
+
+    // Today's catalog configures `muse-db-primary` as EXTERNAL.
+    let work_cfg = parse_work_config(&json!({
+        "owner": owner,
+        "allowed_projects": ["homelab"],
+        "allowed_modes": ["plan", "review", "implement"],
+        "profiles": {
+            "muse-db-primary": {
+                "backend": "muse",
+                "model": "external-runner",
+                "resource_profile": "forge-external-db-v2",
+                "branch": "feature/muse",
+                "execution_enabled": true
+            }
+        }
+    }))
+    .unwrap();
+
+    let agent_pg = PgConfig {
+        host,
+        user: "forge_agent".into(),
+        ..PgConfig::new(owner)
+    };
+    let runner = create_work_service(&work_cfg, &agent_pg).unwrap();
+    let internal_reader = PgKernelStore::new(agent_pg.clone(), VisibilityBoundary::Internal);
+    let external_reader = PgKernelStore::new(agent_pg, VisibilityBoundary::External);
+
+    let int_recipe = json!({
+        "version": 2,
+        "backend": "codex",
+        "model": "gpt-5",
+        "resource_profile": "forge-coding-v10",
+        "mode": "implement"
+    });
+    let base_rev = "c885d26dcf16cf59aa7bf14229971d537f5a09c9";
+    let digest = "c".repeat(64);
+    let task_id = Uuid::new_v4();
+    let secret_body = b"internal secret artifact bytes".to_vec();
+    let secret_sha = sha256_hex(&secret_body);
+
+    // Seed a historically INTERNAL task + internal kernel head + internal artifact,
+    // whose agent_profile alias (`muse-db-primary`) is now External in today's catalog.
+    runtime.block_on(async {
+        let admin = cluster.connect("postgres").await.unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_tasks ( \
+                    owner_id, project_alias, id, correlation_id, idempotency_key, intent_digest, \
+                    base_revision, mode, agent_profile, prompt, acceptance_criteria, pinned_recipe, \
+                    recipe_digest, status, revision, review_required \
+                 ) VALUES ($1, 'homelab', $2, $2, 'r2c-int-task', $3, $4, 'implement', \
+                           'muse-db-primary', 'Internal secret prompt', 'Stay internal', \
+                           $5, $3, 'queued', 1, true)",
+                &[&owner, &task_id, &digest, &base_rev, &int_recipe],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
+                 VALUES ($1, 'text/plain', $2, $3)",
+                &[&secret_sha, &(secret_body.len() as i32), &secret_body],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_kernel.orchestrations ( \
+                    correlation_id, owner_id, project_alias, lifecycle_kind, visibility_boundary, \
+                    current_stage, status, assigned_queue, version, last_seq, overview \
+                 ) VALUES ($1, $2, 'homelab', 'coding_task', 'internal', 'implement', 'queued', \
+                           'coding.muse-db-primary', 1, 1, '{\"seeded\": true}'::jsonb)",
+                &[&task_id, &owner],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_kernel.sub_events ( \
+                    correlation_id, seq, sub_event_id, node_role, node_kind, node_name, actor_id, \
+                    idempotency_key, artifact_sha256, payload \
+                 ) VALUES ($1, 1, $2, 'starting', 'lifecycle.started', 'coding.admitted', 'operator', \
+                           'r2c-start-int', $3, '{\"kind\":\"lifecycle.started\",\"title\":\"Internal\",\"metadata\":{}}'::jsonb)",
+                &[&task_id, &Uuid::new_v4(), &secret_sha],
+            )
+            .await
+            .unwrap();
+    });
+
+    // Cancel arrives carrying today's External catalog alias `muse-db-primary`.
+    let cancel_cmd = decode(
+        WorkDestination::Cancel,
+        "req-r2c-cancel",
+        &json!({
+            "kind": "work_cancel",
+            "request_id": "req-r2c-cancel",
+            "project_alias": "homelab",
+            "task_id": task_id.to_string(),
+            "expected_revision": 1,
+            "idempotency_key": "r2c-cancel-1",
+        }),
+    )
+    .unwrap();
+    runner
+        .service
+        .dispatch(WorkDestination::Cancel, "req-r2c-cancel", cancel_cmd, None)
+        .unwrap();
+
+    // Head stays internal and cancelled; external reader MUST NOT observe timeline or artifact!
+    let KernelStoreResponse::Timeline { head, .. } = internal_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_id,
+            after_seq: 0,
+        })
+        .unwrap()
+    else {
+        panic!("expected internal Timeline");
+    };
+    assert_eq!(head.visibility_boundary, VisibilityBoundary::Internal);
+    assert_eq!(head.status, OrchestrationStatus::Cancelled);
+
+    assert!(
+        external_reader
+            .execute(KernelStoreRequest::LoadTimeline {
+                correlation_id: task_id,
+                after_seq: 0,
+            })
+            .is_err(),
+        "Item C: external reader must NOT see cancelled historically internal task"
+    );
+    assert_eq!(
+        external_reader
+            .execute(KernelStoreRequest::LoadArtifact {
+                sha256: secret_sha,
+            })
+            .unwrap(),
+        KernelStoreResponse::ArtifactLoaded(None),
+        "Item C: internal artifact must remain invisible externally after cancel with External alias"
+    );
+}

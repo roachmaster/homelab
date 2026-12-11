@@ -301,3 +301,198 @@ fn round2_item_a_review_claim_first_touch_and_unpinned_task_classify_consistentl
     assert_eq!(heads[&unpinned_ext_id].visibility_boundary, "external");
     assert_eq!(heads[&unpinned_int_id].visibility_boundary, "internal");
 }
+
+fn internal_pinned_recipe() -> serde_json::Value {
+    json!({
+        "version": 2,
+        "backend": "codex",
+        "model": "gpt-5",
+        "resource_profile": "forge-coding-v10",
+        "mode": "implement"
+    })
+}
+
+#[test]
+fn round2_item_c_cancel_with_external_catalog_alias_never_promotes_historically_internal_head() {
+    let state = Arc::new(StatefulKernelSql::default());
+    let ts = Utc::now();
+
+    // Today's catalog configures `muse-db-primary` as EXTERNAL.
+    let store = work_store_with_catalog(
+        state.clone(),
+        json!({
+            "muse-db-primary": {
+                "backend": "muse",
+                "model": "external-runner",
+                "resource_profile": "forge-external-db-v2",
+                "branch": "feature/muse",
+                "execution_enabled": true
+            }
+        }),
+    );
+
+    // 1. Authoritatively submitted (non-seeded) internal head + internal pinned_recipe.
+    let submitted_int_id = Uuid::new_v4();
+    state
+        .coding_task_recipes
+        .lock()
+        .unwrap()
+        .insert(submitted_int_id, internal_pinned_recipe());
+    state.heads.lock().unwrap().insert(
+        submitted_int_id,
+        FakeHead {
+            correlation_id: submitted_int_id,
+            parent_correlation_id: None,
+            owner_id: "leo".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: "coding_task".into(),
+            visibility_boundary: "internal".into(),
+            current_stage: "implement".into(),
+            status: "queued".into(),
+            assigned_queue: Some("coding.muse-db-primary".into()),
+            lease_holder: None,
+            lease_token: None,
+            lease_expires_at: None,
+            version: 1,
+            last_seq: 1,
+            overview: json!({"title": "Internal secret task", "mode": "implement"}),
+            ts,
+        },
+    );
+
+    // 2. Seeded internal head with internal pinned_recipe + child PeerReview.
+    let seeded_int_id = Uuid::new_v4();
+    let seeded_child_id = Uuid::new_v4();
+    state
+        .coding_task_recipes
+        .lock()
+        .unwrap()
+        .insert(seeded_int_id, internal_pinned_recipe());
+    state.heads.lock().unwrap().insert(
+        seeded_int_id,
+        FakeHead {
+            correlation_id: seeded_int_id,
+            parent_correlation_id: None,
+            owner_id: "leo".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: "coding_task".into(),
+            visibility_boundary: "internal".into(),
+            current_stage: "implement".into(),
+            status: "queued".into(),
+            assigned_queue: Some("coding.muse-db-primary".into()),
+            lease_holder: None,
+            lease_token: None,
+            lease_expires_at: None,
+            version: 1,
+            last_seq: 1,
+            overview: json!({"seeded": true, "mode": "implement", "agent_profile": "muse-db-primary"}),
+            ts,
+        },
+    );
+    state.heads.lock().unwrap().insert(
+        seeded_child_id,
+        FakeHead {
+            correlation_id: seeded_child_id,
+            parent_correlation_id: Some(seeded_int_id),
+            owner_id: "leo".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: "peer_review".into(),
+            visibility_boundary: "internal".into(),
+            current_stage: "local".into(),
+            status: "queued".into(),
+            assigned_queue: Some("review.verify".into()),
+            lease_holder: None,
+            lease_token: None,
+            lease_expires_at: None,
+            version: 1,
+            last_seq: 1,
+            overview: json!({"task_id": seeded_int_id.to_string(), "phase": "local"}),
+            ts,
+        },
+    );
+
+    // 3. Seeded internal head with NO pin at all (no coding_tasks row).
+    let unpinned_seeded_id = Uuid::new_v4();
+    state.heads.lock().unwrap().insert(
+        unpinned_seeded_id,
+        FakeHead {
+            correlation_id: unpinned_seeded_id,
+            parent_correlation_id: None,
+            owner_id: "leo".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: "coding_task".into(),
+            visibility_boundary: "internal".into(),
+            current_stage: "implement".into(),
+            status: "queued".into(),
+            assigned_queue: Some("coding.muse-db-primary".into()),
+            lease_holder: None,
+            lease_token: None,
+            lease_expires_at: None,
+            version: 1,
+            last_seq: 1,
+            overview: json!({"seeded": true, "mode": "implement", "agent_profile": "muse-db-primary"}),
+            ts,
+        },
+    );
+
+    // 4. First insert of pre-Slice-2 historically internal task when today's catalog alias is external.
+    let first_insert_int_id = Uuid::new_v4();
+    state
+        .coding_task_recipes
+        .lock()
+        .unwrap()
+        .insert(first_insert_int_id, internal_pinned_recipe());
+
+    for (tid, key) in [
+        (submitted_int_id, "r2c-cancel-submitted"),
+        (seeded_int_id, "r2c-cancel-seeded-int"),
+        (unpinned_seeded_id, "r2c-cancel-unpinned-seeded"),
+        (first_insert_int_id, "r2c-cancel-first-insert-int"),
+    ] {
+        let req = CancelRequest {
+            project_alias: "homelab".into(),
+            task_id: tid,
+            expected_revision: 1,
+            idempotency_key: key.into(),
+            actor: Actor {
+                kind: ActorKind::Operator,
+                id: "leo".into(),
+            },
+            cause: None,
+        };
+        let mut h = StatefulHandle(&state);
+        let mut tx = Tx::new(&mut h);
+        on_cancel(
+            &mut tx,
+            &store,
+            &req,
+            "implement",
+            "muse-db-primary",
+            "operator_request",
+            Uuid::new_v4(),
+        )
+        .unwrap();
+    }
+
+    let heads = state.heads.lock().unwrap();
+    assert_eq!(
+        heads[&submitted_int_id].visibility_boundary, "internal",
+        "Item C: cancel carrying today's External catalog alias must NEVER promote an existing non-seeded internal head"
+    );
+    assert_eq!(
+        heads[&seeded_int_id].visibility_boundary, "internal",
+        "Item C: cancel carrying today's External catalog alias must NEVER promote a seeded head whose own pinned_recipe is internal"
+    );
+    assert_eq!(
+        heads[&seeded_child_id].visibility_boundary, "internal",
+        "Item C: child PeerReview of historically internal head must stay internal"
+    );
+    assert_eq!(
+        heads[&unpinned_seeded_id].visibility_boundary, "internal",
+        "Item C: a head with no pin and no historical evidence must NOT be promoted on catalog alias evidence alone"
+    );
+    assert_eq!(
+        heads[&first_insert_int_id].visibility_boundary, "internal",
+        "Item C: first insert of historically internal task must stay internal despite External catalog alias"
+    );
+}

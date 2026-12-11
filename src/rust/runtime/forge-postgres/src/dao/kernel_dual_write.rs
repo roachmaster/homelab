@@ -146,9 +146,9 @@ pub(super) struct SeedSpec<'a> {
 
 /// Ensure a parent `CodingTask` orchestration exists in `forge_kernel.orchestrations`
 /// so rolling upgrades or raw-SQL-seeded fixtures transition without missing-head errors.
-/// Task-pinned evidence (`coding_tasks.pinned_recipe` / `TaskPinned`) takes precedence
-/// over present-day catalog alias hints so a contrary internal alias cannot suppress the
-/// task's own historical external classification.
+/// Task-pinned evidence (`coding_tasks.pinned_recipe` / `TaskPinned`) is authoritative for
+/// the head's boundary: present-day catalog alias hints never override a task's own pin on
+/// first insert and never promote an existing `internal` head to `external`.
 pub(super) fn ensure_coding_head_tx(
     tx: &mut Tx<'_, '_>,
     seed: SeedSpec<'_>,
@@ -167,23 +167,21 @@ pub(super) fn ensure_coding_head_tx(
                 .get("seeded")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let promote = match seed.visibility_evidence {
-                BoundaryEvidence::TaskPinned(VisibilityBoundary::External)
-                | BoundaryEvidence::CatalogAlias(VisibilityBoundary::External) => true,
-                BoundaryEvidence::TaskPinned(VisibilityBoundary::Internal) => false,
-                BoundaryEvidence::CatalogAlias(VisibilityBoundary::Internal)
-                | BoundaryEvidence::None => {
-                    if is_seeded {
+            let promote = if is_seeded {
+                match seed.visibility_evidence {
+                    BoundaryEvidence::TaskPinned(VisibilityBoundary::External) => true,
+                    BoundaryEvidence::TaskPinned(VisibilityBoundary::Internal) => false,
+                    BoundaryEvidence::CatalogAlias(_) | BoundaryEvidence::None => {
                         query_task_boundary_from_coding_tasks_tx(
                             tx,
                             seed.owner_id,
                             seed.project_alias,
                             seed.task_id,
                         )? == Some(VisibilityBoundary::External)
-                    } else {
-                        false
                     }
                 }
+            } else {
+                false
             };
             if promote {
                 PgKernelStore::promote_boundary_to_external_in_tx(tx, seed.owner_id, seed.task_id)?;
