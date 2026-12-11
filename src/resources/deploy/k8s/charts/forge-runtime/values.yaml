@@ -1,5 +1,5 @@
 proxyInfrastructure:
-  image: localhost/forge-base:rust-1.97.1-bookworm-v2
+  image: localhost/forge-base:latest
   distributionClaim: forge-main-binaries
   # Exactly one release per namespace renders the distribution claims
   # (the current owner); every other release mounts them by name and

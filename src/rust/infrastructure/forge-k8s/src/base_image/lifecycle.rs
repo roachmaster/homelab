@@ -61,10 +61,11 @@ fn base_tag_component(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
 }
 
-/// Accept a versioned tag (`!= "latest"`) on `localhost/forge-base`.
+/// Accept a tag on `localhost/forge-base`, including the canonical `latest` tag.
+/// Digest-pinned references are rejected.
 pub fn is_valid_forge_base_ref(image: &str) -> bool {
     if let Some(tag) = image.strip_prefix("localhost/forge-base:") {
-        return tag != "latest" && base_tag_component(tag);
+        return base_tag_component(tag);
     }
     false
 }
@@ -91,14 +92,16 @@ pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(
         .strip_prefix("localhost/")
         .and_then(|name| name.split_once(':'))
         .is_some_and(|(repo, tag)| {
-            image_component(repo) && image_component(tag) && tag != "latest"
+            image_component(repo)
+                && image_component(tag)
+                && (tag != "latest" || repo == "forge-base")
         });
     let absolute_workdir = workdir
         .strip_prefix('/')
         .is_some_and(|path| path.split('/').all(image_component));
     if !source_tagged || !local_tag || !absolute_workdir {
         return Err(invalid(
-            "base image requires a tagged source, a versioned localhost destination and an absolute workdir",
+            "base image requires a tagged source, a localhost destination tag and an absolute workdir",
         ));
     }
     Ok(())

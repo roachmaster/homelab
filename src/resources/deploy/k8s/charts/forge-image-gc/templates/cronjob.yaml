@@ -16,7 +16,7 @@ spec:
           containers:
             - name: gc
               image: {{ .Values.image | quote }}
-              imagePullPolicy: IfNotPresent
+              imagePullPolicy: Never
               command: ["/bin/sh", "/etc/forge-image-gc/prune.sh"]
               env:
                 - name: DRY_RUN

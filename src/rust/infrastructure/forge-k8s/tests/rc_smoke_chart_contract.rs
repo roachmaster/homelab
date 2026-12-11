@@ -54,7 +54,12 @@ fn checked_in_forge_rc_smoke_chart_satisfies_static_contracts_and_has_no_shell_s
 
     for yaml_path in [chart.join("Chart.yaml"), chart.join("values.yaml")] {
         let raw = fs::read_to_string(&yaml_path).unwrap();
-        assert!(!raw.contains(":latest"));
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
+        assert!(
+            !without_canonical.contains(":latest"),
+            "{} uses :latest outside localhost/forge-base:latest",
+            yaml_path.display()
+        );
         assert!(!raw.contains("@sha256:"));
         let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
         assert!(parsed.is_mapping());
@@ -63,7 +68,7 @@ fn checked_in_forge_rc_smoke_chart_satisfies_static_contracts_and_has_no_shell_s
     let values_raw = fs::read_to_string(chart.join("values.yaml")).unwrap();
     assert!(values_raw.contains("docker.io/postgres:16.16-bookworm"));
     assert!(values_raw.contains("docker.io/library/nats:2.15.3-alpine"));
-    assert!(values_raw.contains("localhost/forge-base:rust-1.97.1-bookworm-v2"));
+    assert!(values_raw.contains("localhost/forge-base:latest"));
     assert!(values_raw.contains("enableJetstreamSidecar: true"));
     assert!(values_raw.contains("ttlSecondsAfterFinished: 3600"));
 
@@ -244,7 +249,7 @@ fn forge_rc_smoke_renders_dual_sidecar_and_db_only_modes_and_rejects_bad_inputs(
         ("smokeBinaryPath", "relative/bin"),
         ("databaseImage", "docker.io/postgres:latest"),
         ("brokerImage", "docker.io/library/nats:latest"),
-        ("runtimeImage", "localhost/forge-base:latest"),
+        ("runtimeImage", "docker.io/library/rust:latest"),
     ] {
         let mut bad_strings = base_strings.clone();
         bad_strings.insert(key.into(), bad_val.into());
@@ -258,4 +263,27 @@ fn forge_rc_smoke_renders_dual_sidecar_and_db_only_modes_and_rejects_bad_inputs(
             "expected render rejection for {key}={bad_val}"
         );
     }
+
+    let mut canonical_runtime = base_strings.clone();
+    canonical_runtime.insert("runtimeImage".into(), "localhost/forge-base:latest".into());
+    assert!(
+        render
+            .run(HelmTemplateInput {
+                set_string_values: canonical_runtime,
+                ..base_input.clone()
+            })
+            .is_ok(),
+        "localhost/forge-base:latest must render"
+    );
+    let mut digested_runtime = base_strings;
+    digested_runtime.insert(
+        "runtimeImage".into(),
+        format!("localhost/forge-base:latest@sha256:{}", "e".repeat(64)),
+    );
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: digested_runtime,
+            ..base_input
+        })
+        .is_err());
 }

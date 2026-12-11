@@ -222,7 +222,13 @@ fn verify_rendered_contract(
                     }
                     if image.is_empty() {
                         violations.push(format!("Container `{cname}` missing `image`"));
-                    } else if image.contains(":latest") {
+                    } else if image.starts_with("localhost/forge-base")
+                        && image.contains("@sha256:")
+                    {
+                        violations.push(format!(
+                            "Container `{cname}` must not use an @sha256: digest pin"
+                        ));
+                    } else if image.contains(":latest") && image != "localhost/forge-base:latest" {
                         violations.push(format!("Container `{cname}` must not use `:latest` tag"));
                     }
 

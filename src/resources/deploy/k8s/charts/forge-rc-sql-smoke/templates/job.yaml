@@ -12,8 +12,8 @@
 {{- fail "databaseImage must use an explicit version tag (never :latest or @sha256:)" -}}
 {{- end -}}
 {{- $runtimeImage := default "" .Values.runtimeImage -}}
-{{- if or (hasSuffix ":latest" $runtimeImage) (contains "@sha256:" $runtimeImage) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $runtimeImage)) -}}
-{{- fail "runtimeImage must use an explicit version tag on localhost/forge-base" -}}
+{{- if or (and (hasSuffix ":latest" $runtimeImage) (ne $runtimeImage "localhost/forge-base:latest")) (contains "@sha256:" $runtimeImage) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $runtimeImage)) -}}
+{{- fail "runtimeImage must be localhost/forge-base:latest or another localhost/forge-base tag without a digest" -}}
 {{- end -}}
 {{- $sourcePath := default "" .Values.sourcePath -}}
 {{- if or (not $sourcePath) (not (hasPrefix "/" $sourcePath)) -}}

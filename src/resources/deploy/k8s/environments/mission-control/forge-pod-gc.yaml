@@ -1,7 +1,7 @@
 # Mission Control values for forge-pod-gc: hourly terminal-pod reaper across
 # managed Forge namespaces, clearing Failed/Init:ContainerStatusUnknown/ErrImageNeverPull
 # and completed pod debris while protecting active pods and recent workspace writer leases.
-image: localhost/forge-base:rust-1.97.1-bookworm-v2
+image: localhost/forge-base:latest
 schedule: "45 * * * *"
 automountServiceAccountToken: false
 readOnlyRootFilesystem: true

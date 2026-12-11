@@ -158,17 +158,45 @@ fn contract_task_passes_compliant_render_and_rejects_broken_manifests_red() {
     assert!(ok.has_network_policy);
     assert_eq!(ok.document_count, 5);
 
-    // Broken 1: :latest mutable tag -> RED
+    // The single local base image may use :latest. Every other :latest tag is RED.
+    assert!(validate_rendered_manifest(
+        &VALID_RENDERED.replace(
+            "ghcr.io/homelab-forge/forge-hello-service:v1",
+            "localhost/forge-base:latest",
+        ),
+        true,
+    )
+    .is_ok());
+
+    // Broken 1: non-localhost :latest mutable tag -> RED
+    let err =
+        validate_rendered_manifest(&VALID_RENDERED.replace(":v1", ":latest"), true).unwrap_err();
+    assert!(
+        matches!(err, K8sError::ContractViolation(v) if v.iter().any(|s| s.contains(":latest")))
+    );
+
+    // Application images may still be digest-pinned. A forge-base digest pin is RED.
+    assert!(validate_rendered_manifest(
+        &VALID_RENDERED.replace(
+            "ghcr.io/homelab-forge/forge-hello-service:v1",
+            &format!(
+                "ghcr.io/homelab-forge/forge-hello-service@sha256:{}",
+                "a".repeat(64)
+            ),
+        ),
+        true,
+    )
+    .is_ok());
     let err = validate_rendered_manifest(
         &VALID_RENDERED.replace(
-            ":v1",
-            ":latest",
+            "ghcr.io/homelab-forge/forge-hello-service:v1",
+            &format!("localhost/forge-base:latest@sha256:{}", "b".repeat(64)),
         ),
         true,
     )
     .unwrap_err();
     assert!(
-        matches!(err, K8sError::ContractViolation(v) if v.iter().any(|s| s.contains(":latest")))
+        matches!(err, K8sError::ContractViolation(v) if v.iter().any(|s| s.contains("@sha256:")))
     );
 
     // Broken 2: automountServiceAccountToken: true -> RED
@@ -470,10 +498,7 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
                 "artifact".into(),
                 "/mnt/data/homelab-build/test-main/output/target/release/forge-ci-service".into(),
             ),
-            (
-                "image".into(),
-                "localhost/forge-base:rust-1.97.1-bookworm-v2".into(),
-            ),
+            ("image".into(), "localhost/forge-base:latest".into()),
         ]
         .into(),
     };

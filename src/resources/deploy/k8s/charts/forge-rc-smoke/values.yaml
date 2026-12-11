@@ -1,8 +1,8 @@
 # Unified Release-Candidate embedded PostgreSQL 16 + NATS 2.15.3 JetStream smoke defaults.
-# Explicit version tags only across every container image.
+# Upstream images stay version-tagged. The Forge base image is localhost/forge-base:latest.
 databaseImage: docker.io/postgres:16.16-bookworm
 brokerImage: docker.io/library/nats:2.15.3-alpine
-runtimeImage: localhost/forge-base:rust-1.97.1-bookworm-v2
+runtimeImage: localhost/forge-base:latest
 
 enableJetstreamSidecar: true
 taskMaxDeliver: 2

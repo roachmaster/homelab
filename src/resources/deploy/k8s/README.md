@@ -361,7 +361,7 @@ socket. The role deployment does not require migration 55.
 
 The four existing cicd releases retain their agent workspace claims. Each
 environment declaration supplies the identity and its persistent feature branch.
-The chart supplies the shared tag-identified base image (`localhost/forge-base:rust-1.97.1-bookworm-v1`) and mounts
+The chart supplies the shared tag-identified base image (`localhost/forge-base:latest`) and mounts
 the main stage distribution claim read-only in the init container. Each
 pipeline stage has its own distribution PersistentVolumeClaim, declared in
 `proxyInfrastructure.distributionClaims` and rendered by the chart:
@@ -372,7 +372,7 @@ claim exposes an atomically published `latest` symlink. Both trusted startup too
 (`forge-proxy-bootstrap` and `forge-workspace-control`) are staged from
 `forge-main-binaries` (`/distribution/current/bin/...`) into an immutable
 Pod-local `emptyDir` (`/run/forge-tools`) before startup, keeping the shared
-`localhost/forge-base:rust-1.97.1-bookworm-v2` OCI image strictly tool-only.
+`localhost/forge-base:latest` OCI image strictly tool-only.
 Each version contains
 `<agent>/manifest.json` and a `bin/` tree including `forge-agent-proxy`, `forge-workspace-job`, and
 the vendor CLI named for the agent. The manifest records version, agent, and
@@ -406,7 +406,7 @@ Control. The `forge-agent-workbench` chart and its tracked declarations
 (`environments/mission-control/forge-codex-workbench.yaml` and
 `environments/mission-control/forge-muse-workbench.yaml`) run persistent single-seat
 Deployments (`forge-codex-workbench` and `forge-muse-workbench`) in `cicd` on
-`localhost/forge-base:rust-1.97.1-bookworm-v2`:
+`localhost/forge-base:latest`:
 
 - Each workbench mounts its own `64Gi` `forge-<agent>-proxy-smoke-workspace` PVC
   subpaths (`/workspace/homelab`, `/workspace/coverage`, `/workspace/home`,

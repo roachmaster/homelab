@@ -38,9 +38,15 @@ fn checked_in_forge_cargo_target_gc_chart_satisfies_static_contracts_and_has_no_
         mc_values_path,
     ] {
         let raw = std::fs::read_to_string(&yaml_path).unwrap();
+        let without_canonical = raw.replace("localhost/forge-base:latest", "");
         assert!(
-            !raw.contains(":latest"),
-            "{} must never reference :latest",
+            !without_canonical.contains(":latest"),
+            "{} uses :latest outside localhost/forge-base:latest",
+            yaml_path.display()
+        );
+        assert!(
+            !raw.contains("@sha256:"),
+            "{} must not pin an image digest",
             yaml_path.display()
         );
         let parsed: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
@@ -143,7 +149,8 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
     assert_eq!(netpol["spec"]["ingress"], serde_json::json!([]));
     assert_eq!(netpol["spec"]["egress"], serde_json::json!([]));
 
-    // Reject wrong namespace and :latest image tag.
+    // Reject wrong namespace, non-local :latest, and any digest pin.
+    // localhost/forge-base:latest is the one permitted mutable tag.
     assert!(render
         .run(HelmTemplateInput {
             namespace: "default".into(),
@@ -153,6 +160,22 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
     assert!(render
         .run(HelmTemplateInput {
             set_string_values: [("image".into(), "localhost/forge-base:latest".into())].into(),
+            ..base_input.clone()
+        })
+        .is_ok());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [("image".into(), "docker.io/library/rust:latest".into())].into(),
+            ..base_input.clone()
+        })
+        .is_err());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [(
+                "image".into(),
+                format!("localhost/forge-base@sha256:{}", "b".repeat(64)),
+            )]
+            .into(),
             ..base_input
         })
         .is_err());

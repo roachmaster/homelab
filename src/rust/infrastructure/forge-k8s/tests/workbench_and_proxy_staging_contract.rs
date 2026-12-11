@@ -20,7 +20,7 @@ use std::{
     sync::Arc,
 };
 
-const CANONICAL_BASE_TAG: &str = "localhost/forge-base:rust-1.97.1-bookworm-v2";
+const CANONICAL_BASE_TAG: &str = "localhost/forge-base:latest";
 
 fn repo_root() -> PathBuf {
     let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
@@ -254,6 +254,12 @@ fn helm_renders_workbenches_proxy_tool_staging_and_admission_policies() {
         set_values: BTreeMap::new(),
         set_string_values: BTreeMap::new(),
     };
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [("image".into(), "localhost/forge-base:latest".into())].into(),
+            ..base_codex_wb.clone()
+        })
+        .is_ok());
     for (bad_input, needle) in [
         (
             HelmTemplateInput {
@@ -271,10 +277,22 @@ fn helm_renders_workbenches_proxy_tool_staging_and_admission_policies() {
         ),
         (
             HelmTemplateInput {
-                set_string_values: [("image".into(), "localhost/forge-base:latest".into())].into(),
+                set_string_values: [("image".into(), "docker.io/library/rust:latest".into())]
+                    .into(),
                 ..base_codex_wb.clone()
             },
-            "never :latest",
+            "without a digest",
+        ),
+        (
+            HelmTemplateInput {
+                set_string_values: [(
+                    "image".into(),
+                    format!("localhost/forge-base:latest@sha256:{}", "c".repeat(64)),
+                )]
+                .into(),
+                ..base_codex_wb.clone()
+            },
+            "without a digest",
         ),
         (
             HelmTemplateInput {
