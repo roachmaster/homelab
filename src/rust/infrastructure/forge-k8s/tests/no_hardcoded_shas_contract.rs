@@ -78,6 +78,7 @@ fn mission_control_environment_overlays_contain_zero_hardcoded_shas_and_zero_lat
         "charts/forge-hello/values.yaml",
         "charts/forge-agent-workbench/values.yaml",
         "charts/forge-pod-gc/values.yaml",
+        "charts/forge-host-firewall/values.yaml",
         "charts/forge-rc-smoke/values.yaml",
         "charts/forge-rc-sql-smoke/values.yaml",
         "charts/forge-runtime/values.yaml",
@@ -192,6 +193,12 @@ fn helm_renders_tag_only_mission_control_releases_without_hardcoded_shas() {
             "cicd",
             "forge-pod-gc",
             vec![env_dir.join("forge-pod-gc.yaml")],
+        ),
+        (
+            "forge-host-firewall",
+            "mission-control",
+            "forge-host-firewall",
+            vec![env_dir.join("forge-host-firewall.yaml")],
         ),
         (
             "postgres-manager",
