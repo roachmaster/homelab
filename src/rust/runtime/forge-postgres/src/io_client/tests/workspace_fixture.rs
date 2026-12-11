@@ -25,6 +25,7 @@ pub struct WorkspaceDatabase {
     orders: Mutex<BTreeMap<Uuid, Value>>,
     sequence: Mutex<Vec<Uuid>>,
     observations: Mutex<BTreeMap<Uuid, Value>>,
+    publish_receipts: Mutex<BTreeMap<Uuid, Value>>,
 }
 impl WorkspaceDatabase {
     /// Script the time-dependent replies of the disposable PostgreSQL observation boundary.
@@ -80,11 +81,13 @@ impl TransactionClient for WorkspaceDatabase {
             sequence: self.sequence.lock().unwrap().clone(),
             orders: self.orders.lock().unwrap().clone(),
             observations: self.observations.lock().unwrap().clone(),
+            publish_receipts: self.publish_receipts.lock().unwrap().clone(),
         };
         body(&mut Tx::new(&mut transaction))?;
         *saved = transaction.saved;
         *self.orders.lock().unwrap() = transaction.orders;
         *self.sequence.lock().unwrap() = transaction.sequence;
+        *self.publish_receipts.lock().unwrap() = transaction.publish_receipts;
         Ok(())
     }
 }
@@ -97,6 +100,7 @@ struct Row {
     sequence: Vec<Uuid>,
     orders: std::collections::BTreeMap<Uuid, Value>,
     observations: BTreeMap<Uuid, Value>,
+    publish_receipts: BTreeMap<Uuid, Value>,
 }
 
 fn arg<T: FromSqlOwned>(request: &Statement<'_>, index: usize, kind: Type) -> T {
@@ -143,6 +147,66 @@ impl StatementClient for Row {
         );
         match (request.sql, request.kind) {
             (
+                "SELECT forge_agent.record_verified_publish_receipt($1,$2,$3,$4,$5,$6)",
+                StatementKind::OptionalRow,
+            ) => {
+                let source_lease = arg::<Uuid>(&request, 3, Type::UUID);
+                let digest = arg::<String>(&request, 4, Type::TEXT);
+                let verified_by = arg::<String>(&request, 5, Type::TEXT);
+                let Some(checkout) = self
+                    .observations
+                    .get(&source_lease)
+                    .and_then(|o| o.get("verification_input"))
+                    .cloned()
+                else {
+                    return Err(AdapterError::Protocol(
+                        "missing bundle-ready workspace verification input".into(),
+                    ));
+                };
+                if let Some((id, existing)) = self
+                    .publish_receipts
+                    .iter()
+                    .find(|(_, r)| r["source_lease"] == source_lease.to_string())
+                {
+                    if existing["verification_digest"] != digest || existing["checkout"] != checkout
+                    {
+                        return Err(AdapterError::Protocol(
+                            "verified publish receipt already exists with different digest or checkout"
+                                .into(),
+                        ));
+                    }
+                    return Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
+                        vec![FixtureColumn::new(
+                            "record_verified_publish_receipt",
+                            Type::UUID,
+                            id,
+                        )],
+                    ))));
+                }
+                let receipt_id = Uuid::new_v4();
+                self.publish_receipts.insert(
+                    receipt_id,
+                    serde_json::json!({
+                        "receipt_id": receipt_id,
+                        "owner_id": assignment.scope.owner,
+                        "project_alias": assignment.scope.project,
+                        "agent": assignment.scope.agent,
+                        "source_lease": source_lease,
+                        "verification_digest": digest,
+                        "target_ref": format!("refs/heads/{}", assignment.branch),
+                        "checkout": checkout,
+                        "verified_by": verified_by,
+                    }),
+                );
+                Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
+                    vec![FixtureColumn::new(
+                        "record_verified_publish_receipt",
+                        Type::UUID,
+                        &receipt_id,
+                    )],
+                ))))
+            }
+            (
                 "SELECT forge_agent.admit_workspace_job($1,$2,$3,$4,$5,$6,$7)",
                 StatementKind::OptionalRow,
             ) => {
@@ -155,8 +219,37 @@ impl StatementClient for Row {
                 assert_eq!(writer["holder"], holder.to_string());
                 assert_eq!(writer["lease"], lease.to_string());
                 assert_eq!(writer["target"]["revision"], main);
-                let intent = serde_json::json!({"kind":kind,"assignment":state["assignment"],"main":main,"lease":lease,
-                    "repair":if kind=="Repair" {state["repair"].clone()} else {Value::Null}});
+                let intent = if kind == "Publish" {
+                    let receipt_id: Uuid = writer["verification_receipt_id"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(|| {
+                            AdapterError::Protocol("missing verified publication receipt".into())
+                        })?;
+                    let receipt = self.publish_receipts.get(&receipt_id).ok_or_else(|| {
+                        AdapterError::Protocol("missing verified publication receipt".into())
+                    })?;
+                    if receipt["checkout"]["attempt"]["main_revision"] != main {
+                        return Err(AdapterError::Protocol(
+                            "missing verified publication receipt".into(),
+                        ));
+                    }
+                    serde_json::json!({
+                        "kind": "Publish",
+                        "assignment": state["assignment"],
+                        "main": main,
+                        "lease": lease,
+                        "repair": Value::Null,
+                        "publish": {
+                            "receipt_id": receipt_id,
+                            "target_ref": receipt["target_ref"],
+                            "verification_digest": receipt["verification_digest"],
+                        }
+                    })
+                } else {
+                    serde_json::json!({"kind":kind,"assignment":state["assignment"],"main":main,"lease":lease,
+                        "repair":if kind=="Repair" {state["repair"].clone()} else {Value::Null}})
+                };
                 if !self.orders.contains_key(&lease) {
                     self.sequence.push(lease);
                 }

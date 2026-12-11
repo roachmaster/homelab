@@ -1,11 +1,11 @@
 //! Select the workspace ledger's owner-scoped transaction provider.
 
-use crate::dao::workspace_jobs::{RepairOrders, SyncOrders, WorkspaceOrders};
+use crate::dao::workspace_jobs::{PublishOrders, RepairOrders, SyncOrders, WorkspaceOrders};
 use crate::dao::workspace_sync::PgWorkspaceStore;
 use crate::io_client::TransactionClient;
 use crate::PgConfig;
 use forge_core::{bootstrap::PreparedGroup, provider::Factory};
-use forge_work::worker::workspace_sync::Assignment;
+use forge_work::worker::workspace_sync::{Assignment, WorkspacePublishHandoffTask};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -98,6 +98,42 @@ pub fn create_workspace_proxy<J: Clone, R: Clone>(
     Ok((store, proxy))
 }
 
+/// Compose the workspace actor with `Sync`, `Repair`, and `Publish` order clients.
+pub fn create_workspace_proxy_with_publish<J: Clone, R: Clone, P: Clone>(
+    store: PreparedGroup<WorkspaceStoreFactory>,
+    assignment: Assignment,
+    sync: J,
+    repair: R,
+    publish: P,
+) -> Result<
+    (
+        PgWorkspaceStore,
+        forge_work::worker::workspace_sync::Proxy<PgWorkspaceStore, J, R, P>,
+    ),
+    String,
+> {
+    let proxy = forge_work::worker::boot::register_workspace_proxy_with_publish(
+        assignment.clone(),
+        sync,
+        repair,
+        publish,
+    )?;
+    let frozen = forge_core::bootstrap::Registry::new()
+        .register(store)
+        .map_err(|error| error.to_string())?
+        .register(proxy)
+        .map_err(|error| error.to_string())?
+        .freeze()
+        .map_err(|error| error.to_string())?;
+    let (((), store), proxy) = frozen.into_factories();
+    if store.assignment != assignment {
+        return Err("workspace proxy and database assignment differ".into());
+    }
+    let store = store.create().unwrap();
+    let proxy = proxy.bind(store.clone()).create().unwrap();
+    Ok((store, proxy))
+}
+
 /// The installed proxy and restart path use the same registry and Job admission
 /// client. Only the trusted Job controller can record stop and publication evidence.
 pub fn installed_workspace_proxy(
@@ -130,11 +166,50 @@ pub fn installed_workspace_proxy_with(
 > {
     let store = register_workspace_store_with(assignment.clone(), holder, transactions.clone())?;
     let orders = WorkspaceOrders::new(transactions, assignment.clone(), holder);
-    create_workspace_proxy(
+    create_workspace_proxy_with_publish(
         store,
         assignment,
         SyncOrders(orders.clone()),
-        RepairOrders(orders),
+        RepairOrders(orders.clone()),
+        PublishOrders(orders),
     )
     .map(|(_, proxy)| proxy)
+}
+
+/// Compose the installed verification-completion -> Publish-order handoff task
+/// through the same startup registry. Records authoritative receipts via M0088
+/// `forge_agent.record_verified_publish_receipt`, promotes the fenced writer
+/// lease to `Publish`, and admits the `Publish` order through `PublishOrders`.
+pub fn installed_workspace_publish_handoff(
+    config: PgConfig,
+    assignment: Assignment,
+    holder: Uuid,
+) -> Result<WorkspacePublishHandoffTask<PgWorkspaceStore, PublishOrders>, String> {
+    validate_workspace_config(&config, &assignment)?;
+    installed_workspace_publish_handoff_with(assignment, holder, super::native_transactions(config))
+}
+
+pub fn installed_workspace_publish_handoff_with(
+    assignment: Assignment,
+    holder: Uuid,
+    transactions: Arc<dyn TransactionClient>,
+) -> Result<WorkspacePublishHandoffTask<PgWorkspaceStore, PublishOrders>, String> {
+    let store_group =
+        register_workspace_store_with(assignment.clone(), holder, transactions.clone())?;
+    let orders = PgWorkspaceStore::new(transactions, assignment.clone(), holder).publish_orders();
+    let handoff_group =
+        forge_work::worker::boot::register_workspace_publish_handoff(assignment.clone(), orders)?;
+    let frozen = forge_core::bootstrap::Registry::new()
+        .register(store_group)
+        .map_err(|error| error.to_string())?
+        .register(handoff_group)
+        .map_err(|error| error.to_string())?
+        .freeze()
+        .map_err(|error| error.to_string())?;
+    let (((), store_factory), handoff_recipe) = frozen.into_factories();
+    if store_factory.assignment != assignment {
+        return Err("workspace publish handoff and database assignment differ".into());
+    }
+    let store = store_factory.create().unwrap();
+    handoff_recipe.bind(store).create()
 }

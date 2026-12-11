@@ -4,8 +4,9 @@ use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
 use crate::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work::worker::workspace_sync::{
-    Assignment, PublishLease, RepairDisposition, RepairLease, RepairStop, RepairStore,
-    SyncStoreRequest, SyncStoreResponse, Target, WorkspaceLedger,
+    Assignment, PublishDisposition, PublishLease, PublishStop, PublishStore, RepairDisposition,
+    RepairLease, RepairStop, RepairStore, SyncStoreRequest, SyncStoreResponse, Target,
+    WorkspaceLedger,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -84,6 +85,43 @@ impl PgWorkspaceStore {
     ) -> Result<Option<PublishLease>, String> {
         self.update(true, |state| {
             Ok(state.acquire_publish(self.holder, Uuid::new_v4(), target, verification_receipt_id))
+        })
+    }
+
+    pub fn promote_verified_publish(
+        &self,
+        source_lease: Uuid,
+        verification_receipt_id: Uuid,
+    ) -> Result<PublishLease, String> {
+        self.update(false, |state| {
+            state
+                .promote_verified_publish(
+                    self.holder,
+                    source_lease,
+                    Uuid::new_v4(),
+                    verification_receipt_id,
+                )
+                .map_err(protocol)
+        })
+    }
+
+    pub fn active_publish(&self) -> Result<Option<PublishLease>, String> {
+        self.update(true, |state| Ok(state.active_publish(self.holder)))
+    }
+
+    pub fn finish_publish(&self, lease: &PublishLease) -> Result<bool, String> {
+        self.update(false, |state| {
+            Ok(state.finish_publish(self.holder, lease.lease, &lease.main_revision))
+        })
+    }
+
+    pub fn fail_publish(
+        &self,
+        lease: &PublishLease,
+        stop: PublishStop,
+    ) -> Result<PublishDisposition, String> {
+        self.update(false, |state| {
+            Ok(state.fail_publish(self.holder, lease.lease, stop))
         })
     }
 
@@ -209,5 +247,61 @@ impl RepairStore for PgWorkspaceStore {
         self.update(false, |state| {
             Ok(state.finish_repair(self.holder, &lease, &main))
         })
+    }
+
+    fn active_publish(&self) -> Result<Option<PublishLease>, String> {
+        PgWorkspaceStore::active_publish(self)
+    }
+
+    fn finish_publish(&self, lease: &PublishLease) -> Result<bool, String> {
+        PgWorkspaceStore::finish_publish(self, lease)
+    }
+
+    fn fail_publish(
+        &self,
+        lease: &PublishLease,
+        stop: PublishStop,
+    ) -> Result<PublishDisposition, String> {
+        PgWorkspaceStore::fail_publish(self, lease, stop)
+    }
+}
+
+impl PublishStore for PgWorkspaceStore {
+    fn record_verified_publish_receipt(
+        &self,
+        source_lease: Uuid,
+        verification_digest: &str,
+        verified_by: &str,
+    ) -> Result<Uuid, String> {
+        PgWorkspaceStore::record_verified_publish_receipt(
+            self,
+            source_lease,
+            verification_digest,
+            verified_by,
+        )
+    }
+
+    fn promote_verified_publish(
+        &self,
+        source_lease: Uuid,
+        verification_receipt_id: Uuid,
+    ) -> Result<PublishLease, String> {
+        PgWorkspaceStore::promote_verified_publish(self, source_lease, verification_receipt_id)
+    }
+
+    fn active_publish(&self) -> Result<Option<PublishLease>, String> {
+        PgWorkspaceStore::active_publish(self)
+    }
+
+    fn finish_publish(&self, lease: &PublishLease) -> Result<bool, String> {
+        PgWorkspaceStore::finish_publish(self, lease)
+    }
+
+    fn fail_publish(
+        &self,
+        lease: &PublishLease,
+        stop: PublishStop,
+    ) -> Result<PublishDisposition, String> {
+        PgWorkspaceStore::fail_publish(self, lease, stop)
     }
 }

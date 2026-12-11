@@ -30,8 +30,9 @@ use forge_work::{
         VisibilityBoundary,
     },
     worker::workspace_sync::{
-        Assignment, CheckoutError, CheckoutReceipt, PublishGrant, SyncAttempt, SyncScope,
-        WorkspaceCheckout, WorkspaceJobOrder, WorkspaceWriterTask, WriterMessage,
+        Assignment, CheckoutError, CheckoutReceipt, PublishAuthorityQuery, PublishGrant,
+        SyncAttempt, SyncScope, VerifiedPublishReceipt, WorkspaceCheckout, WorkspaceJobOrder,
+        WorkspaceWriterTask, WriterMessage,
     },
 };
 use serde_json::json;
@@ -387,6 +388,31 @@ struct World {
     hmac_secret: Vec<u8>,
 }
 
+struct MemoryPublishAuthority {
+    verified: VerifiedPublishReceipt,
+}
+
+impl IoClient for MemoryPublishAuthority {
+    type Request = PublishAuthorityQuery;
+    type Response = Option<VerifiedPublishReceipt>;
+    type Error = String;
+
+    fn execute(
+        &self,
+        request: PublishAuthorityQuery,
+    ) -> Result<Option<VerifiedPublishReceipt>, String> {
+        if request.receipt_id == self.verified.receipt_id
+            && request.lease == self.verified.lease
+            && request.scope == self.verified.receipt.attempt.scope
+            && request.main_revision == self.verified.receipt.attempt.main_revision
+        {
+            Ok(Some(self.verified.clone()))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
 fn steps() -> Steps<World> {
     Steps::<World>::new()
         .given(
@@ -406,6 +432,7 @@ fn steps() -> Steps<World> {
             let lease = Uuid::new_v4();
             let job = Uuid::new_v4();
             let pod = Uuid::new_v4();
+            let receipt_id = Uuid::new_v4();
             let digest = "a".repeat(64);
             let order_json = json!({
                 "stopped_predecessor": {
@@ -422,7 +449,7 @@ fn steps() -> Steps<World> {
                 "kind": "Publish",
                 "main": bare.main_oid,
                 "publish": PublishGrant {
-                    receipt: receipt.clone(),
+                    receipt_id,
                     target_ref: "refs/heads/feature/agy".into(),
                     verification_digest: digest.clone(),
                 },
@@ -435,6 +462,16 @@ fn steps() -> Steps<World> {
                 &job.to_string(),
                 &pod.to_string(),
             )?;
+            let authority = MemoryPublishAuthority {
+                verified: VerifiedPublishReceipt {
+                    receipt_id,
+                    lease,
+                    source_lease: bare.prep_lease,
+                    target_ref: "refs/heads/feature/agy".into(),
+                    verification_digest: digest,
+                    receipt,
+                },
+            };
             let git = real_git();
             let fs = real_fs();
             let outcome = WorkspaceWriterTask {
@@ -445,7 +482,7 @@ fn steps() -> Steps<World> {
                 remote: bare.remote.to_str().unwrap(),
                 action: "publish",
             }
-            .run(order)?;
+            .run_with_publish_authority(order, &authority)?;
             if let WriterMessage::Published {
                 ref ref_name,
                 ref before_oid,

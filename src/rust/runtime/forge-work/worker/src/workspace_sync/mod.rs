@@ -4,10 +4,15 @@ mod coordinator;
 mod git_checkout;
 mod ledger;
 mod port;
+mod publish_handoff;
 mod runtime;
 mod termination;
 mod verification_input;
 mod writer_fence;
+pub use publish_handoff::{
+    BundleVerificationCompletion, DisabledPublishOrders, PublishDisposition, PublishHandoffOutcome,
+    PublishOrderObservation, PublishStop, PublishStore, WorkspacePublishHandoffTask,
+};
 pub use verification_input::VerificationBundle;
 mod writer_files;
 pub use writer_files::{persist_writer_attachment, read_writer_attachment};
