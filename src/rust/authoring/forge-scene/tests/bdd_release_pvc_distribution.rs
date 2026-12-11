@@ -338,3 +338,7 @@ fn global_pvc_distribution_and_edge_contracts_hold_across_independent_consumers(
 #[cfg(unix)]
 #[path = "release_pvc_publisher/pvc.rs"]
 mod pvc_publisher;
+
+#[cfg(unix)]
+#[path = "release_pvc_stager/stager.rs"]
+mod pvc_stager;
