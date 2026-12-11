@@ -392,7 +392,11 @@ fn guardian_streams_use_declared_subjects_and_bounded_file_storage() {
         ),
         (
             DEFECT_STREAM,
-            vec!["forge.defects.main.*", "forge.defects.rc.*"],
+            vec![
+                "forge.defects.main.*",
+                "forge.defects.rc.*",
+                "forge.defects.release.*",
+            ],
         ),
     ] {
         let config = driver.get_stream_info(name).unwrap().config;
