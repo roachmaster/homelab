@@ -25,6 +25,7 @@ Every file in this section:
 - [forge-ide-ui.md](forge-ide-ui.md)
 - [forge-ide-ui.pdf](forge-ide-ui.pdf)
 - [forge-portal-landing.md](forge-portal-landing.md)
+- [forge-release-pvc-and-orchestrator.md](forge-release-pvc-and-orchestrator.md)
 - [forge-task-event-envelope.md](forge-task-event-envelope.md)
 - [forge-worker-ownership.md](forge-worker-ownership.md)
 - [muse-intake-rejected.md](muse-intake-rejected.md)
