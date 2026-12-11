@@ -55,7 +55,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=83 AND name='fsm_event_kernel'), \
                     bool_or(version=84 AND name='fsm_kernel_outbox_boundary_rls'), \
                     bool_or(version=85 AND name='fsm_kernel_artifact_boundary_rls'), \
-                    bool_or(version=86 AND name='fsm_kernel_sub_events_artifact_entitlement') \, \
+                    bool_or(version=86 AND name='fsm_kernel_sub_events_artifact_entitlement'), \
                     bool_or(version=87 AND name='branch_guardian_and_defects') \
              FROM forge_agent.schema_migrations",
                 &[],
