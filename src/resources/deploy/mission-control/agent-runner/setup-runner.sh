@@ -39,16 +39,40 @@ if [[ $mode == --check ]]; then
 fi
 secrets=/etc/homelab-forge/agent-runner
 install -d -m 0700 -o root -g root "$secrets"
-if [[ ! -e "$secrets/token" ]]; then
-    temporary=$(mktemp "$secrets/.token.XXXXXXXX")
-    trap 'rm -f -- "$temporary"' EXIT
-    openssl rand -hex 32 > "$temporary"
-    # Concurrent provisioners may only install the first token.
-    ln -- "$temporary" "$secrets/token" || [[ -s "$secrets/token" ]]
-    rm -f -- "$temporary"
-    trap - EXIT
+ensure_disjoint_token() {
+    local target="$1"
+    local peer="${2:-}"
+    if [[ ! -e "$target" ]]; then
+        local temporary
+        temporary=$(mktemp "$secrets/.token.XXXXXXXX")
+        trap 'rm -f -- "$temporary"' RETURN
+        openssl rand -hex 32 > "$temporary"
+        if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$temporary" "$peer"; then
+            openssl rand -hex 32 > "$temporary"
+        fi
+        # Concurrent provisioners may only install the first token.
+        ln -- "$temporary" "$target" || [[ -s "$target" ]]
+        rm -f -- "$temporary"
+        trap - RETURN
+    fi
+    [[ ! -L "$target" && -s "$target" ]] || die "Invalid credential $target."
+    if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$target" "$peer"; then
+        die "Credential $target must be disjoint from $peer."
+    fi
+}
+
+ensure_disjoint_token "$secrets/token"
+ensure_disjoint_token "$secrets/drive-packet.token" "$secrets/token"
+
+runner_cfg_dir=/etc/homelab-forge/agent-runner-config
+install -d -m 0750 -o root -g forge_agent "$runner_cfg_dir"
+if [[ ! -f "$runner_cfg_dir/work.json" && -f /etc/homelab-forge/coding-worker/work.json ]]; then
+    install -m 0640 -o root -g forge_agent /etc/homelab-forge/coding-worker/work.json "$runner_cfg_dir/work.json"
 fi
-[[ ! -L "$secrets/token" && -s "$secrets/token" ]] || die 'Invalid runner token.'
+if [[ ! -e "$secrets/runner.env" && -f "$runner_cfg_dir/work.json" ]]; then
+    printf 'FORGE_RUNNER_WORK_CONFIG=%s\n' "$runner_cfg_dir/work.json" > "$secrets/runner.env"
+    chmod 0600 "$secrets/runner.env"
+fi
 install -m 0644 -o root -g root "$directory/forge-agent-runner-dispatch.service" "/etc/systemd/system/$unit"
 systemctl daemon-reload
 start=$(systemctl show -p ExecStart --value "$unit")

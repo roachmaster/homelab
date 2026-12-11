@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS 15+ / macOS 26+ (Apple TN3179 Local Network Privacy) SSH loopback tunnel LaunchDaemon.
+  Runs in the `system` domain as UID 0 (no `UserName` drop) so macOS permits outbound LAN SSH
+  socket egress without `EHOSTUNREACH`, forwarding local loopback ports (`127.0.0.1:18083` and
+  `127.0.0.1:14222`) privately to Mission Control (`forge-runner` + `forge-jetstream` ClusterIP)
+  with zero ports exposed on the LAN.
+
+  Rendered and installed by `tools/macos/install-forge-mac-drive-worker` into
+  `/Library/LaunchDaemons/com.forgelab.forge-mac-drive-tunnel.plist` (`root:wheel`, `0644`).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.forgelab.forge-mac-drive-tunnel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/ssh</string>
+    <string>-NT</string>
+    <string>-F</string>
+    <string>__FORGE_ROOT_SSH_CONF__</string>
+    <string>__FORGE_SSH_HOST_ALIAS__</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/var/tmp</string>
+  <key>KeepAlive</key>
+  <true/>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>5</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__FORGE_STATE_DIR__/tunnel-stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>__FORGE_STATE_DIR__/tunnel-stderr.log</string>
+</dict>
+</plist>

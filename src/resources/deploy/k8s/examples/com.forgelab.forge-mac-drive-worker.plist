@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS 15+ / macOS 26+ LaunchDaemon template for `forge-mac-drive-worker`.
+  Runs under `UserName` (`__FORGE_MAC_USER__`, operator UID) while dialing strictly loopback
+  endpoints (`127.0.0.1:18083` and `127.0.0.1:14222`) provided by `com.forgelab.forge-mac-drive-tunnel`.
+  Running as the console/operator UID preserves native access to Google Drive FileProvider mounts,
+  matches `/Volumes/ForgeSSD` (`Owners: Disabled`) file ownership under `GIT_CONFIG_NOSYSTEM=1`,
+  and avoids TN3179 LAN socket drops because all network I/O stays on `127.0.0.1`.
+
+  Rendered and installed by `tools/macos/install-forge-mac-drive-worker` into
+  `/Library/LaunchDaemons/com.forgelab.forge-mac-drive-worker.plist` (`root:wheel`, `0644`).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.forgelab.forge-mac-drive-worker</string>
+  <key>UserName</key>
+  <string>__FORGE_MAC_USER__</string>
+  <key>GroupName</key>
+  <string>__FORGE_MAC_GROUP__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/forge-mac-drive-worker</string>
+    <string>--config</string>
+    <string>__FORGE_CONFIG_PATH__</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/var/tmp</string>
+  <key>KeepAlive</key>
+  <dict>
+    <key>PathState</key>
+    <dict>
+      <key>__FORGE_DRIVE_MOUNT_ROOT__</key>
+      <true/>
+    </dict>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>__FORGE_STATE_DIR__/worker-stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>__FORGE_STATE_DIR__/worker-stderr.log</string>
+</dict>
+</plist>

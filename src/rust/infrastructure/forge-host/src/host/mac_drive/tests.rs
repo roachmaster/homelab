@@ -386,3 +386,51 @@ fn mac_worker_consumes_jetstream_claims_and_settles_over_http_and_emits_workspac
     let _ = server_thread.join();
     let _ = std::fs::remove_dir_all(&cred_dir);
 }
+
+#[test]
+fn checked_in_mac_drive_iac_templates_validate_and_enforce_loopback_tunnel_boundary() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .canonicalize()
+        .expect("canonicalize repository root");
+    let examples = repo_root.join("src/resources/deploy/k8s/examples");
+
+    let cfg_bytes = std::fs::read(examples.join("mac-drive-worker.example.json"))
+        .expect("mac-drive-worker.example.json must exist");
+    let parsed = MacDriveWorkerConfig::from_json_bytes(&cfg_bytes)
+        .expect("mac-drive-worker.example.json must satisfy strict MacDriveWorkerConfig schema");
+    assert_eq!(parsed.dispatch_url, "http://127.0.0.1:18083/forge/v1/dispatch");
+    assert_eq!(parsed.jetstream_url, "nats://127.0.0.1:14222");
+
+    let ssh_conf = std::fs::read_to_string(examples.join("mac-drive-ssh.example.conf"))
+        .expect("mac-drive-ssh.example.conf must exist");
+    assert!(ssh_conf.contains("198.51.100.10"));
+    assert!(ssh_conf.contains("ExitOnForwardFailure yes"));
+    assert!(ssh_conf.contains("LocalForward 127.0.0.1:18083 127.0.0.1:18083"));
+    assert!(ssh_conf.contains("LocalForward 127.0.0.1:14222 "));
+    assert!(!ssh_conf.contains("192.168."));
+
+    let tunnel_plist =
+        std::fs::read_to_string(examples.join("com.forgelab.forge-mac-drive-tunnel.plist"))
+            .expect("tunnel LaunchDaemon plist must exist");
+    assert!(tunnel_plist.contains("<string>com.forgelab.forge-mac-drive-tunnel</string>"));
+    assert!(
+        !tunnel_plist.contains("<key>UserName</key>"),
+        "UID 0 tunnel daemon must not drop privileges so macOS TN3179 permits LAN SSH egress"
+    );
+    assert!(tunnel_plist.contains("__FORGE_ROOT_SSH_CONF__"));
+
+    let worker_plist =
+        std::fs::read_to_string(examples.join("com.forgelab.forge-mac-drive-worker.plist"))
+            .expect("worker LaunchDaemon plist must exist");
+    assert!(worker_plist.contains("<string>com.forgelab.forge-mac-drive-worker</string>"));
+    assert!(worker_plist.contains("<key>UserName</key>"));
+    assert!(worker_plist.contains("__FORGE_MAC_USER__"));
+    assert!(worker_plist.contains("__FORGE_DRIVE_MOUNT_ROOT__"));
+
+    let installer = repo_root.join("tools/macos/install-forge-mac-drive-worker");
+    let installer_src =
+        std::fs::read_to_string(&installer).expect("install-forge-mac-drive-worker must exist");
+    assert!(installer_src.contains("--validate-config"));
+    assert!(!installer_src.contains("192.168."));
+}

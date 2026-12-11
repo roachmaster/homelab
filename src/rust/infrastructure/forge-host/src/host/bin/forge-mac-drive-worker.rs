@@ -1,4 +1,4 @@
-//! `forge-mac-drive-worker`: Mac mini pod host daemon pulling `mac-drive-ingest` notifications
+//! `forge-mac-drive-worker`: Mac mini host daemon pulling `mac-drive-ingest` notifications
 //! from NATS JetStream (`FORGE_TASKS`), executing verified Google Drive packet pipelines,
 //! pushing target git branches, and settling terminal state + `FORGE_WORKSPACES` return wakeups.
 
@@ -16,9 +16,15 @@ use std::time::Duration;
 
 const CONFIG_ENV: &str = "FORGE_MAC_DRIVE_WORKER_CONFIG";
 
-fn parse_config_arg() -> Result<PathBuf, String> {
+struct CliArgs {
+    config_path: PathBuf,
+    validate_only: bool,
+}
+
+fn parse_cli_args() -> Result<CliArgs, String> {
     let mut args = std::env::args_os().skip(1);
     let mut config_path = None;
+    let mut validate_only = false;
     while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--config") => {
@@ -28,24 +34,34 @@ fn parse_config_arg() -> Result<PathBuf, String> {
                 let val = args.next().ok_or("missing path after --config")?;
                 config_path = Some(PathBuf::from(val));
             }
-            _ => return Err("expected [--config PATH]".into()),
+            Some("--validate-config") => {
+                validate_only = true;
+            }
+            _ => return Err("expected [--validate-config] [--config PATH]".into()),
         }
     }
-    match config_path {
-        Some(path) => Ok(path),
+    let resolved = match config_path {
+        Some(path) => path,
         None => std::env::var_os(CONFIG_ENV)
             .map(PathBuf::from)
-            .ok_or_else(|| format!("pass --config PATH or set {CONFIG_ENV}")),
-    }
+            .ok_or_else(|| format!("pass --config PATH or set {CONFIG_ENV}"))?,
+    };
+    Ok(CliArgs {
+        config_path: resolved,
+        validate_only,
+    })
 }
 
 fn run() -> Result<(), String> {
-    let config_path = parse_config_arg()?;
-    let raw = std::fs::read(&config_path)
-        .map_err(|e| format!("cannot read config `{}`: {e}", config_path.display()))?;
+    let cli = parse_cli_args()?;
+    let raw = std::fs::read(&cli.config_path)
+        .map_err(|e| format!("cannot read config `{}`: {e}", cli.config_path.display()))?;
     let cfg = MacDriveWorkerConfig::from_json_bytes(&raw)?;
+    if cli.validate_only {
+        return Ok(());
+    }
 
-    // No root jail: the pod reads the Drive mount, the git mirror, and the
+    // No root jail: the daemon reads the Drive mount, the git mirror, and the
     // scratch worktree, which are three disjoint absolute trees.
     let fs_client = SystemFsClient::new(FsConfig::default());
     let executor = DrivePacketPodExecutor::new(
