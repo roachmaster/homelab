@@ -10,7 +10,8 @@ mod k3s;
 pub use helm::{CliHelmClient, HelmInstallMode, HelmRequest, HelmResponse};
 pub use http::{HttpProbeRequest, HttpProbeResponse, MemoryHttpProbeClient, TcpHttpProbeClient};
 pub use k3s::{
-    CliK3sClient, HostService, K3sRequest, K3sResponse, KubectlOutput, WorkloadLogTarget,
+    CliK3sClient, HostService, K3sRequest, K3sResponse, KubectlOutput, PostgresSchemaBudget,
+    WorkloadLogTarget,
 };
 
 /// Sleep abstraction so readiness polling uses real sleeps in production and no-op in tests.

@@ -346,6 +346,7 @@ $forge$;
                 database: "postgres".into(),
                 pod: format!("{}-0", declaration.service),
                 sql: sql.into_bytes(),
+                budget: crate::port::PostgresSchemaBudget::Mutate,
             },
             "reload the declared PostgreSQL TCP authentication rule",
         )?;

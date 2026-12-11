@@ -8,6 +8,9 @@ k3s:
   kubeconfig_mode: "600"
   data_dir: /mnt/data
   command_timeout_secs: 60
+  # Floor for post-commit verify phases. verify-schema is raised further
+  # by 4 seconds per inlined SQL file (224s at the 56-file catalogue).
+  schema_verify_timeout_secs: 180
   request_timeout_secs: 10
   max_readiness_attempts: 30
   readiness_poll_secs: 5

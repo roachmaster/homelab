@@ -54,6 +54,7 @@ fn target(database: &str, sql: &str, prefix: &str) -> K3sRequest {
         pod: "postgres16-0".into(),
         database: database.into(),
         sql: format!("{prefix}{sql}").into_bytes(),
+        budget: crate::port::PostgresSchemaBudget::Mutate,
     }
 }
 

@@ -120,6 +120,7 @@ pub(crate) fn fence_source(
                 "\\set QUIET 1\n\\pset format unaligned\n\\pset tuples_only on\n{INVENTORY}"
             )
             .into_bytes(),
+            budget: crate::port::PostgresSchemaBudget::Mutate,
         },
         "check K3s cutover inventory",
     )?;
@@ -166,6 +167,7 @@ pub(crate) fn migrate(
                 pod: TARGET_POD.into(),
                 database: database.into(),
                 sql: input,
+                budget: crate::port::PostgresSchemaBudget::Mutate,
             },
             operation,
         )

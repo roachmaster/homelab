@@ -21,7 +21,10 @@ impl IoClient for FixturePod<'_> {
     type Error = K8sError;
 
     fn execute(&self, req: K3sRequest) -> Result<K3sResponse, K8sError> {
-        let K3sRequest::PostgresSchema { database, pod, sql } = req else {
+        let K3sRequest::PostgresSchema {
+            database, pod, sql, ..
+        } = req
+        else {
             panic!("schema preflight requested an unexpected cluster operation");
         };
         assert!(matches!(database.as_str(), "postgres" | "forge_agent"));

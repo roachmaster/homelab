@@ -1,7 +1,7 @@
 //! Declarative ordering of the existing, versioned Mission Control SQL.
 
 use crate::error::K8sError;
-use crate::port::{K3sRequest, K3sResponse};
+use crate::port::{K3sRequest, K3sResponse, PostgresSchemaBudget};
 use forge_clients::fs::{FsOps, FsRequest, FsResponse};
 use forge_core::{io_client::IoClient, task::Task};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,14 @@ pub enum SchemaAction {
     Apply { pod: String },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SchemaOutcome {
+    Checked,
+    Rendered,
+    Applied,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaReport {
     pub postgres_major: u32,
@@ -38,12 +46,19 @@ pub struct SchemaReport {
     pub migrations: usize,
     pub held_migrations: Vec<String>,
     pub sql: Option<String>,
+    pub outcome: SchemaOutcome,
+    /// Catalogue head recorded after the migrate phase returns success.
+    /// Omitted from check and render reports. `default` keeps that JSON readable
+    /// back into this struct.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub committed_version: Option<u32>,
 }
 
 struct RenderedPhase {
     name: &'static str,
     database: &'static str,
     sql: String,
+    inlined_scripts: u32,
 }
 
 pub struct SchemaTask<K> {
@@ -87,6 +102,7 @@ where
             root,
             held: &held,
             migrations: BTreeSet::new(),
+            inlined_files: 0,
         };
         let mut phase_names = BTreeSet::new();
         let mut rendered = Vec::new();
@@ -104,6 +120,7 @@ where
                     phase.name
                 )));
             }
+            let inlined_before = renderer.inlined_files;
             let mut sql = format!(
                 "DO $forge_target$ BEGIN IF current_setting('server_version_num')::integer / 10000 <> {POSTGRES_MAJOR} THEN RAISE EXCEPTION 'schema pipeline requires PostgreSQL {POSTGRES_MAJOR}'; END IF; END $forge_target$;\n"
             );
@@ -151,6 +168,7 @@ where
                         name: "preflight",
                         database: phase.database,
                         sql: preflight,
+                        inlined_scripts: 0,
                     });
                 }
             }
@@ -161,6 +179,7 @@ where
                 name: phase.name,
                 database: phase.database,
                 sql,
+                inlined_scripts: renderer.inlined_files - inlined_before,
             });
         }
         let files: BTreeSet<_> = fs
@@ -175,6 +194,7 @@ where
             return Err(invalid(format!("migration inventory mismatch (undeclared: {missing:?}, missing files: {unknown:?})")));
         }
 
+        let catalogue_head = catalogue_head(&renderer.migrations)?;
         let mut report = SchemaReport {
             postgres_major: POSTGRES_MAJOR,
             phases: rendered.iter().map(|phase| phase.name.to_owned()).collect(),
@@ -184,10 +204,13 @@ where
                 .map(|name| (*name).to_owned())
                 .collect(),
             sql: None,
+            outcome: SchemaOutcome::Checked,
+            committed_version: None,
         };
         match action {
             SchemaAction::Check => {}
             SchemaAction::Render(name) => {
+                report.outcome = SchemaOutcome::Rendered;
                 let phase = rendered
                     .into_iter()
                     .find(|phase| phase.name == name)
@@ -196,20 +219,61 @@ where
             }
             SchemaAction::Apply { pod } => {
                 crate::validation::validate_dns_label("PostgreSQL pod", &pod)?;
+                let mut committed = None;
                 for phase in rendered {
-                    let response = self.client.execute(K3sRequest::PostgresSchema {
+                    let verify = phase.name.starts_with("verify");
+                    let budget = if verify {
+                        PostgresSchemaBudget::Verify {
+                            scripts: phase.inlined_scripts,
+                        }
+                    } else {
+                        PostgresSchemaBudget::Mutate
+                    };
+                    let response = match self.client.execute(K3sRequest::PostgresSchema {
                         database: phase.database.into(),
                         pod: pod.clone(),
                         sql: phase.sql.into_bytes(),
-                    })?;
+                        budget,
+                    }) {
+                        Ok(response) => response,
+                        Err(K8sError::Process(detail)) => {
+                            if let Some(version) = committed.filter(|_| verify) {
+                                return Err(K8sError::SchemaVerifyIncomplete {
+                                    committed_version: version,
+                                    phase: phase.name.to_owned(),
+                                    detail,
+                                });
+                            }
+                            return Err(K8sError::Process(format!(
+                                "schema phase {} failed before migrate commit; nothing committed; {detail}",
+                                phase.name
+                            )));
+                        }
+                        Err(err) => return Err(err),
+                    };
                     if response.exit_code != 0 {
+                        let command = if let Some(version) = committed.filter(|_| verify) {
+                            format!(
+                                "schema phase {} after migrate committed version {version}",
+                                phase.name
+                            )
+                        } else {
+                            format!("schema phase {}", phase.name)
+                        };
                         return Err(K8sError::CommandFailed {
-                            command: format!("schema phase {}", phase.name),
+                            command,
                             exit_code: response.exit_code,
                             stderr: response.stderr,
                         });
                     }
+                    if phase.name == "migrate" {
+                        committed = Some(catalogue_head);
+                    }
                 }
+                report.outcome = SchemaOutcome::Applied;
+                report.committed_version = Some(committed.ok_or_else(|| {
+                    invalid("schema apply finished without a committed migrate phase")
+                })?);
             }
         }
         Ok(report)
@@ -221,6 +285,7 @@ struct Renderer<'a> {
     root: &'a Path,
     held: &'a BTreeSet<String>,
     migrations: BTreeSet<String>,
+    inlined_files: u32,
 }
 
 impl Renderer<'_> {
@@ -260,6 +325,7 @@ impl Renderer<'_> {
             }
         }
         let contents = read(self.fs, &source)?;
+        self.inlined_files = self.inlined_files.saturating_add(1);
         stack.push(path.to_path_buf());
         for line in contents.lines() {
             let trimmed = line.trim_start();
@@ -321,6 +387,27 @@ fn read(fs: &dyn FsOps, path: &Path) -> Result<String, K8sError> {
     }
     String::from_utf8(fs.read_bytes(path.to_path_buf())?)
         .map_err(|err| K8sError::Parse(format!("{}: {err}", path.display())))
+}
+
+fn catalogue_head(migrations: &BTreeSet<String>) -> Result<u32, K8sError> {
+    let mut head = None;
+    for name in migrations {
+        let version = migration_version(name)?;
+        head = Some(head.map_or(version, |current: u32| current.max(version)));
+    }
+    head.ok_or_else(|| invalid("schema catalogue contains no migrations"))
+}
+
+fn migration_version(name: &str) -> Result<u32, K8sError> {
+    let prefix = name.split('_').next().unwrap_or("");
+    if prefix.is_empty() || !prefix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(invalid(format!(
+            "migration {name} has no numeric version prefix"
+        )));
+    }
+    prefix
+        .parse()
+        .map_err(|_| invalid(format!("migration {name} has no numeric version prefix")))
 }
 
 fn invalid(message: impl Into<String>) -> K8sError {

@@ -26,6 +26,13 @@ pub struct K3sConfig {
     /// Bounded CLI execution timeout in seconds.
     #[serde(default = "default_command_timeout_secs")]
     pub command_timeout_secs: u64,
+    /// Floor, in seconds, for one post-commit schema verify phase.
+    ///
+    /// The budget actually applied is the greater of this floor and
+    /// `inlined_scripts * SCHEMA_VERIFY_SECS_PER_SCRIPT`, capped at 600.
+    /// Provision, preflight, and migrate keep [`Self::command_timeout_secs`].
+    #[serde(default = "default_schema_verify_timeout_secs")]
+    pub schema_verify_timeout_secs: u64,
     /// Per-attempt kubectl request timeout passed to `--request-timeout`.
     #[serde(default = "default_request_timeout_secs")]
     pub request_timeout_secs: u64,
@@ -91,6 +98,22 @@ fn default_command_timeout_secs() -> u64 {
     60
 }
 
+fn default_schema_verify_timeout_secs() -> u64 {
+    DEFAULT_SCHEMA_VERIFY_TIMEOUT_SECS
+}
+
+/// Floor for a post-commit verify phase.
+///
+/// The 2026-12-10 pod apply was still inside verify when the shared 60s
+/// subprocess budget fired at 60.019s. This floor is three times that
+/// measured lower bound. The catalogue-sized allowance below can raise a
+/// larger verify phase further.
+pub const DEFAULT_SCHEMA_VERIFY_TIMEOUT_SECS: u64 = 180;
+
+/// Per inlined verify script: the local upper bound of about 2s, doubled
+/// so the pod-side `kubectl exec` path that overran 60s has slack.
+pub const SCHEMA_VERIFY_SECS_PER_SCRIPT: u64 = 4;
+
 fn default_request_timeout_secs() -> u64 {
     10
 }
@@ -133,6 +156,7 @@ impl Default for K3sConfig {
             kubeconfig_mode: default_kubeconfig_mode(),
             data_dir: default_data_dir(),
             command_timeout_secs: default_command_timeout_secs(),
+            schema_verify_timeout_secs: default_schema_verify_timeout_secs(),
             request_timeout_secs: default_request_timeout_secs(),
             max_readiness_attempts: default_readiness_attempts(),
             readiness_poll_secs: default_readiness_poll_secs(),
@@ -173,6 +197,11 @@ impl K3sConfig {
                 "k3s.command_timeout_secs must be between 1 and 600".into(),
             ));
         }
+        if self.schema_verify_timeout_secs == 0 || self.schema_verify_timeout_secs > 600 {
+            return Err(K8sError::Config(
+                "k3s.schema_verify_timeout_secs must be between 1 and 600".into(),
+            ));
+        }
         if self.request_timeout_secs == 0 || self.request_timeout_secs > self.command_timeout_secs {
             return Err(K8sError::Config(
                 "k3s.request_timeout_secs must be between 1 and command_timeout_secs".into(),
@@ -196,6 +225,17 @@ impl K3sConfig {
                 .map_err(|e| K8sError::Config(e.to_string()))?;
         }
         Ok(())
+    }
+
+    /// Subprocess budget for one verify phase.
+    ///
+    /// `inlined_scripts` is the number of SQL files concatenated into that
+    /// phase. Small phases stay at the configured floor. A phase whose
+    /// inlined scripts exceed the floor, such as `verify-schema`, gets
+    /// `SCHEMA_VERIFY_SECS_PER_SCRIPT` seconds per file instead.
+    pub fn schema_verify_phase_timeout(&self, inlined_scripts: u64) -> u64 {
+        let scaled = inlined_scripts.saturating_mul(SCHEMA_VERIFY_SECS_PER_SCRIPT);
+        scaled.max(self.schema_verify_timeout_secs).clamp(1, 600)
     }
 }
 
