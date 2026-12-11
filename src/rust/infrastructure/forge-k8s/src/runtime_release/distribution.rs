@@ -1,6 +1,11 @@
 //! Global release PVC bundle distribution, durable `ReleaseReady` publication,
 //! independent multi-role consumer staging/activation/rollback, and K3s promotion gating.
 
+#[cfg(unix)]
+pub mod builder;
+#[cfg(unix)]
+pub mod pvc;
+
 use super::RuntimeRole;
 use crate::error::K8sError;
 use crate::mcp_release::invalid;
