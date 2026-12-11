@@ -87,12 +87,29 @@ pub struct Turn {
     pub healthy: Revision,
     /// The agent whose work is under evaluation. For a feature turn this is
     /// the branch author; for an rc turn it is the author recorded by the
-    /// main settlement that produced the candidate (`unclaimed` when the
-    /// ledger has no author for it).
+    /// main settlement that produced the candidate.
     pub author: String,
-    /// Release turns only: the settled rc candidate revision a qualifying
-    /// H_rc receipt exists for, supplied by the store at claim time.
-    pub qualified: Option<Revision>,
+    /// The originating feature branch (`refs/heads/feature/<agent>`),
+    /// resolved by the store at claim time. The branch_defects ledger
+    /// requires it (and a matching author_agent) for any defect row, so an
+    /// rc turn whose claim cannot attribute the candidate must not start:
+    /// there would be no persistable defect if verification failed.
+    pub source_branch: Option<String>,
+    /// Excise turns only: the healthy revision recorded on the defect row
+    /// the claim resolved (the ledger keys defects by culprit_oid). The
+    /// FSM binds the notice's tree to this record before trusting it.
+    pub defect_anchor: Option<Revision>,
+    /// Release turns only: the qualifying H_rc receipt, supplied by the
+    /// store at claim time.
+    pub qualified: Option<QualifyingReceipt>,
+}
+
+/// A settled rc promotion offered as evidence at a release claim: the
+/// producing rc turn's identity and the exact candidate it qualified.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QualifyingReceipt {
+    pub turn_id: uuid::Uuid,
+    pub candidate: Revision,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,6 +121,15 @@ pub struct Staged {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GitRequest {
+    /// Read-only staging inspection: resolves the owned ref's head and the
+    /// candidate without mutating any ref. The release tier uses this
+    /// because its receipt check must be able to refuse with the release
+    /// ref provably unchanged.
+    InspectRef {
+        config: BranchGuardianConfig,
+        event: BranchPublished,
+        healthy: Revision,
+    },
     FetchAndStage {
         config: BranchGuardianConfig,
         event: BranchPublished,
@@ -284,10 +310,10 @@ impl<'a> BranchGuardian<'a> {
         let author = match feature_author {
             Some(author) => author,
             None => {
-                if !matches!(
-                    turn.author.as_str(),
-                    "agy" | "codex" | "grok" | "muse" | "unclaimed"
-                ) {
+                if !matches!(turn.author.as_str(), "agy" | "codex" | "grok" | "muse")
+                    || turn.source_branch.as_deref()
+                        != Some(format!("refs/heads/feature/{}", turn.author).as_str())
+                {
                     return Err(GuardianError::Contract);
                 }
                 turn.author.clone()
@@ -337,7 +363,7 @@ impl<'a> BranchGuardian<'a> {
         else {
             return Err(GuardianError::Contract);
         };
-        let GitResponse::Staged(staged) = self.git.execute(GitRequest::FetchAndStage {
+        let GitResponse::Staged(staged) = self.git.execute(GitRequest::InspectRef {
             config: self.config,
             event: event.clone(),
             healthy: turn.healthy.clone(),
@@ -360,7 +386,7 @@ impl<'a> BranchGuardian<'a> {
             self.settle(turn, event, decision.clone(), Vec::new())?;
             return Ok(decision);
         };
-        if *qualified != staged.candidate {
+        if qualified.candidate != staged.candidate {
             let decision = Decision::Refused {
                 reason: RefusalReason::ReceiptMismatch,
             };
@@ -377,7 +403,7 @@ impl<'a> BranchGuardian<'a> {
         let payload = serde_json::to_vec(&serde_json::json!({
             "candidate_oid": observed.oid,
             "candidate_tree_sha": observed.tree,
-            "receipt_turn_id": turn.id.to_string(),
+            "receipt_turn_id": qualified.turn_id.to_string(),
         }))
         .map_err(|_| GuardianError::Contract)?;
         let decision = Decision::Promoted(observed);
@@ -427,6 +453,13 @@ impl<'a> BranchGuardian<'a> {
         else {
             return Err(GuardianError::Contract);
         };
+        let recorded_anchor = Revision {
+            oid: excise.rc_healthy_oid.clone(),
+            tree: excise.rc_healthy_tree_sha.clone(),
+        };
+        if turn.defect_anchor.as_ref() != Some(&recorded_anchor) {
+            return Err(GuardianError::Contract);
+        }
         let GitResponse::Staged(staged) = self.git.execute(GitRequest::FetchAndStage {
             config: self.config,
             event: event.clone(),
@@ -475,8 +508,11 @@ impl<'a> BranchGuardian<'a> {
         };
         let observed = self.observe(GitRequest::Promote {
             expected: staged.head,
-            candidate: restored,
+            candidate: restored.clone(),
         })?;
+        if observed != restored {
+            return Err(GuardianError::Contract);
+        }
         let wake = self.wake_notification(&turn)?;
         let decision = Decision::Excised { restored: observed };
         self.settle(turn, event, decision.clone(), vec![wake])?;
@@ -591,11 +627,21 @@ impl<'a> BranchGuardian<'a> {
                     return Err(GuardianError::Contract);
                 }
                 let defect_id = uuid::Uuid::new_v5(&turn.id, b"branch_defect");
+                let defect_source = match self.config {
+                    BranchGuardianConfig::Main => source.ref_name.clone(),
+                    BranchGuardianConfig::Rc => turn
+                        .source_branch
+                        .clone()
+                        .ok_or(GuardianError::Contract)?,
+                    BranchGuardianConfig::Release => {
+                        return Err(GuardianError::Unsupported)
+                    }
+                };
                 let payload = serde_json::to_vec(&serde_json::json!({
                     "defect_id": defect_id.to_string(),
                     "culprit_oid": source.after_oid,
                     "healthy_anchor_oid": turn.healthy.oid,
-                    "source_branch": source.ref_name,
+                    "source_branch": defect_source,
                     "repro_target": failure.repro_target,
                     "failure_artifact_sha256": failure.artifact_sha256,
                     "attempt_remaining": 3,

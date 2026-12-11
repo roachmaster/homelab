@@ -46,3 +46,29 @@ service itself. Until those land, no ref advances through the guardians;
 refs/heads/rc was seeded manually at main's tip.
 
 Verdict: PASS
+
+## Repair round (Codex review of PR #162: CHANGES_REQUIRED, 2026-12-11)
+
+All five findings fixed at the FSM boundary:
+- Rc defect source_branch: the claim now resolves the originating
+  feature branch (Turn.source_branch) and the rc turn refuses to start
+  when the claim cannot attribute the candidate to a ledger-valid
+  feature branch for a ledger-valid author — the branch_defects schema
+  (0087) admits no unattributed representation, so an unpersistable
+  defect is prevented by construction. The Rc fixture now decodes the
+  defect payload.
+- Excise anchor binding: the excise claim resolves the defect by
+  culprit_oid and returns its recorded healthy revision
+  (Turn.defect_anchor); the FSM refuses the turn before any git effect
+  when the notice tree does not match that record.
+- Excise observation: the promotion observation must now equal the
+  requested restored revision exactly.
+- Release read-only staging: the release tier inspects through the new
+  GitRequest::InspectRef (contractually read-only) instead of
+  FetchAndStage, so both refusal paths leave refs/heads/release
+  provably unchanged.
+- Receipt identity: Turn.qualified is now a QualifyingReceipt carrying
+  the producing rc turn id; forge.releases.ready names that turn, not
+  the release turn.
+Gate after repair: forge-work --lib 219/219 (two new refusal tests);
+guardian BDD suites (slice3, slice4, slice5) green; check-core-layers 0.

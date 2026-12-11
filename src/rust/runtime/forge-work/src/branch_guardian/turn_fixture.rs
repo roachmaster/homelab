@@ -46,6 +46,8 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
         id: uuid::Uuid::from_u128(1),
         healthy: healthy.clone(),
         author: "codex".to_owned(),
+        source_branch: Some("refs/heads/feature/codex".to_owned()),
+        defect_anchor: None,
         qualified: None,
     };
     let failure = GateFailure {

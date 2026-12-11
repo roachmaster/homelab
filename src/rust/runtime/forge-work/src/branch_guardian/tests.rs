@@ -129,9 +129,12 @@ fn branch_guardian_main_excises_a_tip_culprit() {
 
 #[test]
 fn branch_guardian_release_promotes_behind_a_qualifying_receipt() {
-    let qualified = Revision {
-        oid: "c".repeat(40),
-        tree: "2".repeat(40),
+    let qualified = QualifyingReceipt {
+        turn_id: uuid::Uuid::from_u128(7),
+        candidate: Revision {
+            oid: "c".repeat(40),
+            tree: "2".repeat(40),
+        },
     };
     let decision = super::tier_fixture::evaluate_release(Some(qualified));
     assert!(matches!(decision, Decision::Promoted(_)));
@@ -150,9 +153,12 @@ fn branch_guardian_release_refuses_without_a_receipt() {
 
 #[test]
 fn branch_guardian_release_refuses_a_mismatched_receipt() {
-    let other = Revision {
-        oid: "9".repeat(40),
-        tree: "9".repeat(40),
+    let other = QualifyingReceipt {
+        turn_id: uuid::Uuid::from_u128(7),
+        candidate: Revision {
+            oid: "9".repeat(40),
+            tree: "9".repeat(40),
+        },
     };
     let decision = super::tier_fixture::evaluate_release(Some(other));
     assert_eq!(
@@ -161,4 +167,16 @@ fn branch_guardian_release_refuses_a_mismatched_receipt() {
             reason: RefusalReason::ReceiptMismatch
         }
     );
+}
+
+#[test]
+fn branch_guardian_rc_refuses_an_unattributed_claim() {
+    let result = super::tier_fixture::evaluate_rc_unattributed();
+    assert_eq!(result, Err(GuardianError::Contract));
+}
+
+#[test]
+fn branch_guardian_excise_refuses_an_anchor_mismatch() {
+    let result = super::tier_fixture::evaluate_excise_anchor_mismatch();
+    assert_eq!(result, Err(GuardianError::Contract));
 }

@@ -33,6 +33,8 @@ pub(super) fn evaluate_rc(pass: bool) -> Decision {
         id: uuid::Uuid::from_u128(2),
         healthy: healthy.clone(),
         author: "codex".to_owned(),
+        source_branch: Some("refs/heads/feature/codex".to_owned()),
+        defect_anchor: None,
         qualified: None,
     };
     let effects = RefCell::new(Vec::new());
@@ -63,6 +65,12 @@ pub(super) fn evaluate_rc(pass: bool) -> Decision {
                 assert_eq!(notifications.len(), 2);
                 assert_eq!(notifications[0].stream, "FORGE_DEFECTS");
                 assert_eq!(notifications[0].subject, "forge.defects.rc.codex");
+                let defect: serde_json::Value =
+                    serde_json::from_slice(&notifications[0].payload).unwrap();
+                assert_eq!(defect["source_branch"], "refs/heads/feature/codex");
+                assert_eq!(defect["culprit_oid"], event.after_oid);
+                assert_eq!(defect["healthy_anchor_oid"], healthy.oid);
+                assert!(defect["defect_id"].as_str().is_some());
                 assert_eq!(notifications[1].stream, "FORGE_GUARDIANS");
                 assert_eq!(notifications[1].subject, "forge.guardian.main.excise");
                 let payload: serde_json::Value =
@@ -156,6 +164,8 @@ pub(super) fn evaluate_excise_tip() -> Decision {
         id: uuid::Uuid::from_u128(3),
         healthy: healthy.clone(),
         author: "codex".to_owned(),
+        source_branch: None,
+        defect_anchor: Some(healthy.clone()),
         qualified: None,
     };
     let effects = RefCell::new(Vec::new());
@@ -220,7 +230,7 @@ pub(super) fn evaluate_excise_tip() -> Decision {
 
 /// The release promoter advances refs/heads/release only behind a qualifying
 /// H_rc receipt for exactly the staged candidate.
-pub(super) fn evaluate_release(qualified: Option<Revision>) -> Decision {
+pub(super) fn evaluate_release(qualified: Option<QualifyingReceipt>) -> Decision {
     let event = BranchPublished {
         repository: "forge/homelab".into(),
         ref_name: "refs/heads/rc".into(),
@@ -229,11 +239,13 @@ pub(super) fn evaluate_release(qualified: Option<Revision>) -> Decision {
     };
     let anchor = revision('e', '5');
     let candidate = revision('c', '2');
-    let expect_promotion = qualified.as_ref() == Some(&candidate);
+    let expect_promotion = qualified.as_ref().map(|receipt| &receipt.candidate) == Some(&candidate);
     let turn = Turn {
         id: uuid::Uuid::from_u128(4),
         healthy: anchor.clone(),
         author: "unclaimed".to_owned(),
+        source_branch: None,
+        defect_anchor: None,
         qualified: qualified.clone(),
     };
     let effects = RefCell::new(Vec::new());
@@ -253,7 +265,10 @@ pub(super) fn evaluate_release(qualified: Option<Revision>) -> Decision {
                 let payload: serde_json::Value =
                     serde_json::from_slice(&notifications[0].payload).unwrap();
                 assert_eq!(payload["candidate_oid"], candidate.oid);
-                assert_eq!(payload["receipt_turn_id"], uuid::Uuid::from_u128(4).to_string());
+                assert_eq!(
+                    payload["receipt_turn_id"],
+                    uuid::Uuid::from_u128(7).to_string()
+                );
             } else {
                 let reason = if qualified.is_none() {
                     RefusalReason::NoQualifyingReceipt
@@ -268,9 +283,9 @@ pub(super) fn evaluate_release(qualified: Option<Revision>) -> Decision {
         }
     });
     let git = Double::new(|request| match request {
-        GitRequest::FetchAndStage { config, .. } => {
+        GitRequest::InspectRef { config, .. } => {
             assert_eq!(config, BranchGuardianConfig::Release);
-            effects.borrow_mut().push("stage");
+            effects.borrow_mut().push("inspect");
             Ok(GitResponse::Staged(Staged {
                 source_oid: "c".repeat(40),
                 head: anchor.clone(),
@@ -301,10 +316,90 @@ pub(super) fn evaluate_release(qualified: Option<Revision>) -> Decision {
     if expect_promotion {
         assert_eq!(
             *effects.borrow(),
-            ["claim", "stage", "promote", "settle"]
+            ["claim", "inspect", "promote", "settle"]
         );
     } else {
-        assert_eq!(*effects.borrow(), ["claim", "stage", "settle"]);
+        assert_eq!(*effects.borrow(), ["claim", "inspect", "settle"]);
     }
     decision
+}
+
+/// An rc claim that cannot attribute the candidate to a feature branch
+/// must fail before any git or suite effect: the ledger could not persist
+/// the defect if verification failed.
+pub(super) fn evaluate_rc_unattributed() -> Result<Decision, GuardianError> {
+    let event = BranchPublished {
+        repository: "forge/homelab".into(),
+        ref_name: "refs/heads/main".into(),
+        before_oid: "a".repeat(40),
+        after_oid: "b".repeat(40),
+    };
+    let turn = Turn {
+        id: uuid::Uuid::from_u128(5),
+        healthy: revision('a', '1'),
+        author: "codex".to_owned(),
+        source_branch: None,
+        defect_anchor: None,
+        qualified: None,
+    };
+    let store = Double::new(|request| match request {
+        StoreRequest::Claim { .. } => Ok(StoreResponse::Claimed(turn.clone())),
+        StoreRequest::Settle { .. } => panic!("an unattributed turn never settles"),
+    });
+    let git = Double::new(|request: GitRequest| -> Result<GitResponse, GuardianError> {
+        panic!("an unattributed turn has no git effects: {request:?}")
+    });
+    let suite = Double::new(|_: Verify| -> Result<Receipt, GuardianError> {
+        panic!("an unattributed turn runs no suite")
+    });
+    let guardian = BranchGuardian::new(
+        "forge/homelab",
+        "homelab",
+        BranchGuardianConfig::Rc,
+        &git,
+        &suite,
+        &store,
+    );
+    guardian.evaluate(event)
+}
+
+/// An excise notice whose tree does not match the defect's recorded
+/// healthy revision must fail before any git effect.
+pub(super) fn evaluate_excise_anchor_mismatch() -> Result<Decision, GuardianError> {
+    let healthy = revision('a', '1');
+    let culprit = revision('b', '2');
+    let excise = ExciseNotice {
+        defect_id: uuid::Uuid::from_u128(9),
+        culprit_oid: culprit.oid.clone(),
+        rc_healthy_oid: healthy.oid.clone(),
+        rc_healthy_tree_sha: healthy.tree.clone(),
+        author_agent: "codex".to_owned(),
+    };
+    let turn = Turn {
+        id: uuid::Uuid::from_u128(6),
+        healthy: healthy.clone(),
+        author: "codex".to_owned(),
+        source_branch: None,
+        defect_anchor: Some(revision('9', '9')),
+        qualified: None,
+    };
+    let store = Double::new(|request| match request {
+        StoreRequest::Claim { .. } => Ok(StoreResponse::Claimed(turn.clone())),
+        StoreRequest::Settle { .. } => panic!("a mismatched excise never settles"),
+    });
+    let git = Double::new(|request: GitRequest| -> Result<GitResponse, GuardianError> {
+        panic!("a mismatched excise has no git effects: {request:?}")
+    });
+    let suite = Double::new(|_: Verify| -> Result<Receipt, GuardianError> {
+        panic!("a mismatched excise runs no suite")
+    });
+    let guardian = BranchGuardian::new(
+        "forge/homelab",
+        "homelab",
+        BranchGuardianConfig::Main,
+        &git,
+        &suite,
+        &store,
+    );
+    guardian.evaluate_excise(excise)
 }
