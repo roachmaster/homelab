@@ -3,6 +3,7 @@ pub mod agent_handoff;
 pub mod artifact_identity;
 pub mod boot;
 pub mod branch_guardian;
+pub mod branch_publish;
 pub mod branch_scope;
 pub mod canonical;
 pub mod catalog;
