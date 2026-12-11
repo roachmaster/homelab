@@ -1,8 +1,8 @@
 [Unit]
 Description=Forge agent event runner
-Requires=postgresql@16-main.service
+Requires=k3s.service
 Wants=homelab-forge-chat-tunnel.service
-After=postgresql@16-main.service homelab-forge-chat-tunnel.service
+After=k3s.service homelab-forge-chat-tunnel.service
 
 [Service]
 User=forge_agent
