@@ -11,8 +11,6 @@ use std::{error::Error, fmt};
 #[derive(Debug)]
 pub enum RunError {
     Node(NodeError),
-    #[cfg(feature = "jenkins")]
-    Jenkins(forge_ci_common::Error),
     #[cfg(feature = "jobs")]
     Jobs(crate::jobs::JobError),
     #[cfg(feature = "disk")]
@@ -24,8 +22,6 @@ impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Node(e) => e.fmt(f),
-            #[cfg(feature = "jenkins")]
-            Self::Jenkins(e) => e.fmt(f),
             #[cfg(feature = "jobs")]
             Self::Jobs(e) => e.fmt(f),
             #[cfg(feature = "disk")]
@@ -41,8 +37,6 @@ impl Error for RunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Node(e) => Some(e),
-            #[cfg(feature = "jenkins")]
-            Self::Jenkins(e) => Some(e),
             #[cfg(feature = "jobs")]
             Self::Jobs(e) => Some(e),
             #[cfg(feature = "disk")]

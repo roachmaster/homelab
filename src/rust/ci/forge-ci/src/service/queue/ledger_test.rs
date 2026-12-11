@@ -85,7 +85,7 @@ fn fifo_queue_and_monotonic_run_numbers_survive_restart_without_reuse() {
 }
 
 #[test]
-fn compares_verdicts_in_shadow_mode_and_filters_history() {
+fn marks_completed_runs_and_filters_history_by_scope_and_status() {
     let fs = FsService::from_io(MemoryFsClient::new());
     let state_dir = PathBuf::from("/var/lib/forge-ci-service");
     let mut ledger = DurableLedger::load_or_init(&fs, &state_dir).unwrap();
@@ -100,7 +100,7 @@ fn compares_verdicts_in_shadow_mode_and_filters_history() {
         )
         .unwrap();
     ledger.dequeue_next(&fs, 110).unwrap();
-    ledger
+    let finished = ledger
         .mark_finished(
             &fs,
             r1.run_number,
@@ -118,36 +118,8 @@ fn compares_verdicts_in_shadow_mode_and_filters_history() {
             },
         )
         .unwrap();
-
-    let matched = ledger
-        .record_shadow_comparison(
-            &fs,
-            1,
-            &JenkinsShadowVerdict {
-                build_number: Some(42),
-                result: "SUCCESS".into(),
-                cleanup_confirmed: true,
-                branch_scope: Some("branch/feature-agy".into()),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        matched.shadow,
-        ShadowComparison::Matched {
-            jenkins_build: Some(42)
-        }
-    );
-
-    let diverged = compare_with_jenkins(
-        &matched,
-        &JenkinsShadowVerdict {
-            build_number: Some(43),
-            result: "FAILURE".into(),
-            cleanup_confirmed: true,
-            branch_scope: Some("branch/feature-agy".into()),
-        },
-    );
-    assert!(matches!(diverged, ShadowComparison::Diverged { .. }));
+    assert_eq!(finished.verdict, Verdict::Passed);
+    assert!(finished.cleanup_confirmed);
     assert_eq!(
         ledger
             .history(10, Some("branch/feature-agy"), Some(RunStatus::Passed))

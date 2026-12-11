@@ -48,10 +48,7 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
             "name": "forge-ci-common",
             "manifest_path": manifest_path_for(rust_root, "forge-ci-common"),
             "features": { "default": [] },
-            "dependencies": [
-                { "name": "ureq", "kind": null, "source": "registry+https://crates.io", "optional": true },
-                local_dep(rust_root, "forge-clients", true),
-            ],
+            "dependencies": [],
             "targets": [{ "name": "forge-ci-common", "kind": ["lib"] }],
         }),
     );
@@ -63,10 +60,9 @@ fn valid_packages(rust_root: &Path) -> BTreeMap<String, Value> {
             "features": {
                 "default": [],
                 "jobs": [],
-                "terminal-jenkins": ["jenkins"],
                 "durable-jobs": ["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
             },
-            "dependencies": [local_dep(rust_root, "forge-ci-common", true)],
+            "dependencies": [],
             "targets": [{ "name": "forge-local", "kind": ["lib"] }],
         }),
     );
@@ -217,9 +213,9 @@ pub(crate) fn validate_packages_catches_cycles_and_feature_leaks() {
         }));
     assert!(validate_packages(&bad_ext, root).is_err());
 
-    let mut jenkins_default = base.clone();
-    jenkins_default.get_mut("forge-ci-common").unwrap()["features"]["default"] = json!(["http"]);
-    assert!(validate_packages(&jenkins_default, root).is_err());
+    let mut ci_common_default = base.clone();
+    ci_common_default.get_mut("forge-ci-common").unwrap()["features"]["default"] = json!(["http"]);
+    assert!(validate_packages(&ci_common_default, root).is_err());
 
     let mut clients_default = base.clone();
     clients_default.get_mut("forge-clients").unwrap()["features"]["default"] = json!(["fs"]);
@@ -229,9 +225,12 @@ pub(crate) fn validate_packages_catches_cycles_and_feature_leaks() {
     local_jobs.get_mut("forge-local").unwrap()["features"]["jobs"] = json!(["forge-jobs"]);
     assert!(validate_packages(&local_jobs, root).is_err());
 
-    let mut terminal_jenkins = base;
-    terminal_jenkins.get_mut("forge-local").unwrap()["features"]["terminal-jenkins"] = json!([]);
-    assert!(validate_packages(&terminal_jenkins, root).is_err());
+    let mut local_ci_leak = base;
+    local_ci_leak.get_mut("forge-local").unwrap()["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(local_dep(root, "forge-ci-common", true));
+    assert!(validate_packages(&local_ci_leak, root).is_err());
 }
 
 #[test]

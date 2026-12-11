@@ -19,13 +19,6 @@ Use help, help COMMAND or COMMAND --help; exit or quit ends a session.\n\
 Jobs are volatile and only advance through jobs.step; no work runs while waiting for input.\n\
 No remote-node, shell, create or delete commands are implemented.\n";
 
-#[cfg(feature = "terminal-jenkins")]
-const JENKINS_HELP: &str = "\nJenkins: --jenkins-config PATH selects private file configuration.\n\
-Jenkins commands are optional and use the configured account; writes require explicit allow_mutations.\n\
-Session Jenkins arguments use whitespace separation, without shell quoting or expansion.\n";
-#[cfg(not(feature = "terminal-jenkins"))]
-const JENKINS_HELP: &str = "";
-
 pub(super) struct Failure {
     code: u8,
     message: String,
@@ -73,13 +66,6 @@ where
     C: IoClient<Request = ConsoleRequest, Response = ConsoleResponse, Error = io::Error>,
 {
     let options = parse_options(args).map_err(Failure::usage)?;
-    #[cfg(feature = "terminal-jenkins")]
-    let jenkins = options
-        .jenkins_config
-        .as_ref()
-        .map(|path| crate::terminal::jenkins::configured(path.clone()))
-        .transpose()
-        .map_err(Failure::usage)?;
     #[cfg(feature = "jobs")]
     let enable_jobs = options.jobs;
     let (config, mode) = options
@@ -89,35 +75,11 @@ where
     let assembled = if enable_jobs {
         let base = crate::terminal::jobs::fresh_base().map_err(Failure::runtime)?;
         let jobs = crate::jobs::JobsConfig::local(base);
-        #[cfg(feature = "terminal-jenkins")]
-        {
-            if let Some(client) = jenkins {
-                Application::bootstrap_with_jobs_and_jenkins(config, jobs, client)
-            } else {
-                Application::bootstrap_with_jobs(config, jobs)
-            }
-        }
-        #[cfg(not(feature = "terminal-jenkins"))]
         Application::bootstrap_with_jobs(config, jobs)
     } else {
-        #[cfg(feature = "terminal-jenkins")]
-        {
-            if let Some(client) = jenkins {
-                Application::bootstrap_with_jenkins(config, client)
-            } else {
-                Application::bootstrap(config)
-            }
-        }
-        #[cfg(not(feature = "terminal-jenkins"))]
         Application::bootstrap(config)
     };
-    #[cfg(all(not(feature = "jobs"), feature = "terminal-jenkins"))]
-    let assembled = if let Some(client) = jenkins {
-        Application::bootstrap_with_jenkins(config, client)
-    } else {
-        Application::bootstrap(config)
-    };
-    #[cfg(all(not(feature = "jobs"), not(feature = "terminal-jenkins")))]
+    #[cfg(not(feature = "jobs"))]
     let assembled = Application::bootstrap(config);
     let app = assembled.map_err(|error| {
         if error.is_configuration() {
@@ -176,7 +138,7 @@ where
     write(
         console,
         ConsoleRequest::WriteOut(format!(
-            "{STARTUP_HELP}{JENKINS_HELP}\n{}",
+            "{STARTUP_HELP}\n{}",
             crate::terminal::help::catalog(&commands)
         )),
     )

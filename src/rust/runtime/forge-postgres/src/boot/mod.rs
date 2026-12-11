@@ -2,7 +2,7 @@
 //!
 //! Unifies `registrar.rs` and `proxy/store.rs`, provides all upstream store
 //! bindings owned by `forge-work`, `forge_work::worker`, `forge_work::publication`,
-//! `forge-usage`, and `forge-ci-common`, exposes `Factory` impls for every store
+//! and `forge-usage`, exposes `Factory` impls for every store
 //! adapter, wraps proof/candidate filesystem reads behind `ProofFsRequest`
 //! `IoClient`, and exports in-memory doubles under `boot::memory`.
 
@@ -51,8 +51,8 @@ pub use registration::{
     register, register_with, register_with_facade, BootError, Config, DeliveryStoreFactory,
     Factories, GenericFactories, GpuStoreFactory, InjectedFactory, ProofFsFactory, ProofFsRequest,
     ProofFsResponse, ProxyBootFactory, PublicationStoreFactory, ReviewStoreFactory, SessionFactory,
-    SystemProofFs, UsageStoreFactory, WorkStoreFactory, CI_EVENT_STORE_BINDING, FS_BINDING,
-    GROUP_ID, PROXY_BINDING, PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING,
+    SystemProofFs, UsageStoreFactory, WorkStoreFactory, FS_BINDING, GROUP_ID, PROXY_BINDING,
+    PUBLICATION_STORE_BINDING, RECONCILER_SESSION_BINDING,
     USAGE_STORE_BINDING, WORKER_SESSION_BINDING, WORKER_STORE_BINDING, WORK_EXTERNAL_BINDING,
     WORK_STORE_BINDING,
 };

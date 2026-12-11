@@ -452,40 +452,6 @@ fn omitted_disk_feature_rejects_cwd_and_keeps_no_disk_idempotent() {
     assert!(err.is_empty());
 }
 
-#[cfg(feature = "terminal-jenkins")]
-#[test]
-fn jenkins_startup_option_errors_name_the_exact_problem() {
-    for (args, message) in [
-        (vec!["--jenkins-config"], "--jenkins-config needs a path"),
-        (
-            vec!["--jenkins-config", ""],
-            "--jenkins-config needs a nonempty path",
-        ),
-        (
-            vec!["--jenkins-config", "a", "--jenkins-config", "b"],
-            "--jenkins-config was supplied twice",
-        ),
-    ] {
-        assert_eq!(parse_options(arguments(&args)).unwrap_err(), message);
-    }
-}
-
-#[cfg(not(feature = "terminal-jenkins"))]
-#[test]
-fn omitted_jenkins_feature_rejects_selection_before_path_validation() {
-    for args in [
-        vec!["--jenkins-config"],
-        vec!["--jenkins-config", ""],
-        vec!["--jenkins-config", "a"],
-        vec!["--jenkins-config", "a", "--jenkins-config", "b"],
-    ] {
-        assert_eq!(
-            parse_options(arguments(&args)).unwrap_err(),
-            "--jenkins-config is unavailable: this binary was built without jenkins"
-        );
-    }
-}
-
 #[test]
 fn session_arguments_split_only_on_the_first_whitespace_run() {
     assert_eq!(session_arguments(""), Vec::<OsString>::new());

@@ -4,8 +4,6 @@
 #[path = "memory.rs"]
 pub mod memory;
 
-use forge_ci_common::boot as jenkins_boot;
-use forge_ci_common::boot::{TcpDispatchIoClient, CLIENT_BINDING as JENKINS_CLIENT_BINDING};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, ValidationError};
 use forge_core::provider::{Factory, Singleton, Transient};
 use forge_postgres::boot as postgres_boot;
@@ -73,7 +71,6 @@ impl DaemonKind {
             Self::Runner => &[
                 PG_RECONCILER_SESSION_BINDING,
                 WORK_SERVICE_BINDING,
-                JENKINS_CLIENT_BINDING,
                 USAGE_COLLECTOR_BINDING,
             ],
             Self::PublicationWorker => &[
@@ -84,7 +81,6 @@ impl DaemonKind {
             Self::ExternalDelivery => &[
                 PG_RECONCILER_SESSION_BINDING,
                 PUBLICATION_DELIVERY_BINDING,
-                JENKINS_CLIENT_BINDING,
             ],
             Self::GpuWorker => &[PG_WORKER_SESSION_BINDING, WORKER_GPU_HTTP_BINDING],
         }
@@ -99,7 +95,6 @@ pub struct Config {
     pub work: work_boot::Config,
     pub worker: worker_boot::Config,
     pub publication: publication_boot::Config,
-    pub jenkins: jenkins_boot::Config,
     pub usage: usage_boot::Config,
 }
 
@@ -119,9 +114,6 @@ impl Config {
             .validate()
             .map_err(|err| BootError::Configuration(err.to_string()))?;
         self.publication
-            .validate()
-            .map_err(|err| BootError::Configuration(err.to_string()))?;
-        self.jenkins
             .validate()
             .map_err(|err| BootError::Configuration(err.to_string()))?;
         self.usage
@@ -197,7 +189,7 @@ pub struct Factories {
 }
 
 /// Effect-free registrar for all five `forge-host` daemon bindings requiring all
-/// upstream PostgreSQL, work, worker, publication, Jenkins, and usage bindings.
+/// upstream PostgreSQL, work, worker, publication, and usage bindings.
 pub fn register(config: &Config) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
     PreparedGroup::new(
@@ -217,7 +209,6 @@ pub fn register(config: &Config) -> Result<PreparedGroup<Factories>, BootError> 
             WORKER_GPU_HTTP_BINDING,
             PUBLICATION_DELIVERY_BINDING,
             PUBLICATION_MERGE_BINDING,
-            JENKINS_CLIENT_BINDING,
             USAGE_COLLECTOR_BINDING,
         ],
         Factories {
@@ -282,7 +273,6 @@ pub struct RunnerHost {
     pub work_store: Transient<WorkStoreFactory>,
     pub usage_store: Transient<UsageStoreFactory>,
     pub usage_fs: Singleton<SystemUsageFs>,
-    pub jenkins_emitter: Singleton<TcpDispatchIoClient>,
 }
 
 /// Assembled L4 `forge-publication-worker` host providers (Singleton/Transient scoped).
@@ -387,11 +377,6 @@ pub fn assemble_runner(config: Config) -> Result<RunnerHost, BootError> {
         )
         .map_err(|err| BootError::Registration(err.reason().clone()))?
         .register(
-            jenkins_boot::register(config.jenkins)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
             work_boot::register(config.work)
                 .map_err(|err| BootError::Configuration(err.to_string()))?,
         )
@@ -401,16 +386,10 @@ pub fn assemble_runner(config: Config) -> Result<RunnerHost, BootError> {
         .freeze()
         .map_err(|err| BootError::Validation(err.reason().clone()))?;
 
-    let ((((((), pg), usage), jenkins), work), host) = frozen.into_factories();
+    let (((((), pg), usage), work), host) = frozen.into_factories();
     let usage_fs = Singleton::new(
         usage
             .fs
-            .create()
-            .map_err(|err| BootError::Construction(err.to_string()))?,
-    );
-    let jenkins_emitter = Singleton::new(
-        jenkins
-            .emitter
             .create()
             .map_err(|err| BootError::Construction(err.to_string()))?,
     );
@@ -426,7 +405,6 @@ pub fn assemble_runner(config: Config) -> Result<RunnerHost, BootError> {
         work_store: Transient::new(pg.work_store),
         usage_store: Transient::new(pg.usage_store),
         usage_fs,
-        jenkins_emitter,
     })
 }
 
@@ -446,11 +424,6 @@ pub fn assemble_publication_worker(config: Config) -> Result<PublicationWorkerHo
         )
         .map_err(|err| BootError::Registration(err.reason().clone()))?
         .register(
-            jenkins_boot::register(config.jenkins)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
             worker_boot::register(config.worker)
                 .map_err(|err| BootError::Configuration(err.to_string()))?,
         )
@@ -465,7 +438,7 @@ pub fn assemble_publication_worker(config: Config) -> Result<PublicationWorkerHo
         .freeze()
         .map_err(|err| BootError::Validation(err.reason().clone()))?;
 
-    let (((((((), pg), _usage), _jenkins), worker), publication), host) = frozen.into_factories();
+    let ((((((), pg), _usage), worker), publication), host) = frozen.into_factories();
     let exec_client = worker
         .process_exec
         .create()
@@ -511,11 +484,6 @@ pub fn assemble_external_delivery(config: Config) -> Result<ExternalDeliveryHost
         )
         .map_err(|err| BootError::Registration(err.reason().clone()))?
         .register(
-            jenkins_boot::register(config.jenkins)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
             worker_boot::register(config.worker)
                 .map_err(|err| BootError::Configuration(err.to_string()))?,
         )
@@ -530,7 +498,7 @@ pub fn assemble_external_delivery(config: Config) -> Result<ExternalDeliveryHost
         .freeze()
         .map_err(|err| BootError::Validation(err.reason().clone()))?;
 
-    let (((((((), pg), _usage), _jenkins), worker), publication), host) = frozen.into_factories();
+    let ((((((), pg), _usage), worker), publication), host) = frozen.into_factories();
     let exec_client = worker
         .process_exec
         .create()

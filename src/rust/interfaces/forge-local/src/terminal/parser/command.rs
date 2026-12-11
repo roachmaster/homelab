@@ -9,17 +9,6 @@ use std::path::PathBuf;
 /// mapping does not execute a task/client; the application bridge checks again.
 pub fn decode(info: &CommandInfo, args: &[OsString]) -> Result<Command, String> {
     match info.kind {
-        #[cfg(feature = "jenkins")]
-        CommandKind::JenkinsStatus
-        | CommandKind::JenkinsJobs
-        | CommandKind::JenkinsQueueList
-        | CommandKind::JenkinsRecentBuilds
-        | CommandKind::JenkinsBuildPage
-        | CommandKind::JenkinsStopBuild
-        | CommandKind::JenkinsBuild
-        | CommandKind::JenkinsQueue
-        | CommandKind::JenkinsBuildStatus
-        | CommandKind::JenkinsCancel => crate::terminal::jenkins::decode(info.kind, args),
         #[cfg(feature = "jobs")]
         CommandKind::JobSubmit
         | CommandKind::JobInspect

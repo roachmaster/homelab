@@ -2,8 +2,6 @@
 //! application ingress. No task/client lookup, shell execution or remote transport.
 pub mod console;
 pub mod help;
-#[cfg(feature = "jenkins")]
-mod jenkins;
 #[cfg(feature = "jobs")]
 mod jobs;
 pub mod parser;

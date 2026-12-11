@@ -9,18 +9,12 @@ default-run = "forge"
 default = ["disk", "jobs"]
 disk = ["forge-clients/disk"]
 jobs = []
-jenkins = ["dep:forge-ci-common", "dep:serde_json"]
-terminal-jenkins = ["jenkins", "forge-ci-common/http", "dep:serde", "dep:nix"]
 durable-jobs = ["dep:forge-jobs", "dep:ctrlc", "dep:nix"]
 
 [dependencies]
 forge-core.workspace = true
 forge-macros.workspace = true
-forge-ci-common = { path = "../../ci/forge-ci-common", default-features = false, optional = true }
 forge-clients = { path = "../../kernel/forge-clients", features = ["node"] }
-
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
 forge-jobs = { path = "../../runtime/forge-jobs", optional = true }
 
 [target.'cfg(unix)'.dependencies]

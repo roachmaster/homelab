@@ -134,43 +134,21 @@ pub fn validate_packages(
     }
 
     // Feature isolation invariants
-    let jenkins = &packages["forge-ci-common"];
-    if !feature_list(jenkins, "default").is_empty() {
+    let ci_common = &packages["forge-ci-common"];
+    if !feature_list(ci_common, "default").is_empty() {
         return Err(RepoToolError::Violation(
-            "Jenkins native HTTP must remain opt-in".into(),
+            "CI contract crate default feature set must remain empty".into(),
         ));
     }
-    if !find_dep(jenkins, "ureq")
-        .and_then(|d| d.get("optional"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if find_dep(ci_common, "ureq").is_some() || find_dep(ci_common, "forge-clients").is_some() {
         return Err(RepoToolError::Violation(
-            "Jenkins HTTP transport must remain optional".into(),
-        ));
-    }
-    if !find_dep(jenkins, "forge-clients")
-        .and_then(|d| d.get("optional"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Err(RepoToolError::Violation(
-            "Jenkins process client must remain optional under provisioning".into(),
+            "CI contract crate must remain zero-I/O without HTTP or forge-clients".into(),
         ));
     }
     let selected = &packages["forge-local"];
-    if feature_list(selected, "default").contains(&"jenkins") {
+    if find_dep(selected, "forge-ci-common").is_some() {
         return Err(RepoToolError::Violation(
-            "Jenkins must not expand existing CLI defaults".into(),
-        ));
-    }
-    if !find_dep(selected, "forge-ci-common")
-        .and_then(|d| d.get("optional"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Err(RepoToolError::Violation(
-            "Jenkins capability dependency must remain optional".into(),
+            "Local terminal must not depend on CI crates".into(),
         ));
     }
 
@@ -352,11 +330,6 @@ pub fn validate_packages(
     {
         return Err(RepoToolError::Violation(
             "Jobs must remain an optional application module.".into(),
-        ));
-    }
-    if !feature_list(selected, "terminal-jenkins").contains(&"jenkins") {
-        return Err(RepoToolError::Violation(
-            "The terminal Jenkins client must select the application Jenkins feature.".into(),
         ));
     }
 

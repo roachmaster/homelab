@@ -1,8 +1,6 @@
 //! Offline integration coverage for `forge-host` `DaemonKind`, `BootError`, `boot::Config`
 //! validation, and `runner_http` dispatch routing & error guards.
 
-use forge_ci_common::boot as jenkins_boot;
-use forge_ci_common::{Config as JenkinsClientConfig, Credentials};
 use forge_host::boot::{BootError, Config, DaemonKind};
 use forge_host::runner_http::{serve_with_credentials, Services};
 use forge_postgres::boot as postgres_boot;
@@ -54,10 +52,6 @@ fn host_daemon_kinds_and_config_validation_cover_errors() {
         work: work_boot::Config::default(),
         worker: worker_boot::Config::default(),
         publication: publication_boot::Config::default(),
-        jenkins: jenkins_boot::Config::new(
-            JenkinsClientConfig::new("http://127.0.0.1:18084").unwrap(),
-            Credentials::new("jenkins-bot", "test-token").unwrap(),
-        ),
         usage: usage_boot::Config::default(),
     };
     let _ = valid.validate();

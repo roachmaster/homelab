@@ -98,8 +98,13 @@ impl IoClient for MemoryProbe {
     }
 }
 
-/// Stage an in-memory upstream Jenkins client binding to satisfy `register(config)` in tests.
+/// Stage an in-memory upstream facade and process binding to satisfy `register_with_facade(config)` in tests.
 pub fn register_upstream() -> Result<PreparedGroup<()>, BootError> {
-    PreparedGroup::new(MEMORY_GROUP_ID, &[JENKINS_CLIENT_BINDING], &[], ())
-        .map_err(BootError::Registration)
+    PreparedGroup::new(
+        MEMORY_GROUP_ID,
+        &[FACADE_BINDING, CLIENT_PROCESS_BINDING],
+        &[],
+        (),
+    )
+    .map_err(BootError::Registration)
 }

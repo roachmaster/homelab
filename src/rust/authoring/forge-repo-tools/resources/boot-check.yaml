@@ -1,7 +1,6 @@
 unit_packages:
   - forge-agent
   - forge-asset-pipeline
-  - forge-ci-common
   - forge-ci
   - forge-doc-tools
   - forge-host
@@ -30,7 +29,6 @@ integration_suites:
   - { package: forge-portal-web, target: bdd_boot }
   - { package: forge-host, target: portal_release_actor_bdd_boot }
   - { package: forge-ci, target: bdd_forge_ci_service }
-  - { package: forge-scene, target: bdd_forge_ci_common_boot }
   - { package: forge-scene, target: bdd_forge_jobs_boot }
   - { package: forge-scene, target: bdd_forge_k8s_helm }
   - { package: forge-scene, target: bdd_forge_mcp_boot }

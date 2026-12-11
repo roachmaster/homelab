@@ -3,7 +3,7 @@ use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_host::portal_release_actor::boot::memory::{FakeSystem, MemoryProbe};
 use forge_host::portal_release_actor::boot::{
-    register, register_with, Config, ProbeRequest, SystemRequest,
+    register_with, register_with_facade, Config, ProbeRequest, SystemRequest,
 };
 use forge_scene::bdd::{ensure, verify, Steps};
 
@@ -21,16 +21,16 @@ struct World {
 fn steps() -> Steps<World> {
     Steps::new()
         .given(
-            "the release actor boot group needs the Jenkins client binding",
+            "the release actor facade boot group needs the process client binding",
             |_: &mut World, _| Ok(()),
         )
         .given(
             "the release actor boot module can wire FakeSystem and MemoryProbe doubles",
             |_, _| Ok(()),
         )
-        .when("the release actor is staged alone and frozen", |w, _| {
+        .when("the facade release actor is staged alone and frozen", |w, _| {
             let reg = Registry::new()
-                .register(register(Config::default()).map_err(|e| e.to_string())?)
+                .register(register_with_facade(Config::default()).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
             w.freeze_failed = reg.freeze().is_err();
             Ok(())
@@ -65,7 +65,7 @@ fn steps() -> Steps<World> {
             },
         )
         .then(
-            "freeze fails because the Jenkins client binding is absent",
+            "freeze fails because the process client binding is absent",
             |w, _| ensure(w.freeze_failed, "expected freeze failure"),
         )
         .then(

@@ -10,8 +10,6 @@ use crate::{NodeResponse, NodeState, Output};
 /// bytes (non-ASCII/control bytes escaped), never lossy-converted or executed.
 pub fn format_output(output: Output) -> String {
     match output {
-        #[cfg(feature = "jenkins")]
-        Output::Jenkins(output) => crate::terminal::jenkins::format_output(output),
         #[cfg(feature = "jobs")]
         Output::Jobs(output) => crate::terminal::jobs::format_output(output),
         Output::Commands(commands) => crate::terminal::help::catalog(&commands),

@@ -2,9 +2,9 @@
 
 use crate::service::bridge::{
     build_bridge, CiServiceError, CiServicePayload, CiServiceResponse, HistoryQueryArgs,
-    PipelinePlanArgs, ResultLookupArgs, RunLookupArgs, ShadowCompareArgs, SubmitArgs,
-    VerifiedCallerContext, CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN,
-    ROUTE_RESULT, ROUTE_SHADOW_COMPARE, ROUTE_STATUS, ROUTE_SUBMIT,
+    PipelinePlanArgs, ResultLookupArgs, RunLookupArgs, SubmitArgs, VerifiedCallerContext,
+    CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN, ROUTE_RESULT, ROUTE_STATUS,
+    ROUTE_SUBMIT,
 };
 use crate::service::config::ServiceMode;
 use crate::service::ledger::{RunRecord, RunStatus};
@@ -279,7 +279,6 @@ fn decode_dispatch_payload(
         ROUTE_RESULT => "result",
         ROUTE_CANCEL => "cancel",
         ROUTE_HISTORY => "history",
-        ROUTE_SHADOW_COMPARE => "shadow_compare",
         ROUTE_PIPELINE_PLAN => "pipeline_plan",
         _ => return Err((404, format!("unknown destination: {destination}"))),
     };
@@ -308,9 +307,6 @@ fn decode_dispatch_payload(
         ROUTE_HISTORY => serde_json::from_value::<HistoryQueryArgs>(inner)
             .map(CiServicePayload::History)
             .map_err(|e| (400, format!("invalid history payload: {e}"))),
-        ROUTE_SHADOW_COMPARE => serde_json::from_value::<ShadowCompareArgs>(inner)
-            .map(CiServicePayload::ShadowCompare)
-            .map_err(|e| (400, format!("invalid shadow_compare payload: {e}"))),
         ROUTE_PIPELINE_PLAN => serde_json::from_value::<PipelinePlanArgs>(inner)
             .map(CiServicePayload::PipelinePlan)
             .map_err(|e| (400, format!("invalid pipeline_plan payload: {e}"))),

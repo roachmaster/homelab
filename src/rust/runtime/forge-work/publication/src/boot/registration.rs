@@ -50,9 +50,6 @@ pub const MERGE_BINDING: &str = "forge.work_publication.merge";
 /// `forge-postgres` (or `boot::memory` in tests).
 pub const STORE_BINDING: &str = "forge.work_publication.store";
 
-/// Upstream Jenkins client binding required by publication delivery/observer wiring.
-pub const JENKINS_CLIENT_BINDING: &str = forge_ci_common::boot::CLIENT_BINDING;
-
 /// Pure startup configuration for `forge_work::publication`.
 ///
 /// No environment variables, filesystem checks, or network calls occur here.
@@ -468,7 +465,7 @@ pub struct GenericFactories<C, F> {
 /// Effect-free production registrar for `forge_work::publication`.
 ///
 /// Validates `config` purely and stages recipes/factories declaring `requires`
-/// on `process_exec`, `forge.work_publication.store`, and `forge.jenkins.client`.
+/// on `process_exec` and `forge.work_publication.store`.
 /// Performs zero filesystem, subprocess, or network I/O.
 pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
@@ -481,7 +478,7 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
             DELIVERY_BINDING,
             MERGE_BINDING,
         ],
-        &[PROCESS_EXEC_BINDING, STORE_BINDING, JENKINS_CLIENT_BINDING],
+        &[PROCESS_EXEC_BINDING, STORE_BINDING],
         Factories {
             observer_exec: ObserverExecRecipe {
                 timeout_secs: config.observer_timeout_secs,
@@ -519,7 +516,6 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<Factories>, 
         &[
             PROCESS_EXEC_BINDING,
             STORE_BINDING,
-            JENKINS_CLIENT_BINDING,
             FACADE_BINDING,
             CLIENT_PROCESS_BINDING,
         ],

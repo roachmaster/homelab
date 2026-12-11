@@ -6,10 +6,7 @@ use forge_ci::service::bridge::{
     CONTRACT_VERSION, ROUTE_SUBMIT,
 };
 use forge_ci::service::config::ServiceConfig;
-use forge_ci::service::ledger::{
-    DurableLedger, EnqueueRequest, JenkinsShadowVerdict, RunRecord, RunStatus, ShadowComparison,
-    Verdict,
-};
+use forge_ci::service::ledger::{DurableLedger, EnqueueRequest, RunRecord, RunStatus, Verdict};
 use forge_ci::service::manifest::{build_manifest_contract, validate_manifest_hash};
 use forge_ci::service::supervisor::SupervisorEngine;
 use forge_ci_common::native_policy::NATIVE_PROFILE;
@@ -57,8 +54,6 @@ struct CiServiceWorld {
     run2: Option<RunRecord>,
     recovered_ledger: Option<DurableLedger>,
     recovered_next: Option<RunRecord>,
-    shadow_matched: Option<ShadowComparison>,
-    shadow_diverged: Option<ShadowComparison>,
     pub_tmp: Option<PathBuf>,
     pub_service: Option<RunningCiService>,
     pub_delivery_cfg: Option<DeliveryConfig>,
@@ -507,110 +502,6 @@ fn bdd_forge_ci_service_scenarios() {
                 ensure(
                     r3.run_number == 3 && ledger.next_run_number() == 4,
                     format!("unexpected monotonic numbering: r3={r3:?}"),
-                )
-            },
-        )
-        .given(
-            "composition can record a completed verifier run against Jenkins shadow builds",
-            |w, _| {
-                w.state_dir = PathBuf::from("/var/lib/forge-ci-service-bdd-4");
-                w.results_dir = PathBuf::from("/var/lib/forge-results-bdd-4");
-                w.mem_fs = MemoryFsClient::new();
-                w.mem_fs.seed_file(
-                    format!("/var/lib/forge-results-bdd-4/{ACTION_1}.json"),
-                    format!(
-                        r#"{{"action_id":"{ACTION_1}","status":"passed","cleanup_confirmed":true}}"#
-                    )
-                    .as_bytes(),
-                );
-                w.mem_proc = MemoryProcessSession::new();
-                w.mem_proc.push_session(
-                    vec![
-                        (StreamKind::Stdout, StreamEvent::Eof),
-                        (StreamKind::Stderr, StreamEvent::Eof),
-                    ],
-                    ExitStatus::Exited(0),
-                );
-                w.spy_rec = SessionSpyRecorder::new();
-                let engine = boot_engine(
-                    w.mem_fs.clone(),
-                    w.mem_proc.clone(),
-                    w.spy_rec.clone(),
-                    w.state_dir.clone(),
-                    w.results_dir.clone(),
-                )?;
-                let (r1, _) = engine
-                    .submit(
-                        ACTION_1.into(),
-                        "branch/feature-agy".into(),
-                        NATIVE_PROFILE.into(),
-                        None,
-                    )
-                    .map_err(|e| e.to_string())?;
-                w.run1 = Some(poll_terminal(&engine, r1.run_number)?);
-                w.engine = Some(engine);
-                Ok(())
-            },
-        )
-        .when(
-            "callers report both a matching Jenkins success build and a diverging build result",
-            |w, _| {
-                let engine = w.engine.as_ref().ok_or("engine missing")?.clone();
-                let m = engine
-                    .record_shadow(
-                        1,
-                        &JenkinsShadowVerdict {
-                            build_number: Some(401),
-                            result: "SUCCESS".into(),
-                            cleanup_confirmed: true,
-                            branch_scope: Some("branch/feature-agy".into()),
-                        },
-                    )
-                    .map_err(|e| e.to_string())?;
-                w.shadow_matched = Some(m.shadow);
-
-                let d = engine
-                    .record_shadow(
-                        1,
-                        &JenkinsShadowVerdict {
-                            build_number: Some(402),
-                            result: "FAILURE".into(),
-                            cleanup_confirmed: false,
-                            branch_scope: Some("main".into()),
-                        },
-                    )
-                    .map_err(|e| e.to_string())?;
-                w.shadow_diverged = Some(d.shadow);
-                engine.stop();
-                Ok(())
-            },
-        )
-        .then(
-            "the matched comparison stays recorded alongside the original run summary",
-            |w, _| {
-                ensure(
-                    matches!(
-                        w.shadow_matched,
-                        Some(ShadowComparison::Matched {
-                            jenkins_build: Some(401)
-                        })
-                    ),
-                    format!("expected Matched, got {:?}", w.shadow_matched),
-                )
-            },
-        )
-        .then(
-            "any Jenkins result or scope difference captures an explicit divergence list",
-            |w, _| {
-                ensure(
-                    matches!(
-                        &w.shadow_diverged,
-                        Some(ShadowComparison::Diverged {
-                            jenkins_build: Some(402),
-                            differences,
-                        }) if differences.len() == 3
-                    ),
-                    format!("expected 3 divergences, got {:?}", w.shadow_diverged),
                 )
             },
         )

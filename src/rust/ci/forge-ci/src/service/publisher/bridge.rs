@@ -1,6 +1,6 @@
 //! Header-routed Forge `Bridge`, typed payloads, and independent admission for `forge-ci-service`.
 
-use crate::service::ledger::{JenkinsShadowVerdict, LedgerError, RunRecord, RunStatus};
+use crate::service::ledger::{LedgerError, RunRecord, RunStatus};
 use crate::service::supervisor::SupervisorEngine;
 use forge_ci_common::native_policy::NATIVE_PROFILE;
 use forge_ci_common::pipeline_policy::{
@@ -19,7 +19,6 @@ pub const ROUTE_STATUS: &str = "ci.verifier.status";
 pub const ROUTE_RESULT: &str = "ci.verifier.result";
 pub const ROUTE_CANCEL: &str = "ci.verifier.cancel";
 pub const ROUTE_HISTORY: &str = "ci.verifier.history";
-pub const ROUTE_SHADOW_COMPARE: &str = "ci.verifier.shadow_compare";
 pub const ROUTE_PIPELINE_PLAN: &str = "ci.pipeline.plan";
 
 /// Host-issued caller authentication proof produced at the trusted HTTP/IPC boundary.
@@ -68,7 +67,6 @@ pub enum CiServiceKind {
     Result,
     Cancel,
     History,
-    ShadowCompare,
     PipelinePlan,
 }
 
@@ -118,15 +116,6 @@ pub struct HistoryQueryArgs {
     pub status: Option<RunStatus>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShadowCompareArgs {
-    #[serde(default)]
-    pub run_number: Option<u64>,
-    #[serde(default)]
-    pub action_id: Option<String>,
-    pub jenkins: JenkinsShadowVerdict,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PipelinePlanArgs {
     pub scope: PipelineScope,
@@ -140,7 +129,6 @@ pub enum CiServicePayload {
     Result(ResultLookupArgs),
     Cancel(RunLookupArgs),
     History(HistoryQueryArgs),
-    ShadowCompare(ShadowCompareArgs),
     PipelinePlan(PipelinePlanArgs),
 }
 
@@ -154,7 +142,6 @@ impl Payload for CiServicePayload {
             Self::Result(_) => CiServiceKind::Result,
             Self::Cancel(_) => CiServiceKind::Cancel,
             Self::History(_) => CiServiceKind::History,
-            Self::ShadowCompare(_) => CiServiceKind::ShadowCompare,
             Self::PipelinePlan(_) => CiServiceKind::PipelinePlan,
         }
     }
@@ -186,9 +173,6 @@ pub enum CiServiceResponse {
         next_run_number: u64,
         active_run: Option<u64>,
         queue_depth: usize,
-    },
-    ShadowCompared {
-        run: RunRecord,
     },
     PipelinePlanned {
         profile: &'static str,
@@ -362,23 +346,6 @@ pub fn build_bridge(engine: Arc<SupervisorEngine>) -> Result<VerifierBridge, Dup
                         active_run: stats.active_run,
                         queue_depth: stats.queue_depth,
                     })
-                }
-                _ => Err(CiServiceError::InvalidRequest("variant mismatch".into())),
-            },
-        )?;
-    }
-
-    {
-        let eng = Arc::clone(&engine);
-        reg.register(
-            RouteKey::new(ROUTE_SHADOW_COMPARE, CONTRACT_VERSION).expect("static valid route"),
-            CiServiceKind::ShadowCompare,
-            move |payload, _| match payload {
-                CiServicePayload::ShadowCompare(args) => {
-                    let existing =
-                        resolve_run_record(&eng, args.run_number, args.action_id.as_deref())?;
-                    let run = eng.record_shadow(existing.run_number, &args.jenkins)?;
-                    Ok(CiServiceResponse::ShadowCompared { run })
                 }
                 _ => Err(CiServiceError::InvalidRequest("variant mismatch".into())),
             },

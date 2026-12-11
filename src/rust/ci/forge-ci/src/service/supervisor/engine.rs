@@ -3,8 +3,7 @@
 
 use crate::service::config::{ServiceConfig, ServiceMode};
 use crate::service::ledger::{
-    DurableLedger, EnqueueRequest, JenkinsShadowVerdict, LedgerError, RunCompletion, RunRecord,
-    RunStatus, Verdict,
+    DurableLedger, EnqueueRequest, LedgerError, RunCompletion, RunRecord, RunStatus, Verdict,
 };
 use forge_ci_common::strict_json::strict_parse;
 use forge_clients::boot::FacadeProvider;
@@ -187,17 +186,6 @@ impl SupervisorEngine {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .history(bounded, branch_scope, status)
-    }
-
-    pub fn record_shadow(
-        &self,
-        run_number: u64,
-        jenkins: &JenkinsShadowVerdict,
-    ) -> Result<RunRecord, LedgerError> {
-        self.require_verification()?;
-        let fs = self.fs()?;
-        let mut ledger = self.ledger.lock().unwrap_or_else(|p| p.into_inner());
-        ledger.record_shadow_comparison(fs, run_number, jenkins)
     }
 
     pub fn read_output(&self, run_number: u64) -> Result<String, LedgerError> {

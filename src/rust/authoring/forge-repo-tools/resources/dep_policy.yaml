@@ -19,8 +19,6 @@ allowed_edges:
   - { source: forge-ci, target: forge-core, kind: normal }
   - { source: forge-ci, target: forge-scene, kind: dev }
   - { source: forge-ci, target: forge-work, kind: dev }
-  - { source: forge-ci-common, target: forge-clients, kind: dev }
-  - { source: forge-ci-common, target: forge-clients, kind: normal }
   - { source: forge-ci-common, target: forge-core, kind: normal }
   - { source: forge-ci-common, target: forge-macros, kind: normal }
   - { source: forge-clients, target: forge-core, kind: normal }
@@ -55,7 +53,6 @@ allowed_edges:
   - { source: forge-k8s, target: forge-clients, kind: normal }
   - { source: forge-k8s, target: forge-core, kind: normal }
   - { source: forge-k8s, target: forge-macros, kind: normal }
-  - { source: forge-local, target: forge-ci-common, kind: normal }
   - { source: forge-local, target: forge-clients, kind: normal }
   - { source: forge-local, target: forge-core, kind: normal }
   - { source: forge-local, target: forge-jobs, kind: normal }
@@ -194,7 +191,7 @@ external_allowed:
     crates: [ctrlc, nix, serde, serde_json, sha2, uuid]
   - kind: normal
     package: forge-ci-common
-    crates: [base64, nix, serde, serde_json, serde_yaml_ng, sha2, ureq, url]
+    crates: [serde, serde_json, sha2]
   - kind: normal
     package: forge-clients
     crates: [async-nats, base64, futures-util, nix, ring, serde, serde_json, tokio]
@@ -221,7 +218,7 @@ external_allowed:
     crates: [serde, serde_json, serde_yaml_ng, sha2, ureq]
   - kind: normal
     package: forge-local
-    crates: [ctrlc, nix, serde, serde_json]
+    crates: [ctrlc, nix]
   - kind: dev
     package: forge-macros
     crates: [trybuild]
@@ -620,7 +617,7 @@ consumer_profiles:
     extra_args: [--all-features]
     checks:
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-jobs, forge-ci-common]
+        crates: [forge-core, forge-clients, forge-local, forge-jobs]
         message: Durable jobs terminal consumer has unexpected Forge dependencies
       - kind: RequireAll
         crates: [ctrlc, nix]
@@ -628,18 +625,21 @@ consumer_profiles:
   - package: forge-ci-common
     extra_args: []
     checks:
-      - kind: ForbidAny
-        crates: [ureq]
-        message: Jenkins default library unexpectedly requires native HTTP
-  - package: forge-local
-    extra_args: [--features, terminal-jenkins]
-    checks:
-      - kind: RequireAll
-        crates: [forge-ci-common, ureq]
-        message: Selected Jenkins terminal must include its chosen HTTP adapter
       - kind: ExactForgeSubset
-        crates: [forge-core, forge-clients, forge-local, forge-ci-common]
-        message: Jenkins terminal changed unrelated Forge dependency edges
+        crates: [forge-ci-common, forge-core]
+        message: Shared CI contract crate must remain a pure L4 contract over forge-core
+      - kind: ForbidAny
+        crates: [ureq, nix, base64, url, serde_yaml_ng, forge-clients]
+        message: Shared CI contract crate leaked HTTP, OS, or client transport dependencies
+  - package: forge-ci
+    extra_args: []
+    checks:
+      - kind: ExactForgeSubset
+        crates: [forge-ci, forge-ci-common, forge-core, forge-clients]
+        message: Native CI crate must depend only on shared CI contracts, core, and system clients
+      - kind: ForbidAny
+        crates: [ureq, tokio, hyper, rustls, tokio-postgres]
+        message: Native CI crate leaked remote HTTP, async runtime, TLS, or database crates
   - package: forge-studio
     extra_args: [--features, relay]
     checks:

@@ -85,10 +85,10 @@ fn real_config_input_selects_both_scopes_without_changing_other_fields() {
     for native in [false, true] {
         let before = serde_json::json!({"version":1,"build_user":"forge_ci","submitter_user":"fixture","projects":["homelab"],"cargo_registry":"/prior/registry","timeout_seconds":4321,"cargo_cache":{"enabled":true,"max_entries":9},"work_root":"/preserved/work","portal_artifact_export":false});
         let default =
-            super::super::configure_pipeline(before.clone(), "fixture", native, None).unwrap();
+            super::super::pipeline::configure_pipeline(before.clone(), "fixture", native, None).unwrap();
         assert_eq!(default["cargo_registry"], "/prior/registry");
         let selected =
-            super::super::configure_pipeline(before.clone(), "fixture", native, Some(&selection))
+            super::super::pipeline::configure_pipeline(before.clone(), "fixture", native, Some(&selection))
                 .unwrap();
         assert_eq!(selected["cargo_registry"], serde_json::json!(f.path));
         for key in ["timeout_seconds", "cargo_cache", "work_root"] {
@@ -111,7 +111,7 @@ fn native_setup_upgrades_stale_disabled_portal_artifact_export() {
     let omitted = serde_json::json!({"version":1,"build_user":"forge_ci","submitter_user":"fixture","projects":["homelab"]});
     for input in [&stale_false, &omitted] {
         let native_cfg =
-            super::super::configure_pipeline(input.clone(), "fixture", true, Some(&selection))
+            super::super::pipeline::configure_pipeline(input.clone(), "fixture", true, Some(&selection))
                 .unwrap();
         assert_eq!(
             native_cfg["portal_artifact_export"],
@@ -120,7 +120,7 @@ fn native_setup_upgrades_stale_disabled_portal_artifact_export() {
         );
     }
     let non_native =
-        super::super::configure_pipeline(omitted, "fixture", false, Some(&selection)).unwrap();
+        super::super::pipeline::configure_pipeline(omitted, "fixture", false, Some(&selection)).unwrap();
     assert_eq!(
         non_native["portal_artifact_export"],
         serde_json::json!(false)

@@ -16,8 +16,6 @@ forge_macros::render_template!(
 pub enum Command {
     Commands,
     Node(NodeCommand),
-    #[cfg(feature = "jenkins")]
-    Jenkins(crate::jenkins::JenkinsCommand),
     #[cfg(feature = "jobs")]
     Jobs(crate::jobs::JobCommand),
     #[cfg(feature = "disk")]
@@ -30,8 +28,6 @@ impl Payload for Command {
             Self::Commands => CommandKind::Commands,
             Self::Node(NodeCommand::Info) => CommandKind::NodeInfo,
             Self::Node(NodeCommand::Status) => CommandKind::NodeStatus,
-            #[cfg(feature = "jenkins")]
-            Self::Jenkins(command) => command.kind(),
             #[cfg(feature = "jobs")]
             Self::Jobs(command) => match command {
                 crate::jobs::JobCommand::Submit { .. } => CommandKind::JobSubmit,
@@ -58,8 +54,6 @@ pub struct CommandInfo {
 pub enum Output {
     Commands(Vec<CommandInfo>),
     Node(NodeResponse),
-    #[cfg(feature = "jenkins")]
-    Jenkins(forge_ci_common::Response),
     #[cfg(feature = "jobs")]
     Jobs(crate::jobs::JobOutput),
     #[cfg(feature = "disk")]

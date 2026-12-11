@@ -1,8 +1,7 @@
-use super::super::emit::{dispatch, StageEmitter, StageRequest};
+use super::super::emit::{StageEmitter, StageRequest, StageTransport};
 use crate::verifier::{ActionRequest, Config};
 use forge_core::io_client::IoClient;
 use serde_json::json;
-use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 use std::{cell::RefCell, rc::Rc};
 type SeenEvents = Rc<RefCell<Vec<(String, String, String, String)>>>;
@@ -145,97 +144,21 @@ fn retries_are_bounded_replay_identical_and_budget_failure_sanitized() {
     assert_eq!(seen.borrow().len(), before);
 }
 #[test]
-fn actual_loopback_transport_checks_ack_identity_and_total_deadline() {
-    struct Capture(Rc<RefCell<Option<StageRequest>>>);
-    impl IoClient for Capture {
-        type Request = StageRequest;
-        type Response = ();
-        type Error = String;
-        fn execute(&self, request: StageRequest) -> Result<(), String> {
-            self.0.replace(Some(request));
-            Ok(())
-        }
-    }
-    for mode in ["valid", "wrong", "slow"] {
-        let (request, config) = inputs();
-        let captured = Rc::new(RefCell::new(None));
-        let mut emitter = StageEmitter::from_identity(
-            &request,
-            &config,
-            Capture(captured.clone()),
-            Some("123"),
-            Some("forge-native-candidate"),
-        )
-        .unwrap();
-        emitter.started(0, Instant::now() + Duration::from_secs(2));
-        let mut packet = captured.borrow_mut().take().unwrap();
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut raw = Vec::new();
-            let mut buffer = [0u8; 4096];
-            loop {
-                let n = stream.read(&mut buffer).unwrap();
-                if n == 0 {
-                    break;
-                }
-                raw.extend_from_slice(&buffer[..n]);
-                if let Some(at) = raw.windows(4).position(|v| v == b"\r\n\r\n") {
-                    let header = std::str::from_utf8(&raw[..at]).unwrap();
-                    let count = header
-                        .lines()
-                        .find_map(|l| l.strip_prefix("Content-Length: "))
-                        .unwrap()
-                        .parse::<usize>()
-                        .unwrap();
-                    if raw.len() >= at + 4 + count {
-                        break;
-                    }
-                }
-                assert!(raw.len() < 8192);
-            }
-            let at = raw.windows(4).position(|v| v == b"\r\n\r\n").unwrap();
-            let header = std::str::from_utf8(&raw[..at]).unwrap();
-            assert!(header.contains("Authorization: Bearer "));
-            let event: serde_json::Value = serde_json::from_slice(&raw[at + 4..]).unwrap();
-            assert_eq!(event["action_id"], "00000000-0000-0000-0000-000000000001");
-            assert_eq!(event["build_number"], 123);
-            let request_id = if mode == "wrong" {
-                "wrong-request".to_string()
-            } else {
-                event["request_id"].as_str().unwrap().to_string()
-            };
-            let response=serde_json::to_vec(&json!({"protocol_version":1,"event":{"kind":"jenkins_event_emitted","request_id":request_id}})).unwrap();
-            if mode == "slow" {
-                std::thread::sleep(Duration::from_millis(120));
-            }
-            let header = format!(
-                "HTTP/1.1 202 Accepted\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                response.len()
-            );
-            let _ = stream.write_all(header.as_bytes());
-            let _ = stream.write_all(&response);
-        });
-        packet.deadline = Instant::now()
-            + if mode == "slow" {
-                Duration::from_millis(30)
-            } else {
-                Duration::from_secs(2)
-            };
-        let before = Instant::now();
-        let result = dispatch(packet, &"a".repeat(64), address);
-        if mode == "valid" {
-            assert!(result.is_ok())
-        } else {
-            assert!(result.is_err())
-        }
-        if mode == "slow" {
-            assert!(before.elapsed() < Duration::from_secs(1));
-        }
-        server.join().unwrap();
-    }
+fn offline_stage_transport_succeeds_before_deadline_and_rejects_expired_deadline() {
+    let (request, config) = inputs();
+    let mut emitter = StageEmitter::from_identity(
+        &request,
+        &config,
+        StageTransport,
+        Some("123"),
+        Some("forge-native-candidate"),
+    )
+    .unwrap();
+    assert!(emitter
+        .started(0, Instant::now() + Duration::from_secs(2))
+        .is_none());
+    assert_eq!(
+        emitter.completed(0, true, Instant::now() - Duration::from_millis(1)),
+        Some("budget_exhausted".to_string())
+    );
 }

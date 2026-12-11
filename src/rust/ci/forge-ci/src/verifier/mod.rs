@@ -3,6 +3,7 @@
 mod admission;
 mod artifacts;
 pub mod boot;
+pub mod bundle;
 mod cargo;
 mod filesystem;
 mod host;

@@ -1,12 +1,12 @@
 //! Saga E2E bindings for features/saga_merge_pin_gen2.feature (Generation 2):
 //! composes `forge_repo_tools::boot::register_with` (over `boot::memory` doubles),
-//! `forge_ci_common::boot::register_with` (over `boot::memory` doubles), and the
+//! an in-memory CI signal `IoClient` `PreparedGroup`, and the
 //! shared `saga_harness::SagaDb` for all four lived-incident scenarios:
 //!   1. M27 pin-duplication incident: `pin-refresh` replaces pins 1:1, caller
 //!      appends the emitted JSON audit record to `SagaDb.events` under the task's
 //!      `correlation_id`, and a second refresh in the same generation is refused
 //!      (`generation-limit-exceeded`, exit code 2) with 0 extra git/FS calls.
-//!   2. Manual-change pull + Jenkins `reconciliation-needed`: Jenkins memory double
+//!   2. Manual-change pull + CI `reconciliation-needed`: CI memory double
 //!      returns `reconciliation-needed`, caller supplies `CiReconciliationSignal::ReconciliationNeeded`
 //!      to `merge-orchestrate`, manual edit is preserved and reconciled (`exit 0`).
 //!   3. Generated-file conflict resolved by regeneration (`forge-repo ui build`,
@@ -17,12 +17,7 @@
 #[path = "saga_harness.rs"]
 mod saga_harness;
 
-use forge_ci_common::boot::memory::{MemoryJenkinsFs, StubConnection, StubTransport};
-use forge_ci_common::boot::{
-    register_with as register_jenkins_with, Config as JenkinsBootConfig, DispatchIoRequest,
-};
-use forge_ci_common::{Config as JenkinsClientConfig, Credentials as JenkinsCredentials};
-use forge_core::bootstrap::Registry;
+use forge_core::bootstrap::{PreparedGroup, Registry};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_repo_tools::boot::memory::{MemoryQaDriver, MemoryRepoFs, MemoryRepoProcess};
@@ -87,22 +82,39 @@ impl Default for World {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MemoryCiSignalPort;
+
+impl IoClient for MemoryCiSignalPort {
+    type Request = &'static str;
+    type Response = Vec<u8>;
+    type Error = String;
+
+    fn execute(&self, _req: Self::Request) -> Result<Self::Response, Self::Error> {
+        Ok(br#"{"ci_signal":"reconciliation-needed","reason":"manual edit on main"}"#.to_vec())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MemoryCiSignalFactory;
+
+impl Factory<MemoryCiSignalPort> for MemoryCiSignalFactory {
+    type Error = String;
+
+    fn create(&self) -> Result<MemoryCiSignalPort, Self::Error> {
+        Ok(MemoryCiSignalPort)
+    }
+}
+
 impl World {
     fn assemble(&mut self) -> Result<(), String> {
-        let j_cfg = JenkinsBootConfig::new(
-            JenkinsClientConfig::new("http://127.0.0.1:18084").map_err(|e| e.to_string())?,
-            JenkinsCredentials::new("jenkins-bot", "token-123").map_err(|e| e.to_string())?,
-        );
-        let j_transport = StubTransport::json(
-            200,
-            r#"{"status":"reconciliation-needed","stage":"merge-gate"}"#,
-            Some("2.492"),
-        );
-        let j_emitter = StubConnection::ok(
-            200,
-            br#"{"ci_signal":"reconciliation-needed","reason":"manual edit on main"}"#,
-        );
-        let j_fs = MemoryJenkinsFs::new();
+        let ci_group = PreparedGroup::new(
+            "forge.ci_signal.memory",
+            &["forge.ci_signal.port"],
+            &[],
+            MemoryCiSignalFactory,
+        )
+        .map_err(|e| e.to_string())?;
 
         let frozen = Registry::new()
             .register(
@@ -115,27 +127,16 @@ impl World {
                 .map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?
-            .register(
-                register_jenkins_with(j_cfg, j_transport, j_emitter, j_fs)
-                    .map_err(|e| e.to_string())?,
-            )
+            .register(ci_group)
             .map_err(|e| e.to_string())?
             .freeze()
             .map_err(|e| e.to_string())?;
-        let (((), repo_f), jenkins_f) = frozen.into_factories();
+        let (((), repo_f), ci_f) = frozen.into_factories();
         self.repo_svc = Some(repo_f.service.create().map_err(|e| e.to_string())?);
 
-        // Query the Jenkins memory double to prove signal crosses the caller boundary
-        // cleanly without forge-repo-tools depending on forge-ci-common.
-        let emitter = jenkins_f.emitter.create().map_err(|e| e.to_string())?;
-        let resp = emitter
-            .execute(DispatchIoRequest {
-                path: "/job/homelab-pr/lastBuild/api/json".into(),
-                body: Vec::new(),
-                headers: Vec::new(),
-            })
-            .map_err(|e| e.to_string())?;
-        let body: Value = serde_json::from_slice(&resp.body).map_err(|e| e.to_string())?;
+        let ci_port = ci_f.create()?;
+        let raw = ci_port.execute("/ci/reconciliation")?;
+        let body: Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
         if let Some(sig) = body["ci_signal"].as_str() {
             self.jenkins_signal =
                 Some(CiReconciliationSignal::parse(sig).map_err(|e| e.to_string())?);
@@ -148,7 +149,7 @@ impl World {
 fn saga_merge_pin_gen2_feature() {
     let steps = Steps::<World>::new()
         .given(
-            "the saga harness can assemble repo tools and Jenkins memory doubles over the shared store",
+            "the saga harness can assemble repo tools and CI memory doubles over the shared store",
             |w, _| w.assemble(),
         )
         .given(
@@ -209,7 +210,7 @@ fn saga_merge_pin_gen2_feature() {
             },
         )
         .given(
-            "a pull can conflict with a manual human edit while Jenkins reports reconciliation needed",
+            "a pull can conflict with a manual human edit while CI reports reconciliation needed",
             |w, _| {
                 let path = "src/rust/runtime/forge-work/src/policy.rs";
                 w.target_path = Some(path.to_string());
