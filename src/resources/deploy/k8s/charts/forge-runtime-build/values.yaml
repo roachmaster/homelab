@@ -1,1 +1,23 @@
 workspaceLayout: peers
+role: pg-proxy
+publisher:
+  promotionSeq: ""
+  dispatchOrigin: ""
+  dispatchSecret: ""
+  # ABI epochs and platform-specific shared library targets are reviewed inputs.
+  abiEpoch: ""
+  minCompatibleAbiEpoch: ""
+  coupledRoles:
+    - [pg-proxy, event-relay]
+    - [portal, source-agent]
+  targets:
+    - {workspace: applications, package: forge-portal-web, artifact: forge-ide-web-host, roles: [portal], features: [host, playtest-mount, studio-mount]}
+    - {workspace: interfaces, package: forge-mcp, artifact: forge-mcp-db, roles: [mcp], features: [db]}
+    - {workspace: authoring, package: forge-agent, artifact: forge-agent, roles: [source-agent]}
+    - {workspace: applications, package: forge-studio, artifact: forge-studio, roles: [studio], features: [server]}
+    - {workspace: ci, package: forge-ci, artifact: forge-ci-service, roles: [ci]}
+    - {workspace: runtime, package: forge-postgres, artifact: forge-event-relay, roles: [event-relay], features: [jetstream]}
+    - {workspace: runtime, package: forge-postgres, artifact: forge-pg-proxy, roles: [pg-proxy]}
+    - {workspace: infrastructure, package: forge-k8s, artifact: forge-proxy-bootstrap, roles: [proxy-bootstrap]}
+    - {workspace: infrastructure, package: forge-host, artifact: forge-workspace-control, roles: [workspace-control], no_default_features: true, features: [host]}
+    - {workspace: infrastructure, package: forge-k8s, artifact: forge-pod-gc, roles: [pod-gc]}

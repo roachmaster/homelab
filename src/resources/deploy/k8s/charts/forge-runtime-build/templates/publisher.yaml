@@ -1,0 +1,122 @@
+{{- if eq .Values.role "release-publisher" -}}
+{{- $commit := default "" .Values.sourceCommit -}}
+{{- $seq := toString .Values.publisher.promotionSeq -}}
+{{- if or (ne .Release.Namespace "cicd") (ne .Values.image "localhost/forge-base:latest") (not (regexMatch "^[0-9a-f]{40}$" $commit)) (not (regexMatch "^[1-9][0-9]{0,18}$" $seq)) -}}
+{{- fail "publisher requires cicd, localhost/forge-base:latest, a full release commit and positive promotion sequence" -}}
+{{- end -}}
+{{- if or (not (regexMatch "^/mnt/data/homelab-build/[a-zA-Z0-9][a-zA-Z0-9-]*/source$" (default "" .Values.sourcePath))) (ne .Values.outputPath (printf "%s/output" (dir .Values.sourcePath))) -}}
+{{- fail "publisher requires a provisioned source snapshot and adjacent private output directory" -}}
+{{- end -}}
+{{- $name := printf "forge-release-publisher-%s-%s" $seq (trunc 8 $commit) -}}
+{{- $abi := int (required "configure publisher.abiEpoch" .Values.publisher.abiEpoch) -}}
+{{- $min := int (required "configure publisher.minCompatibleAbiEpoch" .Values.publisher.minCompatibleAbiEpoch) -}}
+{{- if or (lt $min 1) (gt $min $abi) -}}{{ fail "invalid release ABI compatibility interval" }}{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+immutable: true
+data:
+  build.yaml: |
+    abi_epoch: {{ $abi }}
+    min_compatible_abi_epoch: {{ $min }}
+    coupled_roles: {{ .Values.publisher.coupledRoles | toJson }}
+    targets: {{ .Values.publisher.targets | toJson }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  annotations:
+    forge.thedevex.com/source-commit: {{ $commit | quote }}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 14400
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        - name: compile-publisher
+          image: localhost/forge-base:latest
+          imagePullPolicy: Never
+          command: ["/usr/local/cargo/bin/cargo"]
+          workingDir: /source
+          args: ["build", "--manifest-path", "src/rust/infrastructure/Cargo.toml", "--locked", "--offline", "--release", "-p", "forge-k8s", "--bin", "forge-release-publisher"]
+          env:
+            - {name: CARGO_HOME, value: /scratch/cargo}
+            - {name: CARGO_TARGET_DIR, value: /source/src/rust/target}
+            - {name: CARGO_BUILD_JOBS, value: "4"}
+            - {name: RUSTUP_HOME, value: /usr/local/rustup}
+          resources: &buildResources
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {cpu: "4", memory: 10Gi}
+          securityContext: &buildSecurity
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: output, mountPath: /scratch}
+            - {name: output, mountPath: /source/src/rust/target, subPath: target}
+        - name: build-release-artifacts
+          image: localhost/forge-base:latest
+          imagePullPolicy: Never
+          command: ["/source/src/rust/target/release/forge-release-publisher"]
+          args: ["build"]
+          workingDir: /source
+          resources: *buildResources
+          securityContext: *buildSecurity
+          env:
+            - {name: CARGO_HOME, value: /scratch/cargo}
+            - {name: CARGO_TARGET_DIR, value: /source/src/rust/target}
+            - {name: CARGO_BUILD_JOBS, value: "4"}
+            - {name: CARGO_PROFILE_RELEASE_LTO, value: thin}
+            - {name: RUSTUP_HOME, value: /usr/local/rustup}
+            - {name: FORGE_RELEASE_COMMIT, value: {{ $commit | quote }}}
+            - {name: FORGE_RELEASE_PROMOTION_SEQ, value: {{ $seq | quote }}}
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: output, mountPath: /scratch}
+            - {name: output, mountPath: /source/src/rust/target, subPath: target}
+            - {name: policy, mountPath: /etc/forge-release, readOnly: true}
+      containers:
+        - name: forge-release-publisher
+          image: localhost/forge-base:latest
+          imagePullPolicy: Never
+          command: ["/source/src/rust/target/release/forge-release-publisher"]
+          args: ["publish"]
+          resources: *buildResources
+          securityContext: *buildSecurity
+          env:
+            - {name: CARGO_TARGET_DIR, value: /source/src/rust/target}
+            - {name: FORGE_ROLE, value: release-publisher}
+            - {name: FORGE_RELEASE_COMMIT, value: {{ $commit | quote }}}
+            - {name: FORGE_RELEASE_PROMOTION_SEQ, value: {{ $seq | quote }}}
+            - {name: FORGE_RELEASE_DISPATCH_ORIGIN, value: {{ required "configure publisher.dispatchOrigin" .Values.publisher.dispatchOrigin | quote }}}
+            - name: FORGE_RELEASE_PUBLISH_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "configure publisher.dispatchSecret" .Values.publisher.dispatchSecret | quote }}
+                  key: token
+          volumeMounts:
+            - {name: output, mountPath: /source/src/rust/target, subPath: target, readOnly: true}
+            - {name: release-binaries, mountPath: /global-release}
+            - {name: release-web, mountPath: /global-release-web}
+      volumes:
+        - name: source
+          hostPath: {path: {{ .Values.sourcePath | quote }}, type: Directory}
+        - name: output
+          hostPath: {path: {{ .Values.outputPath | quote }}, type: Directory}
+        - name: policy
+          configMap: {name: {{ $name }}}
+        - name: release-binaries
+          persistentVolumeClaim: {claimName: forge-release-binaries}
+        - name: release-web
+          persistentVolumeClaim: {claimName: forge-release-web}
+{{- end }}
