@@ -638,11 +638,30 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
     // Seed confirmed main target so the installed proxy discovers it on its first turn.
     rt.block_on(async {
         let admin = cluster.connect("postgres").await.unwrap();
+        let seed_task = Uuid::new_v4();
+        let seed_digest = "0".repeat(64);
+        let seed_recipe = json!({
+            "version": 2,
+            "backend": "muse",
+            "model": "external-runner",
+            "resource_profile": "forge-external-db-v2",
+            "mode": "implement",
+            "generation_token_limit": null,
+            "policy_digest": seed_digest
+        });
         admin
             .execute(
-                "INSERT INTO forge_agent.workspace_main_target (owner_id, project_alias, sequence, revision)
-                 VALUES ('mission-control', 'homelab', 1, $1)",
-                &[&main_rev],
+                "INSERT INTO forge_agent.coding_tasks (owner_id, project_alias, id, correlation_id, idempotency_key, intent_digest, base_revision, mode, agent_profile, prompt, acceptance_criteria, pinned_recipe, recipe_digest, status, revision, review_required)
+                 VALUES ('mission-control', 'homelab', $1, $1, 'handoff-target-seed', $2, $3, 'implement', 'codex-author', 'Seed', 'Seed', $4, $2, 'queued', 1, true)",
+                &[&seed_task, &seed_digest, &main_rev, &seed_recipe],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.post_merge_verifications (owner_id, project_alias, source_kind, workflow_id, source_action_id, root_task_id, merge_commit, merge_tree, merge_receipt)
+                 VALUES ('mission-control', 'homelab', 'external', gen_random_uuid(), gen_random_uuid(), $1, $2, repeat('f', 40), jsonb_build_object('receipt', jsonb_build_object('expected_main', $2::text)))",
+                &[&seed_task, &main_rev],
             )
             .await
             .unwrap();
