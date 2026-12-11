@@ -18,6 +18,11 @@ pub(super) fn digest(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
+
+/// Codex client and `codex-code-mode-host` ship as one pair.
+/// The live distribution pair is 0.175.0; a client-only tree is not a bundle.
+pub(super) const CODEX_PAIR_VERSION: &str = "0.175.0";
+pub(super) const CODEX_COMPANION: &str = "bin/codex-code-mode-host";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Entry {
@@ -51,9 +56,12 @@ impl Manifest {
                 return Err(invalid("invalid or duplicate bundle entry"));
             }
         }
+        let codex_pair_incomplete = agent == "codex"
+            && (CODEX_PAIR_VERSION != "0.175.0" || !names.contains(CODEX_COMPANION));
         if !names.contains("bin/forge-workspace-job")
             || !names.contains("bin/forge-agent-proxy")
             || !names.contains(format!("bin/{agent}").as_str())
+            || codex_pair_incomplete
             || names.iter().any(|name| {
                 Path::new(name)
                     .ancestors()
