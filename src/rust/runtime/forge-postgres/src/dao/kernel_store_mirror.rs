@@ -120,6 +120,45 @@ impl PgKernelStore {
         Ok(())
     }
 
+    fn commit_exact_expiry_claim_tx(
+        tx: &mut Tx<'_, '_>,
+        current: OrchestrationHead,
+        spec: ClaimSpec,
+        causation_ids: Vec<Uuid>,
+        authoritative_lease_expires_at: DateTime<Utc>,
+    ) -> Result<Option<CommittedEvent>, KernelError> {
+        let cmd = TransitionCommand {
+            sub_event_id: spec.sub_event_id,
+            node_name: spec.node_name,
+            actor_id: spec.holder.clone(),
+            idempotency_key: spec.idempotency_key,
+            causation_ids,
+            artifact_sha256: None,
+            action: TransitionAction::AcquireLease {
+                stage: current.current_stage.clone(),
+                queue: spec.queue,
+                holder: spec.holder,
+                lease_token: spec.lease_token,
+                lease_ttl_secs: spec.lease_ttl_secs,
+            },
+        };
+        let (mut next_head, event) = evaluate_transition(&current, &cmd, spec.now_unix_ms)?;
+        next_head.lease_expires_at_ms = Some(authoritative_lease_expires_at.timestamp_millis());
+        Self::update_head_cas_with_exact_expiry_tx(
+            tx,
+            current.version,
+            current.last_seq,
+            &next_head,
+            Some(authoritative_lease_expires_at),
+        )?;
+        Self::insert_sub_event_tx(tx, &event)?;
+        Ok(Some(CommittedEvent {
+            head: next_head,
+            event,
+            replayed: false,
+        }))
+    }
+
     /// Claim `correlation_id` inside an active transaction, persisting the exact SQL-returned
     /// `authoritative_lease_expires_at` timestamp instead of deriving expiry from a local TTL.
     pub(crate) fn claim_by_id_at_expiry_in_tx(
@@ -165,36 +204,87 @@ impl PgKernelStore {
             }));
         }
 
-        let cmd = TransitionCommand {
-            sub_event_id: spec.sub_event_id,
-            node_name: spec.node_name,
-            actor_id: spec.holder.clone(),
-            idempotency_key: spec.idempotency_key,
-            causation_ids: Vec::new(),
-            artifact_sha256: None,
-            action: TransitionAction::AcquireLease {
-                stage: current.current_stage.clone(),
-                queue: spec.queue,
-                holder: spec.holder,
-                lease_token: spec.lease_token,
-                lease_ttl_secs: spec.lease_ttl_secs,
-            },
-        };
-        let (mut next_head, event) = evaluate_transition(&current, &cmd, spec.now_unix_ms)?;
-        next_head.lease_expires_at_ms = Some(authoritative_lease_expires_at.timestamp_millis());
-        Self::update_head_cas_with_exact_expiry_tx(
+        Self::commit_exact_expiry_claim_tx(
             tx,
-            current.version,
-            current.last_seq,
-            &next_head,
-            Some(authoritative_lease_expires_at),
-        )?;
-        Self::insert_sub_event_tx(tx, &event)?;
-        Ok(Some(CommittedEvent {
-            head: next_head,
-            event,
-            replayed: false,
-        }))
+            current,
+            spec,
+            Vec::new(),
+            authoritative_lease_expires_at,
+        )
+    }
+
+    /// Recover a mirror lease for `correlation_id` inside an active transaction after SQL has
+    /// authoritatively verified/committed the live lease for `(spec.holder, spec.lease_token)`.
+    ///
+    /// Unlike `claim_by_id_at_expiry_in_tx` (which remains strict for normal claims), if the
+    /// original claim event is retained in `forge_kernel.sub_events` while the head was requeued:
+    /// - Foreign claims (mismatching queue, holder, lease_token, or event kind) are still rejected.
+    /// - Matching retained claims rotate the recovery event's `idempotency_key` and `sub_event_id`
+    ///   from `current.last_seq` with `causation_ids = [existing.sub_event_id]`, preserving history.
+    pub(crate) fn recover_claim_by_id_at_expiry_in_tx(
+        tx: &mut Tx<'_, '_>,
+        owner_id: &str,
+        visibility_boundary: VisibilityBoundary,
+        correlation_id: Uuid,
+        mut spec: ClaimSpec,
+        authoritative_lease_expires_at: DateTime<Utc>,
+    ) -> Result<Option<CommittedEvent>, KernelError> {
+        Self::bind_rls_scope_tx(tx, owner_id, visibility_boundary)?;
+        let current = Self::load_head_tx(tx, correlation_id, true)?.ok_or_else(|| {
+            KernelError::NotFound(format!("orchestration `{correlation_id}` not found"))
+        })?;
+        let mut causation_ids = Vec::new();
+        if let Some(existing) =
+            Self::find_event_by_idempotency_tx(tx, current.correlation_id, &spec.idempotency_key)?
+        {
+            if !Self::claim_matches_event(&spec, &existing) {
+                return Err(KernelError::Conflict(format!(
+                    "claim idempotency_key `{}` already committed for a different event",
+                    spec.idempotency_key
+                )));
+            }
+            if Self::claim_lease_still_active(&current, &spec) {
+                let head = Self::renew_lease_until_in_tx(
+                    tx,
+                    owner_id,
+                    visibility_boundary,
+                    current.correlation_id,
+                    spec.lease_token,
+                    authoritative_lease_expires_at,
+                )?
+                .unwrap_or(current);
+                return Ok(Some(CommittedEvent {
+                    head,
+                    event: existing,
+                    replayed: true,
+                }));
+            }
+            let suffix = format!(":recover:{}", current.last_seq);
+            let rotated_key = if spec.idempotency_key.len() + suffix.len() <= 128 {
+                format!("{}{}", spec.idempotency_key, suffix)
+            } else {
+                let keep = 128usize.saturating_sub(suffix.len());
+                format!("{}{}", &spec.idempotency_key[..keep], suffix)
+            };
+            spec.sub_event_id = Uuid::new_v5(
+                &Uuid::NAMESPACE_URL,
+                format!(
+                    "recover:{}:{}:{}",
+                    current.correlation_id, spec.idempotency_key, current.last_seq
+                )
+                .as_bytes(),
+            );
+            spec.idempotency_key = rotated_key;
+            causation_ids.push(existing.sub_event_id);
+        }
+
+        Self::commit_exact_expiry_claim_tx(
+            tx,
+            current,
+            spec,
+            causation_ids,
+            authoritative_lease_expires_at,
+        )
     }
 
     /// Reconcile an active leased head inside `tx` to the exact SQL-returned

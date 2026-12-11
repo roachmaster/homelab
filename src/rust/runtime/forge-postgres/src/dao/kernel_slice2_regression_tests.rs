@@ -468,6 +468,7 @@ fn finding6_pg_renew_lease_is_monotonic_wall_clock_fenced_and_worker_and_review_
             tok,
             &job,
             ts + chrono::Duration::seconds(60),
+            None,
         );
         assert!(
             res.is_err(),

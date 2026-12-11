@@ -2,7 +2,7 @@
 
 pub(crate) use super::kernel_dual_write_review::{
     on_review_claim, on_review_finish, on_review_renew, read_review_lease_expiry_tx,
-    try_read_review_lease_expiry_tx,
+    read_review_lease_snapshot_tx, try_read_review_lease_snapshot_tx,
 };
 pub(crate) use super::kernel_dual_write_worker::{
     on_worker_checkpoint, on_worker_claim, on_worker_publish, on_worker_queue_review,

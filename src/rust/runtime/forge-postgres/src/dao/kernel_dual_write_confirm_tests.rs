@@ -285,11 +285,11 @@ impl StatementClient for StatefulHandle<'_> {
             let leases = self.0.review_leases.lock().unwrap();
             if let Some(exp) = leases.get(&review_id).copied() {
                 let exp_opt = Some(exp);
-                return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
-                    "lease_expires_at",
-                    Type::TIMESTAMPTZ,
-                    &exp_opt,
-                )])]));
+                let worker_opt: Option<String> = None;
+                return Ok(reply(vec![DatabaseRow::fixture(vec![
+                    FixtureColumn::new("lease_expires_at", Type::TIMESTAMPTZ, &exp_opt),
+                    FixtureColumn::new("worker_id", Type::TEXT, &worker_opt),
+                ])]));
             }
             return Ok(reply(vec![]));
         }

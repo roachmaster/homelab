@@ -42,6 +42,10 @@ pub(crate) mod kernel_dual_write_review;
 #[cfg(test)]
 mod kernel_dual_write_round2_tests;
 #[cfg(test)]
+mod kernel_dual_write_round3_double;
+#[cfg(test)]
+mod kernel_dual_write_round3_tests;
+#[cfg(test)]
 mod kernel_dual_write_tests;
 pub(crate) mod kernel_dual_write_worker;
 pub mod kernel_outbox;
