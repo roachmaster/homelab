@@ -73,6 +73,9 @@ ensure_disjoint_token "$secrets/github-observer.token" "$secrets/token" "$secret
 ensure_disjoint_token "$secrets/github-observer.hmac" "$secrets/github-observer.token"
 ensure_disjoint_token "$secrets/github-ingress.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token"
 ensure_disjoint_token "$secrets/github-ingress.hmac" "$secrets/github-ingress.token" "$secrets/github-observer.hmac"
+ensure_disjoint_token "$secrets/release-publish.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac"
+ensure_disjoint_token "$secrets/service-stager.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/release-publish.token"
+ensure_disjoint_token "$secrets/mac-node-artifact-fetch.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/release-publish.token" "$secrets/service-stager.token"
 
 # Provision Kubernetes Secrets from this sole host owner:
 # 1. Paired observer credentials (`Secret/forge-github-observer-credentials` in `cicd`)
