@@ -149,8 +149,10 @@ pub struct ServiceRestartRequestEvent {
     pub deployment: String,
     pub from_version: Option<String>,
     pub target_version: String,
+    pub promotion_seq: u64,
     pub abi_epoch: u32,
     pub staged_manifest_sha256: String,
+    pub coupled_roles: Vec<Vec<String>>,
 }
 
 impl ServiceRestartRequestEvent {
@@ -182,12 +184,28 @@ impl ServiceRestartRequestEvent {
                     .bytes()
                     .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         };
+        let version_seq = self
+            .target_version
+            .split_once('-')
+            .and_then(|(seq, _)| seq.parse::<u64>().ok());
+        let coupled_valid = self.coupled_roles.len() <= 16
+            && self.coupled_roles.iter().all(|group| {
+                let mut seen = BTreeSet::new();
+                group.len() >= 2
+                    && group.len() <= 16
+                    && group
+                        .iter()
+                        .all(|role| dns_label(role) && seen.insert(role.as_str()))
+            });
         if !dns_label(&self.service_role)
             || !dns_label(&self.namespace)
             || !dns_label(&self.deployment)
             || !valid_version(&self.target_version)
+            || self.promotion_seq == 0
+            || version_seq != Some(self.promotion_seq)
             || self.abi_epoch == 0
             || !hex64(&self.staged_manifest_sha256)
+            || !coupled_valid
             || self
                 .from_version
                 .as_deref()
@@ -359,7 +377,7 @@ impl DeliveryEvent {
         let fields = match event["kind"].as_str() {
             Some("workspace_wake") => 4,
             Some("release.bundle.publish@1" | "branch.published") => 9,
-            Some("release.service.restart_request@1") => 10,
+            Some("release.service.restart_request@1") => 12,
             _ => 5,
         };
         if event.as_object().map(serde_json::Map::len) != Some(fields) {

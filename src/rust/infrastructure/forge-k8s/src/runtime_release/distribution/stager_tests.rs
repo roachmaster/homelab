@@ -1,6 +1,7 @@
-//! Offline unit tests proving version copy -> previous/latest rotation ->
-//! restart_request emission ordering, tamper refusal (zero `/owned` mutation),
-//! `mac-mini` `release.artifact.fetch@1` streaming, and `FORGE_RELEASES` ack gating.
+//! Offline unit tests proving version copy -> crash-safe latest/previous rotation ->
+//! restart_request emission ordering, tamper refusal (no owned release-state mutation
+//! beyond the claim-local `.stager.lock`), `mac-mini` `release.artifact.fetch@1`
+//! streaming, and `FORGE_RELEASES` ack gating.
 
 use super::*;
 use crate::runtime_release::distribution::pvc::{
@@ -298,12 +299,23 @@ fn stages_versions_rotates_previous_and_latest_and_emits_restart_in_order() {
     assert_eq!(emitted.len(), 2);
     assert_eq!(emitted[0].from_version, None);
     assert_eq!(emitted[0].target_version, v1.version);
+    assert_eq!(emitted[0].promotion_seq, 1);
+    assert_eq!(
+        emitted[0].coupled_roles,
+        vec![vec!["portal".to_string(), "source-agent".to_string()]]
+    );
     assert_eq!(
         emitted[1].from_version.as_deref(),
         Some(v1.version.as_str())
     );
     assert_eq!(emitted[1].target_version, v2.version);
+    assert_eq!(emitted[1].promotion_seq, 2);
     assert_eq!(emitted[1].staged_manifest_sha256, v2.manifest_sha256);
+    assert_eq!(
+        emitted[1].coupled_roles,
+        vec![vec!["portal".to_string(), "source-agent".to_string()]]
+    );
+    assert!(!env.owned.join(".rotation.intent").exists());
     assert!(env
         .owned
         .join("staged")
@@ -314,7 +326,7 @@ fn stages_versions_rotates_previous_and_latest_and_emits_restart_in_order() {
 }
 
 #[test]
-fn tampered_global_artifact_is_refused_with_zero_owned_mutation() {
+fn tampered_global_artifact_is_refused_without_mutating_owned_release_state() {
     let env = TempEnv::new("tamper");
     let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
     let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
@@ -547,6 +559,168 @@ fn jetstream_consumer_acks_only_after_restart_request_confirmation() {
         driver.ack_actions(),
         vec![AckAction::DoubleAck],
         "tampered delivery must remain unacknowledged"
+    );
+}
+
+#[test]
+fn interruption_between_selector_renames_preserves_rollback_invariant_and_recovers() {
+    let env = TempEnv::new("rotate-interrupt");
+    let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+    let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
+    let v3 = env.publish_release(3, 'c', b"\x7fELF-portal-v3");
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let source = GlobalPvcArtifactSource::new(fs.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs,
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: env.owned.clone(),
+        },
+    );
+    let emitter = OrderedEmitter::new(env.owned.clone());
+
+    stager.stage_release(&v1, &source, &emitter).unwrap();
+    stager.stage_release(&v2, &source, &emitter).unwrap();
+    assert_eq!(emitter.emitted.lock().unwrap().len(), 2);
+
+    // Inject crash RIGHT BETWEEN Rename 1 (`latest` := v3) and Rename 2 (`previous` := v2).
+    let interrupted = stager
+        .stage_release_with_hook(&v3, &source, &emitter, |owned_root| {
+            let latest = fs::read_link(owned_root.join("latest")).unwrap();
+            let previous = fs::read_link(owned_root.join("previous")).unwrap();
+            assert_eq!(latest, PathBuf::from("versions").join(&v3.version));
+            assert_eq!(previous, PathBuf::from("versions").join(&v1.version));
+            assert_ne!(
+                previous, latest,
+                "interruption between renames must never persist previous == latest"
+            );
+            assert!(owned_root.join(".rotation.intent").is_file());
+            Err(K8sError::Io("simulated crash between selector renames".into()))
+        })
+        .unwrap_err();
+    assert!(interrupted
+        .to_string()
+        .contains("simulated crash between selector renames"));
+
+    // Confirm on-disk state at interruption: rollback target v1 is intact, previous != latest,
+    // and NO restart request was emitted for v3.
+    assert_eq!(
+        fs::read_link(env.owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v3.version)
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v1.version)
+    );
+    assert!(env.owned.join(".rotation.intent").is_file());
+    assert_eq!(emitter.emitted.lock().unwrap().len(), 2);
+
+    // Replay v3 (simulating restart + broker redelivery): recovery completes `previous` := v2,
+    // clears `.rotation.intent`, syncs `/owned`, and emits one restart request with from_version = v2.
+    let recovered = stager.stage_release(&v3, &source, &emitter).unwrap();
+    assert_eq!(
+        recovered,
+        StageOutcome::AlreadyActive {
+            version: v3.version.clone(),
+            replayed_restart_request: true,
+        }
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v2.version)
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v3.version)
+    );
+    assert!(!env.owned.join(".rotation.intent").exists());
+
+    let emitted = emitter.emitted.lock().unwrap();
+    assert_eq!(emitted.len(), 3);
+    assert_eq!(emitted[2].from_version.as_deref(), Some(v2.version.as_str()));
+    assert_eq!(emitted[2].target_version, v3.version);
+    assert_eq!(emitted[2].promotion_seq, 3);
+    assert_eq!(
+        emitted[2].coupled_roles,
+        vec![vec!["portal".to_string(), "source-agent".to_string()]]
+    );
+}
+
+#[test]
+fn startup_recovery_restores_previous_after_first_rotation_interruption_and_cleans_unstarted_intent() {
+    let env = TempEnv::new("rotate-boot-recover");
+    let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+    let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let source = GlobalPvcArtifactSource::new(fs.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs,
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: env.owned.clone(),
+        },
+    );
+    let emitter = OrderedEmitter::new(env.owned.clone());
+
+    stager.stage_release(&v1, &source, &emitter).unwrap();
+    // Simulate crash between Rename 1 and Rename 2 on v1 -> v2 (before `previous` existed).
+    let err = stager
+        .stage_release_with_hook(&v2, &source, &emitter, |_| {
+            Err(K8sError::Io("crash before previous link creation".into()))
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("crash before previous"));
+    assert!(fs::symlink_metadata(env.owned.join("previous")).is_err());
+    assert_eq!(
+        fs::read_link(env.owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v2.version)
+    );
+
+    // Explicit startup recovery repairs `previous` := v1 before any delivery arrives.
+    stager.recover_pending_rotation().unwrap();
+    assert_eq!(
+        fs::read_link(env.owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v1.version)
+    );
+    assert!(!env.owned.join(".rotation.intent").exists());
+
+    // Replay v2 emits restart once with active.json synced and from_version = v1.
+    fs::remove_file(env.owned.join("active.json")).unwrap();
+    let replayed = stager.stage_release(&v2, &source, &emitter).unwrap();
+    assert_eq!(
+        replayed,
+        StageOutcome::AlreadyActive {
+            version: v2.version.clone(),
+            replayed_restart_request: true,
+        }
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("active.json")).unwrap(),
+        PathBuf::from("latest/active.json")
+    );
+
+    // Unstarted intent (crash before Rename 1) is cleanly discarded without touching selectors.
+    write_rotation_intent(
+        &env.owned,
+        &RotationIntent {
+            from_version: Some(v2.version.clone()),
+            target_version: "000003-cccccccc".into(),
+        },
+    )
+    .unwrap();
+    stager.recover_pending_rotation().unwrap();
+    assert!(!env.owned.join(".rotation.intent").exists());
+    assert_eq!(
+        fs::read_link(env.owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v2.version)
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v1.version)
     );
 }
 

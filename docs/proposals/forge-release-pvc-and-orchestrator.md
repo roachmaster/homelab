@@ -176,7 +176,9 @@ Microservice pods never receive Kubernetes API tokens
    `/owned/previous` to the current version, and atomically flips `/owned/latest`.
 2. **Submit restart event**: The stager calls `POST /forge/v1/dispatch`
    (`Forge-Destination: release.service.restart_request@1`) with
-   `{service_role, namespace, deployment, from_version, target_version, abi_epoch, staged_manifest_sha256}`
+   `{service_role, namespace, deployment, from_version, target_version, promotion_seq, abi_epoch, staged_manifest_sha256, coupled_roles}`
+   (which `forge-work` wraps with `{schema_version, event_id, kind}` into a
+   12-field `FORGE_ORCHESTRATOR` event on `forge.orchestrator.restart.<role>`)
    and acknowledges its `FORGE_RELEASES` message once PostgreSQL confirms the
    durable orchestration row.
 3. **Dependency and ABI-epoch gating**: `forge-release-orchestrator` (the sole
