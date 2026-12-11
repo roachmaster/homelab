@@ -2,10 +2,12 @@
 
 pub(crate) use super::kernel_dual_write_review::{
     on_review_claim, on_review_finish, on_review_renew, read_review_lease_expiry_tx,
+    try_read_review_lease_expiry_tx,
 };
 pub(crate) use super::kernel_dual_write_worker::{
     on_worker_checkpoint, on_worker_claim, on_worker_publish, on_worker_queue_review,
     on_worker_renew, on_worker_stop, read_attempt_lease_expiry_tx,
+    try_read_attempt_lease_expiry_tx,
 };
 use super::kernel_store::PgKernelStore;
 use super::kernel_store_rows::map_adapter_err;

@@ -775,6 +775,7 @@ fn finding4_retried_worker_publish_resolves_replay_without_requeueing_blocked_he
             None,
             "ready for review",
             None,
+            None,
         )
         .unwrap();
     }

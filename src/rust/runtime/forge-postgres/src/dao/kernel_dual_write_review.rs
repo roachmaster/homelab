@@ -46,48 +46,37 @@ fn review_job_visibility_evidence(job: &Value) -> BoundaryEvidence {
     BoundaryEvidence::None
 }
 
-/// Read the authoritative SQL `lease_expires_at` committed on `forge_agent.coding_reviews`.
-pub(crate) fn read_review_lease_expiry_tx(
+/// Read the authoritative SQL `lease_expires_at` on `forge_agent.coding_reviews`,
+/// returning `None` if the row is absent or its lease has already been cleared.
+pub(crate) fn try_read_review_lease_expiry_tx(
     tx: &mut Tx<'_, '_>,
     review_id: Uuid,
     lease_token: Uuid,
-) -> Result<DateTime<Utc>, AdapterError> {
+) -> Result<Option<DateTime<Utc>>, AdapterError> {
     let rows = tx.query_rows(
         "SELECT lease_expires_at \
            FROM forge_agent.coding_reviews \
           WHERE review_id = $1 AND lease_token = $2",
         &[&review_id, &lease_token],
     )?;
-    let row = rows.first().ok_or_else(|| {
-        AdapterError::Protocol(format!(
-            "coding review `{review_id}` missing authoritative lease_expires_at"
-        ))
-    })?;
-    let exp: Option<DateTime<Utc>> = row
-        .try_get("lease_expires_at")
-        .map_err(|e| AdapterError::Protocol(e.to_string()))?;
-    exp.ok_or_else(|| {
-        AdapterError::Protocol(format!(
-            "coding review `{review_id}` has NULL lease_expires_at after lease operation"
-        ))
-    })
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    row.try_get("lease_expires_at")
+        .map_err(|e| AdapterError::Protocol(e.to_string()))
 }
 
-fn read_review_updated_at_tx(
+/// Read the authoritative SQL `lease_expires_at` committed on `forge_agent.coding_reviews`.
+pub(crate) fn read_review_lease_expiry_tx(
     tx: &mut Tx<'_, '_>,
     review_id: Uuid,
+    lease_token: Uuid,
 ) -> Result<DateTime<Utc>, AdapterError> {
-    let rows = tx.query_rows(
-        "SELECT updated_at FROM forge_agent.coding_reviews WHERE review_id = $1",
-        &[&review_id],
-    )?;
-    let row = rows.first().ok_or_else(|| {
+    try_read_review_lease_expiry_tx(tx, review_id, lease_token)?.ok_or_else(|| {
         AdapterError::Protocol(format!(
-            "coding review `{review_id}` missing authoritative updated_at"
+            "coding review `{review_id}` missing or NULL authoritative lease_expires_at"
         ))
-    })?;
-    row.try_get("updated_at")
-        .map_err(|e| AdapterError::Protocol(e.to_string()))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -221,15 +210,9 @@ pub(crate) fn on_review_claim(
     if head.status.is_terminal() {
         return Ok(());
     }
-    let target_exp_ms = authoritative_lease_expires_at.timestamp_millis();
-    if head.status == OrchestrationStatus::Leased && head.lease_token == Some(lease_token) {
-        if head
-            .lease_expires_at_ms
-            .is_some_and(|exp| exp >= target_exp_ms)
-        {
-            return Ok(());
-        }
-        if PgKernelStore::renew_lease_until_in_tx(
+    if head.status == OrchestrationStatus::Leased
+        && head.lease_token == Some(lease_token)
+        && PgKernelStore::renew_lease_until_in_tx(
             tx,
             owner_id,
             VisibilityBoundary::Internal,
@@ -239,9 +222,8 @@ pub(crate) fn on_review_claim(
         )
         .map_err(to_adapter_err)?
         .is_some()
-        {
-            return Ok(());
-        }
+    {
+        return Ok(());
     }
     if head.status != OrchestrationStatus::Queued {
         let req_ev = Uuid::new_v5(
@@ -358,6 +340,7 @@ pub(crate) fn on_review_finish(
     job: &Value,
     outcome: &Value,
     receipt: &Value,
+    pre_finish_lease_expires_at: Option<DateTime<Utc>>,
 ) -> Result<(), AdapterError> {
     if !enabled {
         return Ok(());
@@ -433,20 +416,57 @@ pub(crate) fn on_review_finish(
         return Ok(());
     }
     if head.status != OrchestrationStatus::Leased || head.lease_token != Some(lease_token) {
-        let sql_ts = read_review_updated_at_tx(tx, review_id)?;
-        let spec = build_review_claim_spec(
-            "reconciler",
-            lease_token,
-            DEFAULT_REVIEW_LEASE_TTL_SECS,
-            sql_ts.timestamp_millis(),
-        );
+        let sql_exp = pre_finish_lease_expires_at.ok_or_else(|| {
+            AdapterError::Protocol(format!(
+                "coding review `{review_id}` missing authoritative pre-finish lease_expires_at for mirror recovery"
+            ))
+        })?;
+        if head.status != OrchestrationStatus::Queued {
+            let req_ev = Uuid::new_v5(
+                &Uuid::NAMESPACE_URL,
+                format!("prereview_finish_queue:{lease_token}").as_bytes(),
+            );
+            let cmd = TransitionCommand {
+                sub_event_id: req_ev,
+                node_name: "review.requeued".into(),
+                actor_id: "reconciler".into(),
+                idempotency_key: format!("prereview_finish_queue:{lease_token}"),
+                causation_ids: Vec::new(),
+                artifact_sha256: None,
+                action: TransitionAction::EnqueueStage {
+                    stage: normalize_stage_name(phase, "local"),
+                    queue: forge_work::kernel::REVIEW_QUEUE_NAME.into(),
+                    reason: Some("lease_recovery_before_finish".into()),
+                },
+            };
+            if let KernelStoreResponse::Committed(step) = PgKernelStore::execute_in_tx(
+                tx,
+                owner_id,
+                VisibilityBoundary::Internal,
+                KernelStoreRequest::Transition {
+                    correlation_id: review_id,
+                    expected_version: head.version,
+                    expected_last_seq: head.last_seq,
+                    command: cmd,
+                    artifact: None,
+                    wakeup: None,
+                    now_unix_ms: ts,
+                },
+            )
+            .map_err(to_adapter_err)?
+            {
+                head = step.head;
+            }
+        }
+        let spec =
+            build_review_claim_spec("reconciler", lease_token, DEFAULT_REVIEW_LEASE_TTL_SECS, ts);
         if let Some(c) = PgKernelStore::claim_by_id_at_expiry_in_tx(
             tx,
             owner_id,
             VisibilityBoundary::Internal,
             review_id,
             spec,
-            sql_ts,
+            sql_exp,
         )
         .map_err(to_adapter_err)?
         {

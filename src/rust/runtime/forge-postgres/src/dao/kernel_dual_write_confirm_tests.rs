@@ -87,9 +87,13 @@ pub(super) struct StatefulKernelSql {
     pub(super) coding_task_recipes: Mutex<BTreeMap<Uuid, Value>>,
     pub(super) attempt_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
     pub(super) review_leases: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
+    pub(super) review_updated_at: Mutex<BTreeMap<Uuid, DateTime<Utc>>>,
     pub(super) next_review_claim_job: Mutex<Option<Value>>,
+    pub(super) next_review_finish_receipt: Mutex<Option<Value>>,
+    pub(super) next_publish_receipt: Mutex<Option<Value>>,
     pub(super) next_renew_deadline_json: Mutex<Option<Value>>,
     pub(super) heads: Mutex<BTreeMap<Uuid, FakeHead>>,
+    pub(super) lease_expiry_writes: Mutex<Vec<(Uuid, Option<DateTime<Utc>>)>>,
     pub(super) recorded: Mutex<Vec<(String, Vec<String>)>>,
 }
 
@@ -225,6 +229,43 @@ impl StatementClient for StatefulHandle<'_> {
             )])]));
         }
 
+        if sql.contains("forge_coding_reconciler_api.review_finish") {
+            let review_id = extract_uuid_from_debug(&params[0]).unwrap();
+            // Legacy review_finish clears coding_reviews.lease_expires_at = NULL.
+            self.0.review_leases.lock().unwrap().remove(&review_id);
+            let val = self.0.next_review_finish_receipt.lock().unwrap().clone();
+            return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
+                "review_finish",
+                Type::JSONB,
+                &val,
+            )])]));
+        }
+
+        if sql.contains("forge_coding_worker_api.publish") {
+            let attempt_id = extract_uuid_from_debug(&params[0]).unwrap();
+            // Legacy publish clears coding_attempts.lease_expires_at = NULL.
+            self.0.attempt_leases.lock().unwrap().remove(&attempt_id);
+            let val = self.0.next_publish_receipt.lock().unwrap().clone();
+            return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
+                "publish",
+                Type::JSONB,
+                &val,
+            )])]));
+        }
+
+        if sql.contains("FROM forge_agent.coding_reviews") && sql.contains("updated_at") {
+            let review_id = extract_uuid_from_debug(&params[0]).unwrap();
+            let map = self.0.review_updated_at.lock().unwrap();
+            if let Some(ts) = map.get(&review_id).copied() {
+                return Ok(reply(vec![DatabaseRow::fixture(vec![FixtureColumn::new(
+                    "updated_at",
+                    Type::TIMESTAMPTZ,
+                    &ts,
+                )])]));
+            }
+            return Ok(reply(vec![]));
+        }
+
         if sql.contains("FROM forge_agent.coding_attempts") && sql.contains("lease_expires_at") {
             let attempt_id = extract_uuid_from_debug(&params[0]).unwrap();
             let leases = self.0.attempt_leases.lock().unwrap();
@@ -331,19 +372,29 @@ impl StatementClient for StatefulHandle<'_> {
         }
 
         if sql.contains("UPDATE forge_kernel.orchestrations")
-            && sql.contains("SET lease_expires_at = GREATEST(lease_expires_at")
+            && (sql.contains("SET lease_expires_at = GREATEST(lease_expires_at")
+                || sql.contains("SET lease_expires_at = $1"))
         {
             let next_exp = extract_dt_from_debug(&params[0]).expect("lease_expires_at param");
-            let corr = params
-                .iter()
-                .skip(1)
-                .find_map(|p| extract_uuid_from_debug(p))
-                .expect("correlation_id param");
+            let corr = extract_uuid_from_debug(&params[1]).expect("correlation_id param");
+            let tok = extract_uuid_from_debug(&params[2]).expect("lease_token param");
+            let uses_greatest = sql.contains("GREATEST(lease_expires_at");
             let mut heads = self.0.heads.lock().unwrap();
             if let Some(h) = heads.get_mut(&corr) {
-                let merged = h.lease_expires_at.map_or(next_exp, |cur| cur.max(next_exp));
-                h.lease_expires_at = Some(merged);
-                return Ok(reply(vec![h.to_row()]));
+                if h.status == "leased" && h.lease_token == Some(tok) {
+                    let updated = if uses_greatest {
+                        h.lease_expires_at.map_or(next_exp, |cur| cur.max(next_exp))
+                    } else {
+                        next_exp
+                    };
+                    h.lease_expires_at = Some(updated);
+                    self.0
+                        .lease_expiry_writes
+                        .lock()
+                        .unwrap()
+                        .push((corr, Some(updated)));
+                    return Ok(reply(vec![h.to_row()]));
+                }
             }
             return Ok(reply(vec![]));
         }
@@ -358,7 +409,9 @@ impl StatementClient for StatefulHandle<'_> {
                 h.status = extract_str_from_debug(&params[1]);
                 h.lease_token = extract_uuid_from_debug(&params[4]);
                 if updates_lease_exp {
-                    h.lease_expires_at = extract_dt_from_debug(&params[5]);
+                    let exp = extract_dt_from_debug(&params[5]);
+                    h.lease_expires_at = exp;
+                    self.0.lease_expiry_writes.lock().unwrap().push((corr, exp));
                 }
                 h.version += 1;
                 h.last_seq += 1;

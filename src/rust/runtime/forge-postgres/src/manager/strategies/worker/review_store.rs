@@ -103,6 +103,10 @@ impl ReviewStorePort for PgReviewStore {
         let mut session = self.factory.create().map_err(store_failure)?;
         session
             .in_tx(|tx| {
+                let pre_finish_lease_expires_at =
+                    crate::dao::kernel_dual_write::try_read_review_lease_expiry_tx(
+                        tx, review_id, token,
+                    )?;
                 let receipt = tx
                     .call_json(
                         "SELECT forge_coding_reconciler_api.review_finish($1, $2, $3)",
@@ -112,7 +116,15 @@ impl ReviewStorePort for PgReviewStore {
                         AdapterError::Protocol("review_finish returned no row".to_string())
                     })?;
                 crate::dao::kernel_dual_write::on_review_finish(
-                    tx, true, &owner, review_id, token, job, &outcome, &receipt,
+                    tx,
+                    true,
+                    &owner,
+                    review_id,
+                    token,
+                    job,
+                    &outcome,
+                    &receipt,
+                    pre_finish_lease_expires_at,
                 )?;
                 Ok(receipt)
             })

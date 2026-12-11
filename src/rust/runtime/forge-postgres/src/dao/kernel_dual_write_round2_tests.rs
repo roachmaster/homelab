@@ -1,15 +1,24 @@
 //! Offline regression tests for defect round 2 (Codex PR #149 confirmation residuals A, B, C, D).
 
-use super::kernel_dual_write::{on_cancel, on_review_claim};
+use super::kernel_dual_write::{on_cancel, on_review_claim, on_worker_claim};
 use super::kernel_dual_write_confirm_tests::{
-    external_pinned_recipe, FakeHead, StatefulHandle, StatefulKernelSql,
+    external_pinned_recipe, sample_external_claim, ArcStatefulProvider, FakeHead, StatefulHandle,
+    StatefulKernelSql,
 };
+use super::worker::{ResultManifest, StopProof, WorkerApi};
+use crate::boot::DatabaseSessionFactory;
+use crate::config::PgConfig;
+use crate::publication_store_adapter::PgPublicationStore;
+use crate::review_store::PgReviewStore;
 use crate::tx::Tx;
 use crate::work_store::{PgWorkStore, ReviewPolicy};
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use forge_core::provider::Factory;
+use forge_work::publication::publication::PublicationClaimPort;
 use forge_work::work_actors::{Actor, ActorKind};
 use forge_work::work_config::parse_work_config;
 use forge_work::work_requests::CancelRequest;
+use forge_work::worker::review_ports::ReviewStorePort;
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -494,5 +503,300 @@ fn round2_item_c_cancel_with_external_catalog_alias_never_promotes_historically_
     assert_eq!(
         heads[&first_insert_int_id].visibility_boundary, "internal",
         "Item C: first insert of historically internal task must stay internal despite External catalog alias"
+    );
+}
+
+#[test]
+fn round2_item_b_publish_recovery_uses_authoritative_pre_publish_sql_expiry_not_stale_claim() {
+    let state = Arc::new(StatefulKernelSql::default());
+    let task_id = Uuid::new_v4();
+    let attempt_id = Uuid::new_v4();
+    let attempt_token = Uuid::new_v4();
+    let base_us = (Utc::now().timestamp_micros() / 1_000_000) * 1_000_000;
+    let now = DateTime::from_timestamp_micros(base_us).expect("microsecond timestamp");
+
+    // Original claim carried a stale earlier expiry (T + 10s), while a legacy progress
+    // renewal extended coding_attempts.lease_expires_at in SQL to T + 55.432109s.
+    let stale_claim_exp = now + Duration::seconds(10);
+    let sql_renewed_exp = now + Duration::milliseconds(55_432) + Duration::microseconds(109);
+    let stale_str = stale_claim_exp.to_rfc3339_opts(SecondsFormat::Micros, true);
+
+    let mut claim = sample_external_claim(task_id, internal_pinned_recipe());
+    claim.agent_profile = "codex-author".into();
+    claim.attempt_id = attempt_id;
+    claim.attempt_token = attempt_token;
+    claim.lease_expires_at = stale_str.clone();
+    claim.deadline_at = stale_str;
+
+    state
+        .attempt_leases
+        .lock()
+        .unwrap()
+        .insert(attempt_id, sql_renewed_exp);
+    *state.next_publish_receipt.lock().unwrap() = Some(json!({
+        "task_id": task_id.to_string(),
+        "project_alias": "homelab",
+        "attempt_id": attempt_id.to_string(),
+        "outcome": "awaiting_review",
+        "outcome_digest": "a".repeat(64),
+        "revision": 2,
+        "status": "awaiting_review",
+        "result": null
+    }));
+
+    // No leased mirror exists yet (pre-cutover recovery path!).
+    let factory = DatabaseSessionFactory::with_provider(
+        PgConfig::new("leo"),
+        Arc::new(ArcStatefulProvider(state.clone())),
+    )
+    .with_kernel_dual_write(true);
+    let mut worker = WorkerApi::new(factory.create().unwrap());
+    let stop_proof = StopProof {
+        unit_name: claim.unit_name.clone(),
+        scope_stopped: true,
+        source: "systemd".into(),
+        checked_at: now.to_rfc3339_opts(SecondsFormat::Micros, true),
+    };
+    let receipt = worker
+        .publish(
+            &claim,
+            "awaiting_review",
+            Some(&ResultManifest {
+                sha256: "b".repeat(64),
+                byte_count: 16,
+                chunk_count: 1,
+            }),
+            None,
+            "Published after progress renewal",
+            &stop_proof,
+            None,
+        )
+        .unwrap()
+        .expect("publish receipt");
+    assert_eq!(receipt.status, "awaiting_review");
+
+    let writes = state.lease_expiry_writes.lock().unwrap();
+    let recovered_claim_exp = writes
+        .iter()
+        .find_map(|(id, exp)| (*id == task_id).then_some(*exp).flatten())
+        .expect("publish recovery must write recovered lease expiry before final transition");
+    assert_eq!(
+        recovered_claim_exp, sql_renewed_exp,
+        "Item B(1): publish recovery must use authoritative pre-publish SQL lease_expires_at (got={recovered_claim_exp}, sql={sql_renewed_exp}, stale_claim={stale_claim_exp})"
+    );
+    assert_eq!(state.heads.lock().unwrap()[&task_id].status, "blocked");
+    assert_eq!(state.heads.lock().unwrap()[&task_id].lease_expires_at, None);
+}
+
+#[test]
+fn round2_item_b_review_finish_recovery_uses_authoritative_pre_finish_sql_expiry_not_updated_at() {
+    let state = Arc::new(StatefulKernelSql::default());
+    let task_id = Uuid::new_v4();
+    let review_id = Uuid::new_v4();
+    let lease_token = Uuid::new_v4();
+    let base_us = (Utc::now().timestamp_micros() / 1_000_000) * 1_000_000;
+    let now = DateTime::from_timestamp_micros(base_us).expect("microsecond timestamp");
+
+    let sql_review_lease_exp = now + Duration::milliseconds(48_765) + Duration::microseconds(432);
+    let post_finish_updated_at = now + Duration::milliseconds(1_111) + Duration::microseconds(222);
+
+    state
+        .review_leases
+        .lock()
+        .unwrap()
+        .insert(review_id, sql_review_lease_exp);
+    state
+        .review_updated_at
+        .lock()
+        .unwrap()
+        .insert(review_id, post_finish_updated_at);
+    *state.next_review_finish_receipt.lock().unwrap() = Some(json!({
+        "review_id": review_id.to_string(),
+        "status": "awaiting_review"
+    }));
+
+    let job = json!({
+        "review_id": review_id.to_string(),
+        "task_id": task_id.to_string(),
+        "attempt_id": Uuid::new_v4().to_string(),
+        "project_alias": "homelab",
+        "phase": "local",
+        "lease_token": lease_token.to_string(),
+        "status": "checking"
+    });
+
+    // No leased review mirror exists yet (pre-cutover recovery path!).
+    let factory = DatabaseSessionFactory::with_provider(
+        PgConfig::new("leo"),
+        Arc::new(ArcStatefulProvider(state.clone())),
+    )
+    .with_kernel_dual_write(true);
+    let rev_store = PgReviewStore::new(factory);
+    let receipt = rev_store
+        .review_finish(
+            &job,
+            &json!({
+                "disposition": "awaiting_review",
+                "summary": "Verified cleanly",
+                "findings": []
+            }),
+        )
+        .unwrap();
+    assert_eq!(receipt["status"], "awaiting_review");
+
+    let writes = state.lease_expiry_writes.lock().unwrap();
+    let recovered_claim_exp = writes
+        .iter()
+        .find_map(|(id, exp)| (*id == review_id).then_some(*exp).flatten())
+        .expect(
+            "review_finish recovery must write recovered lease expiry before verdict transition",
+        );
+    assert_eq!(
+        recovered_claim_exp, sql_review_lease_exp,
+        "Item B(2): review_finish recovery must use authoritative pre-finish SQL lease_expires_at, NOT post-finish updated_at (got={recovered_claim_exp}, sql={sql_review_lease_exp}, updated_at={post_finish_updated_at})"
+    );
+    assert_eq!(state.heads.lock().unwrap()[&review_id].status, "succeeded");
+    assert_eq!(
+        state.heads.lock().unwrap()[&review_id].lease_expires_at,
+        None
+    );
+}
+
+#[test]
+fn round2_item_b_overlong_pre_fix_mirror_reconciles_down_on_worker_and_review_claim_and_renew() {
+    let state = Arc::new(StatefulKernelSql::default());
+    let task_id = Uuid::new_v4();
+    let attempt_id = Uuid::new_v4();
+    let attempt_token = Uuid::new_v4();
+    let review_id = Uuid::new_v4();
+    let review_token = Uuid::new_v4();
+    let base_us = (Utc::now().timestamp_micros() / 1_000_000) * 1_000_000;
+    let now = DateTime::from_timestamp_micros(base_us).expect("microsecond timestamp");
+
+    // Pre-fix mirror holds an OVERLONG expiry (T + 12.900s) that rounded past the near deadline.
+    let overlong_worker_exp = now + Duration::milliseconds(12_900);
+    let sql_capped_worker_exp = now + Duration::milliseconds(12_123) + Duration::microseconds(456);
+    let sql_renewed_capped_exp = now + Duration::milliseconds(12_456) + Duration::microseconds(789);
+
+    state.heads.lock().unwrap().insert(
+        task_id,
+        FakeHead {
+            correlation_id: task_id,
+            parent_correlation_id: None,
+            owner_id: "leo".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: "coding_task".into(),
+            visibility_boundary: "internal".into(),
+            current_stage: "implement".into(),
+            status: "leased".into(),
+            assigned_queue: Some("coding.codex-author".into()),
+            lease_holder: Some("worker-1".into()),
+            lease_token: Some(attempt_token),
+            lease_expires_at: Some(overlong_worker_exp),
+            version: 2,
+            last_seq: 2,
+            overview: json!({"mode": "implement"}),
+            ts: now,
+        },
+    );
+
+    let mut claim = sample_external_claim(task_id, internal_pinned_recipe());
+    claim.agent_profile = "codex-author".into();
+    claim.attempt_id = attempt_id;
+    claim.attempt_token = attempt_token;
+    claim.lease_expires_at = sql_capped_worker_exp.to_rfc3339_opts(SecondsFormat::Micros, true);
+    claim.deadline_at = claim.lease_expires_at.clone();
+
+    // 1. Worker renew starting from overlong mirror (12.900s > SQL 12.456789s) must reconcile DOWN!
+    state
+        .attempt_leases
+        .lock()
+        .unwrap()
+        .insert(attempt_id, sql_renewed_capped_exp);
+    let factory = DatabaseSessionFactory::with_provider(
+        PgConfig::new("leo"),
+        Arc::new(ArcStatefulProvider(state.clone())),
+    )
+    .with_kernel_dual_write(true);
+    let mut worker = WorkerApi::new(factory.create().unwrap());
+    assert!(worker.renew(&claim).unwrap());
+    assert_eq!(
+        state.heads.lock().unwrap()[&task_id].lease_expires_at,
+        Some(sql_renewed_capped_exp),
+        "Item B(3): WorkerApi::renew must reconcile an overlong pre-fix mirror DOWN to authoritative SQL expiry"
+    );
+
+    // 2. Same-token coding claim starting from an overlong mirror (12.456789s > SQL 12.123456s) must reconcile DOWN!
+    {
+        let mut h = StatefulHandle(&state);
+        let mut tx = Tx::new(&mut h);
+        on_worker_claim(&mut tx, true, "leo", &claim).unwrap();
+    }
+    assert_eq!(
+        state.heads.lock().unwrap()[&task_id].lease_expires_at,
+        Some(sql_capped_worker_exp),
+        "Item B(3): same-token on_worker_claim must reconcile an overlong mirror DOWN to authoritative SQL expiry"
+    );
+
+    // 3. Review mirror starting from an overlong pre-fix 60s expiry -> review_claim & review_renew must reconcile DOWN!
+    let overlong_review_exp = now + Duration::seconds(60);
+    let sql_review_claim_exp = now + Duration::milliseconds(35_222) + Duration::microseconds(333);
+    let sql_review_renew_exp = now + Duration::milliseconds(42_111) + Duration::microseconds(222);
+
+    state.heads.lock().unwrap().insert(
+        review_id,
+        FakeHead {
+            correlation_id: review_id,
+            parent_correlation_id: Some(task_id),
+            owner_id: "leo".into(),
+            project_alias: "homelab".into(),
+            lifecycle_kind: "peer_review".into(),
+            visibility_boundary: "internal".into(),
+            current_stage: "local".into(),
+            status: "leased".into(),
+            assigned_queue: Some("review.verify".into()),
+            lease_holder: Some("reconciler-1".into()),
+            lease_token: Some(review_token),
+            lease_expires_at: Some(overlong_review_exp),
+            version: 2,
+            last_seq: 2,
+            overview: json!({"task_id": task_id.to_string(), "phase": "local"}),
+            ts: now,
+        },
+    );
+    let review_job = json!({
+        "review_id": review_id.to_string(),
+        "task_id": task_id.to_string(),
+        "attempt_id": attempt_id.to_string(),
+        "project_alias": "homelab",
+        "phase": "local",
+        "lease_token": review_token.to_string(),
+        "status": "checking"
+    });
+    state
+        .review_leases
+        .lock()
+        .unwrap()
+        .insert(review_id, sql_review_renew_exp);
+    let rev_store = PgReviewStore::new(factory.clone());
+    assert!(rev_store.review_renew(&review_job).unwrap());
+    assert_eq!(
+        state.heads.lock().unwrap()[&review_id].lease_expires_at,
+        Some(sql_review_renew_exp),
+        "Item B(3): review_renew must reconcile an overlong pre-fix mirror DOWN to authoritative SQL expiry"
+    );
+
+    state
+        .review_leases
+        .lock()
+        .unwrap()
+        .insert(review_id, sql_review_claim_exp);
+    *state.next_review_claim_job.lock().unwrap() = Some(review_job);
+    let pub_store = PgPublicationStore::with_sessions(factory);
+    assert!(pub_store.review_claim("reconciler-1").unwrap().is_some());
+    assert_eq!(
+        state.heads.lock().unwrap()[&review_id].lease_expires_at,
+        Some(sql_review_claim_exp),
+        "Item B(3): same-token review_claim must reconcile an overlong mirror DOWN to authoritative SQL expiry"
     );
 }

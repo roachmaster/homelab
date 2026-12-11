@@ -149,8 +149,17 @@ impl PgKernelStore {
                     spec.idempotency_key, current.correlation_id
                 )));
             }
+            let head = Self::renew_lease_until_in_tx(
+                tx,
+                owner_id,
+                visibility_boundary,
+                current.correlation_id,
+                spec.lease_token,
+                authoritative_lease_expires_at,
+            )?
+            .unwrap_or(current);
             return Ok(Some(CommittedEvent {
-                head: current,
+                head,
                 event: existing,
                 replayed: true,
             }));
@@ -188,8 +197,9 @@ impl PgKernelStore {
         }))
     }
 
-    /// Monotonically extend an active leased head inside `tx` to the exact SQL-returned
-    /// `authoritative_lease_expires_at`, fenced against `pg_catalog.clock_timestamp()`.
+    /// Reconcile an active leased head inside `tx` to the exact SQL-returned
+    /// `authoritative_lease_expires_at` (extending up OR reconciling an overlong
+    /// pre-fix mirror down), fenced against `pg_catalog.clock_timestamp()`.
     pub(crate) fn renew_lease_until_in_tx(
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
@@ -201,7 +211,7 @@ impl PgKernelStore {
         Self::bind_rls_scope_tx(tx, owner_id, visibility_boundary)?;
         let sql = format!(
             "UPDATE forge_kernel.orchestrations \
-                SET lease_expires_at = GREATEST(lease_expires_at, $1), \
+                SET lease_expires_at = $1, \
                     updated_at = GREATEST(updated_at, pg_catalog.clock_timestamp()) \
               WHERE correlation_id = $2 \
                 AND status = 'leased' \
