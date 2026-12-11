@@ -113,15 +113,17 @@ check_consolidated() {
     pg_isready -q -h /var/run/postgresql -p 5432 ||
         fail 'Consolidated Postgres socket /var/run/postgresql is not ready.'
     # schema_migrations is owned by forge_agent_owner and is not readable by
-    # the forge_agent role, so prove the consolidated head (>= 0087)
-    # structurally through pg_catalog: the kernel sub_events table (0083) and
-    # the branch guardian ledger tables (0087) must all exist.
+    # the forge_agent role, so prove the consolidated head (>= 0085, the
+    # 2026-12-10 cutover head) structurally through pg_catalog: the kernel
+    # sub_events table (0083) and the artifacts_boundary_select RLS policy
+    # (0085) must both exist. Migrations 0086/0087 land with the guardian
+    # deployment, not with this preflight.
     local objects
     objects="$(runuser -u forge_agent -- psql -X -w -h /var/run/postgresql -p 5432 -d forge_agent -Atc \
-        "SELECT count(*) FROM pg_tables WHERE (schemaname, tablename) IN (('forge_kernel', 'sub_events'), ('forge_agent', 'branch_anchors'), ('forge_agent', 'branch_defects'))" 2>/dev/null)" ||
+        "SELECT (SELECT count(*) FROM pg_tables WHERE schemaname = 'forge_kernel' AND tablename = 'sub_events') + (SELECT count(*) FROM pg_policies WHERE schemaname = 'forge_kernel' AND tablename = 'artifacts' AND policyname = 'artifacts_boundary_select')" 2>/dev/null)" ||
         fail 'forge_agent peer-auth check over /var/run/postgresql failed.'
-    [[ "$objects" == 3 ]] ||
-        fail "Consolidated schema objects missing (found $objects of 3); expected the >= 0087 head."
+    [[ "$objects" == 2 ]] ||
+        fail "Consolidated schema objects missing (found $objects of 2); expected the >= 0085 head."
     runuser -u forge_agent -- psql -X -w -h /var/run/postgresql -p 5432 -d forge_agent -Atc \
         "SELECT count(*) FROM forge_kernel.sub_events" >/dev/null 2>&1 ||
         fail 'forge_kernel schema is not reachable as forge_agent.'
