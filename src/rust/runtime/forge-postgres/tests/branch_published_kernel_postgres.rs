@@ -336,9 +336,43 @@ fn publish_order_authority_requires_independent_receipt_and_settles_atomically_i
     });
     assert!(ws_store.settle_publish(forged_lease.lease).unwrap());
 
-    // 3. Record an independently verified receipt derived from `prep_lease` and admit Publish order.
+    // 3. Mismatched candidate_commit or candidate_tree fails closed with 42501; matching
+    //    candidate records an independently verified receipt derived from `prep_lease` and admits Publish.
+    let wrong_commit_err = ws_store
+        .record_verified_publish_receipt(
+            prep_lease,
+            &verification_digest,
+            "forge-ci-verifier",
+            &"9".repeat(40),
+            &tree_sha,
+        )
+        .unwrap_err();
+    assert!(
+        wrong_commit_err.contains("access denied:")
+            && wrong_commit_err.contains("candidate mismatch"),
+        "expected 42501 candidate_commit mismatch refusal, got: {wrong_commit_err}"
+    );
+    let wrong_tree_err = ws_store
+        .record_verified_publish_receipt(
+            prep_lease,
+            &verification_digest,
+            "forge-ci-verifier",
+            &candidate_oid,
+            &"8".repeat(40),
+        )
+        .unwrap_err();
+    assert!(
+        wrong_tree_err.contains("access denied:") && wrong_tree_err.contains("candidate mismatch"),
+        "expected 42501 candidate_tree mismatch refusal, got: {wrong_tree_err}"
+    );
     let receipt_id = ws_store
-        .record_verified_publish_receipt(prep_lease, &verification_digest, "forge-ci-verifier")
+        .record_verified_publish_receipt(
+            prep_lease,
+            &verification_digest,
+            "forge-ci-verifier",
+            &candidate_oid,
+            &tree_sha,
+        )
         .unwrap();
     let pub_lease = ws_store
         .acquire_publish(
@@ -724,6 +758,8 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
             source_lease: prep_lease,
             verification_digest: verification_digest.clone(),
             verified_by: "forge-ci-verifier".into(),
+            candidate_commit: candidate_oid.clone(),
+            candidate_tree: tree_sha.clone(),
         })
         .unwrap_err();
     assert!(
@@ -866,13 +902,58 @@ fn production_verification_handoff_records_receipt_admits_publish_and_refuses_un
     for (k, v) in evidence.as_object().unwrap() {
         verifier_receipt_val[k] = v.clone();
     }
+    let receipt_path = results_dir.join(format!("{prep_lease}.json"));
+
+    // 5a. Well-formed v4 pass receipts naming a DIFFERENT candidate_commit or candidate_tree
+    //     fail closed at M0089 PostgreSQL candidate binding with zero Publish orders admitted.
+    for (field, wrong_oid) in [
+        ("candidate_commit", "9".repeat(40)),
+        ("candidate_tree", "8".repeat(40)),
+    ] {
+        let mut wrong_receipt_val = verifier_receipt_val.clone();
+        wrong_receipt_val[field] = json!(wrong_oid);
+        std::fs::write(
+            &receipt_path,
+            serde_json::to_vec(&wrong_receipt_val).unwrap(),
+        )
+        .unwrap();
+        let mismatch_err = proxy.run(()).unwrap_err();
+        assert!(
+            mismatch_err.to_string().contains("candidate mismatch"),
+            "expected M0089 candidate mismatch for {field}, got: {mismatch_err}"
+        );
+        rt.block_on(async {
+            let admin = cluster.connect("postgres").await.unwrap();
+            let publish_count: i64 = admin
+                .query_one(
+                    "SELECT count(*) FROM forge_agent.workspace_job_orders WHERE agent='agy' AND intent->>'kind'='Publish'",
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                publish_count, 0,
+                "mismatched {field} must admit zero Publish orders"
+            );
+            let receipt_count: i64 = admin
+                .query_one(
+                    "SELECT count(*) FROM forge_kernel.workspace_publish_receipts WHERE source_lease=$1",
+                    &[&prep_lease],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(
+                receipt_count, 0,
+                "mismatched {field} must record zero publish receipts"
+            );
+        });
+    }
+
     let verifier_receipt = serde_json::to_vec(&verifier_receipt_val).unwrap();
     let verifier_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
-    std::fs::write(
-        results_dir.join(format!("{prep_lease}.json")),
-        &verifier_receipt,
-    )
-    .unwrap();
+    std::fs::write(&receipt_path, &verifier_receipt).unwrap();
     let Turn::PublishPending(pub_lease) = proxy.run(()).unwrap() else {
         panic!("expected automatic PublishPending turn from verifier pass receipt");
     };

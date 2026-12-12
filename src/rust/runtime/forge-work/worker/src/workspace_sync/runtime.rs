@@ -75,6 +75,8 @@ pub trait RepairStore {
         _source_lease: Uuid,
         _verification_digest: &str,
         _verified_by: &str,
+        _candidate_commit: &str,
+        _candidate_tree: &str,
     ) -> Result<Uuid, String> {
         Err("verified publish receipt store is not configured".into())
     }
@@ -350,9 +352,16 @@ impl<S: RepairStore> PublishStore for StorePublishRef<'_, S> {
         source_lease: Uuid,
         verification_digest: &str,
         verified_by: &str,
+        candidate_commit: &str,
+        candidate_tree: &str,
     ) -> Result<Uuid, String> {
-        self.0
-            .record_verified_publish_receipt(source_lease, verification_digest, verified_by)
+        self.0.record_verified_publish_receipt(
+            source_lease,
+            verification_digest,
+            verified_by,
+            candidate_commit,
+            candidate_tree,
+        )
     }
 
     fn promote_verified_publish(

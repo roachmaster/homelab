@@ -147,12 +147,25 @@ impl StatementClient for Row {
         );
         match (request.sql, request.kind) {
             (
-                "SELECT forge_agent.record_verified_publish_receipt($1,$2,$3,$4,$5,$6)",
+                "SELECT forge_agent.record_verified_publish_receipt($1,$2,$3,$4,$5,$6,$7,$8)",
                 StatementKind::OptionalRow,
             ) => {
                 let source_lease = arg::<Uuid>(&request, 3, Type::UUID);
                 let digest = arg::<String>(&request, 4, Type::TEXT);
                 let verified_by = arg::<String>(&request, 5, Type::TEXT);
+                let candidate_commit = arg::<String>(&request, 6, Type::TEXT);
+                let candidate_tree = arg::<String>(&request, 7, Type::TEXT);
+                let is_hex40 = |value: &str| {
+                    value.len() == 40
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                };
+                if !is_hex40(&candidate_commit) || !is_hex40(&candidate_tree) {
+                    return Err(AdapterError::Protocol(
+                        "invalid verified publish receipt arguments".into(),
+                    ));
+                }
                 let Some(checkout) = self
                     .observations
                     .get(&source_lease)
@@ -163,6 +176,15 @@ impl StatementClient for Row {
                         "missing bundle-ready workspace verification input".into(),
                     ));
                 };
+                if checkout.get("candidate").and_then(Value::as_str)
+                    != Some(candidate_commit.as_str())
+                    || checkout.get("candidate_tree").and_then(Value::as_str)
+                        != Some(candidate_tree.as_str())
+                {
+                    return Err(AdapterError::AccessDenied(
+                        "verified publish receipt candidate mismatch".into(),
+                    ));
+                }
                 if let Some((id, existing)) = self
                     .publish_receipts
                     .iter()

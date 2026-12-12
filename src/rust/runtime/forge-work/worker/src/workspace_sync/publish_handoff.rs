@@ -8,6 +8,7 @@
 //! Neither files on disk nor caller-supplied `CheckoutReceipt` payloads can
 //! authorize publication.
 
+use super::coordinator::revision;
 use super::{Assignment, PublishGrant, PublishLease};
 use forge_core::{io_client::IoClient, task::Task};
 use uuid::Uuid;
@@ -21,6 +22,8 @@ pub struct BundleVerificationCompletion {
     pub source_lease: Uuid,
     pub verification_digest: String,
     pub verified_by: String,
+    pub candidate_commit: String,
+    pub candidate_tree: String,
 }
 
 impl BundleVerificationCompletion {
@@ -28,6 +31,8 @@ impl BundleVerificationCompletion {
         source_lease: &str,
         verification_digest: String,
         verified_by: String,
+        candidate_commit: String,
+        candidate_tree: String,
     ) -> Result<Self, String> {
         let source_lease = source_lease
             .parse::<Uuid>()
@@ -36,6 +41,8 @@ impl BundleVerificationCompletion {
             source_lease,
             verification_digest,
             verified_by,
+            candidate_commit,
+            candidate_tree,
         };
         completion.validate()?;
         Ok(completion)
@@ -57,6 +64,12 @@ impl BundleVerificationCompletion {
         let actor = self.verified_by.trim();
         if actor.is_empty() || actor.len() > 128 {
             return Err("invalid verifier identity".into());
+        }
+        if !revision(&self.candidate_commit) {
+            return Err("invalid candidate commit revision".into());
+        }
+        if !revision(&self.candidate_tree) {
+            return Err("invalid candidate tree revision".into());
         }
         Ok(())
     }
@@ -113,6 +126,8 @@ pub trait PublishStore {
         source_lease: Uuid,
         verification_digest: &str,
         verified_by: &str,
+        candidate_commit: &str,
+        candidate_tree: &str,
     ) -> Result<Uuid, String>;
 
     fn promote_verified_publish(
@@ -165,6 +180,8 @@ where
             completion.source_lease,
             &completion.verification_digest,
             completion.verified_by.trim(),
+            &completion.candidate_commit,
+            &completion.candidate_tree,
         )?;
         if receipt_id.is_nil() {
             return Err("store returned nil verified publish receipt id".into());
@@ -235,7 +252,7 @@ mod tests {
     struct MemoryPublishStore {
         holder: Uuid,
         ledger: Mutex<WorkspaceLedger>,
-        bundle_ready_lease: Option<Uuid>,
+        bundle_ready_lease: Option<(Uuid, String, String)>,
         recorded_receipt: Mutex<Option<(Uuid, String)>>,
     }
 
@@ -245,9 +262,18 @@ mod tests {
             source_lease: Uuid,
             verification_digest: &str,
             _verified_by: &str,
+            candidate_commit: &str,
+            candidate_tree: &str,
         ) -> Result<Uuid, String> {
-            if self.bundle_ready_lease != Some(source_lease) {
+            let Some((lease, expected_commit, expected_tree)) = self.bundle_ready_lease.as_ref()
+            else {
                 return Err("missing bundle-ready workspace verification input".into());
+            };
+            if *lease != source_lease {
+                return Err("missing bundle-ready workspace verification input".into());
+            }
+            if expected_commit != candidate_commit || expected_tree != candidate_tree {
+                return Err("verified publish receipt candidate mismatch".into());
             }
             let receipt_id = Uuid::new_v4();
             *self.recorded_receipt.lock().unwrap() =
@@ -339,10 +365,16 @@ mod tests {
         let prep_lease = Uuid::new_v4();
         let _ = ledger.acquire_sync(holder, prep_lease);
 
+        let candidate_commit = "3".repeat(40);
+        let candidate_tree = "4".repeat(40);
         let store = MemoryPublishStore {
             holder,
             ledger: Mutex::new(ledger),
-            bundle_ready_lease: Some(prep_lease),
+            bundle_ready_lease: Some((
+                prep_lease,
+                candidate_commit.clone(),
+                candidate_tree.clone(),
+            )),
             recorded_receipt: Mutex::new(None),
         };
         let task = WorkspacePublishHandoffTask::new(
@@ -353,11 +385,25 @@ mod tests {
         .unwrap();
 
         let digest = "b".repeat(64);
+        let wrong_commit = task
+            .run(BundleVerificationCompletion {
+                source_lease: prep_lease,
+                verification_digest: digest.clone(),
+                verified_by: "forge-ci-verifier".into(),
+                candidate_commit: "9".repeat(40),
+                candidate_tree: candidate_tree.clone(),
+            })
+            .unwrap_err();
+        assert!(wrong_commit.contains("candidate mismatch"));
+        assert!(store.active_publish().unwrap().is_none());
+
         let outcome = task
             .run(BundleVerificationCompletion {
                 source_lease: prep_lease,
                 verification_digest: digest.clone(),
                 verified_by: "forge-ci-verifier".into(),
+                candidate_commit,
+                candidate_tree,
             })
             .unwrap();
         assert_eq!(outcome.lease.verification_receipt_id, outcome.receipt_id);
@@ -407,6 +453,8 @@ mod tests {
                 source_lease: prep_lease,
                 verification_digest: "d".repeat(64),
                 verified_by: "forge-ci-verifier".into(),
+                candidate_commit: "3".repeat(40),
+                candidate_tree: "4".repeat(40),
             })
             .unwrap_err();
         assert!(err.contains("missing bundle-ready"));
@@ -419,6 +467,8 @@ mod tests {
             source_lease: Uuid::nil(),
             verification_digest: "a".repeat(64),
             verified_by: "forge-ci-verifier".into(),
+            candidate_commit: "3".repeat(40),
+            candidate_tree: "4".repeat(40),
         }
         .validate()
         .is_err());
@@ -426,6 +476,8 @@ mod tests {
             source_lease: Uuid::new_v4(),
             verification_digest: "0".repeat(64),
             verified_by: "forge-ci-verifier".into(),
+            candidate_commit: "3".repeat(40),
+            candidate_tree: "4".repeat(40),
         }
         .validate()
         .is_err());
@@ -433,6 +485,26 @@ mod tests {
             source_lease: Uuid::new_v4(),
             verification_digest: "a".repeat(64),
             verified_by: "   ".into(),
+            candidate_commit: "3".repeat(40),
+            candidate_tree: "4".repeat(40),
+        }
+        .validate()
+        .is_err());
+        assert!(BundleVerificationCompletion {
+            source_lease: Uuid::new_v4(),
+            verification_digest: "a".repeat(64),
+            verified_by: "forge-ci-verifier".into(),
+            candidate_commit: "not-a-sha".into(),
+            candidate_tree: "4".repeat(40),
+        }
+        .validate()
+        .is_err());
+        assert!(BundleVerificationCompletion {
+            source_lease: Uuid::new_v4(),
+            verification_digest: "a".repeat(64),
+            verified_by: "forge-ci-verifier".into(),
+            candidate_commit: "3".repeat(40),
+            candidate_tree: "not-a-sha".into(),
         }
         .validate()
         .is_err());
@@ -445,8 +517,16 @@ impl<T: PublishStore + ?Sized> PublishStore for &T {
         source_lease: Uuid,
         verification_digest: &str,
         verified_by: &str,
+        candidate_commit: &str,
+        candidate_tree: &str,
     ) -> Result<Uuid, String> {
-        (**self).record_verified_publish_receipt(source_lease, verification_digest, verified_by)
+        (**self).record_verified_publish_receipt(
+            source_lease,
+            verification_digest,
+            verified_by,
+            candidate_commit,
+            candidate_tree,
+        )
     }
 
     fn promote_verified_publish(

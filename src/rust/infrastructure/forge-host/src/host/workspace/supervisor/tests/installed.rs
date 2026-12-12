@@ -501,6 +501,28 @@ fn installed_workspace_control_and_supervisor_complete_publish_handoff_on_verifi
     trigger_turn(false);
     assert_eq!(db.orders().len(), 1);
 
+    // Well-formed v4 receipts naming a different candidate_commit or candidate_tree
+    // must fail closed at the M0089 SQL boundary with zero Publish orders admitted.
+    let mut wrong_commit_receipt = verifier_receipt_val.clone();
+    wrong_commit_receipt["candidate_commit"] = json!("9".repeat(40));
+    std::fs::write(
+        &receipt_path,
+        serde_json::to_vec(&wrong_commit_receipt).unwrap(),
+    )
+    .unwrap();
+    trigger_turn(false);
+    assert_eq!(db.orders().len(), 1);
+
+    let mut wrong_tree_receipt = verifier_receipt_val.clone();
+    wrong_tree_receipt["candidate_tree"] = json!("8".repeat(40));
+    std::fs::write(
+        &receipt_path,
+        serde_json::to_vec(&wrong_tree_receipt).unwrap(),
+    )
+    .unwrap();
+    trigger_turn(false);
+    assert_eq!(db.orders().len(), 1);
+
     let verifier_receipt = serde_json::to_vec(&verifier_receipt_val).unwrap();
     let expected_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
     std::fs::write(&receipt_path, &verifier_receipt).unwrap();

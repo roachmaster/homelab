@@ -57,7 +57,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=85 AND name='fsm_kernel_artifact_boundary_rls'), \
                     bool_or(version=86 AND name='fsm_kernel_sub_events_artifact_entitlement'), \
                     bool_or(version=87 AND name='branch_guardian_and_defects'), \
-                    bool_or(version=88 AND name='workspace_publish_authority') \
+                    bool_or(version=88 AND name='workspace_publish_authority'), \
+                    bool_or(version=89 AND name='workspace_publish_candidate_binding') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -65,7 +66,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .unwrap();
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert!(row.get::<_, i32>(3) >= 88);
+        assert!(row.get::<_, i32>(3) >= 89);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -89,6 +90,10 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
         assert!(
             row.get::<_, bool>(9),
             "migration 0088 (workspace_publish_authority) must be recorded"
+        );
+        assert!(
+            row.get::<_, bool>(10),
+            "migration 0089 (workspace_publish_candidate_binding) must be recorded"
         );
         let policies = peer.query(
             "SELECT c.relname::text, c.relrowsecurity, p.polqual IS NOT NULL, p.polwithcheck IS NOT NULL \
@@ -164,14 +169,9 @@ fn migration_0082_drops_stale_tables_from_scratch_and_idempotently() {
     });
 }
 
-fn run_cluster_psql(
-    cluster: &DisposablePostgresCluster,
-    user: &str,
-    extra_args: &[String],
-) {
-    let client = forge_clients::process::SystemProcessClient::new(
-        forge_clients::process::Config::default(),
-    );
+fn run_cluster_psql(cluster: &DisposablePostgresCluster, user: &str, extra_args: &[String]) {
+    let client =
+        forge_clients::process::SystemProcessClient::new(forge_clients::process::Config::default());
     let mut args = vec![
         "-h".to_string(),
         cluster.root.to_string_lossy().into_owned(),
@@ -279,7 +279,7 @@ fn live_m59_with_muse_events_and_m55_upgrades_cleanly_through_head_and_verifies(
     cluster.apply_and_verify().unwrap();
 
     let check_sql = concat!(
-        "SELECT (SELECT max(version) FROM forge_agent.schema_migrations) >= 84, ",
+        "SELECT (SELECT max(version) FROM forge_agent.schema_migrations) >= 89, ",
         "to_regclass('forge_agent.jenkins_events') IS NULL, ",
         "to_regclass('forge_agent.mail_threads') IS NULL, ",
         "to_regclass('forge_kernel.orchestrations') IS NOT NULL, ",
