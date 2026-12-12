@@ -4,10 +4,76 @@ mod chart;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+const NATS_SERVER_CONF_TEMPLATE: &str =
+    include_str!("../../../../resources/deploy/k8s/charts/forge-jetstream/files/nats-server.conf");
+const JETSTREAM_WORKSPACE_TPL: &str = include_str!(
+    "../../../../resources/deploy/k8s/charts/forge-jetstream/templates/_workspace.tpl"
+);
+const RELEASE_ROLES_JSON: &str = include_str!(
+    "../../../../resources/deploy/k8s/charts/forge-jetstream/files/release-roles.json"
+);
+const OWNED_RELEASE_CONSUMERS_JSON: &str = include_str!(
+    "../../../../resources/deploy/k8s/charts/forge-jetstream/files/owned-release-consumers.json"
+);
+
+const EXPECTED_RELEASE_ROLES: [&str; 8] = [
+    "portal",
+    "mcp",
+    "source-agent",
+    "ci",
+    "pg-proxy",
+    "event-relay",
+    "branch-guardian",
+    "github-observer",
+];
+
+#[test]
+fn release_subscriber_template_grants_stager_inbox_for_all_eight_roles() {
+    let mut configured_roles = BTreeSet::new();
+    for raw in [RELEASE_ROLES_JSON, OWNED_RELEASE_CONSUMERS_JSON] {
+        let entries: Vec<Value> = serde_json::from_str(raw).expect("parse release roles json");
+        for entry in entries {
+            configured_roles.insert(
+                entry["name"]
+                    .as_str()
+                    .expect("release role name")
+                    .to_owned(),
+            );
+        }
+    }
+    let expected: BTreeSet<String> = EXPECTED_RELEASE_ROLES
+        .iter()
+        .map(|r| (*r).to_owned())
+        .collect();
+    assert_eq!(configured_roles, expected);
+    assert!(
+        NATS_SERVER_CONF_TEMPLATE.contains("# release subscriber accounts"),
+        "nats-server.conf must retain the release subscriber accounts anchor"
+    );
+    let (_, release_users_block) = JETSTREAM_WORKSPACE_TPL
+        .split_once("define \"forge-jetstream.release-users\"")
+        .expect("missing forge-jetstream.release-users template");
+    let (release_users_block, _) = release_users_block
+        .split_once("define \"forge-jetstream.roles\"")
+        .expect("missing forge-jetstream.roles template");
+    assert!(
+        release_users_block.contains(
+            "subscribe: [\"_INBOX.FORGE.RELEASE.{{ upper $role }}.>\", \"_INBOX.stager.{{ $role }}.>\"]"
+        ),
+        "release-users template must grant both _INBOX.FORGE.RELEASE.<ROLE>.> and _INBOX.stager.<role>.>"
+    );
+}
+
 #[test]
 #[ignore = "requires the installed Helm client"]
 fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route() {
     let docs = chart::documents();
+    let rendered_nats_conf = docs
+        .iter()
+        .find(|d| d["kind"] == "ConfigMap" && d["metadata"]["name"] == "forge-jetstream")
+        .expect("missing forge-jetstream ConfigMap")["data"]["nats-server.conf"]
+        .as_str()
+        .expect("missing rendered nats-server.conf");
     let mut credentials = BTreeMap::new();
     let mut distinct = BTreeSet::new();
     for doc in docs.iter().filter(|doc| doc["kind"] == "Secret") {
@@ -46,6 +112,28 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         assert!(
             canonical == credentials[&(ns, secret.as_str())],
             "subscriber credential differs from its broker account"
+        );
+        let user_block = rendered_nats_conf
+            .split_once(&format!("user: \"release-{role}\""))
+            .unwrap_or_else(|| {
+                panic!("rendered nats-server.conf missing user block for release-{role}")
+            })
+            .1
+            .split_once('}')
+            .expect("unclosed permissions block for release user")
+            .0;
+        let subscribe = user_block
+            .lines()
+            .find(|line| line.contains("subscribe:"))
+            .unwrap_or_else(|| panic!("release-{role} block missing subscribe line"))
+            .trim();
+        assert_eq!(
+            subscribe,
+            format!(
+                "subscribe: [\"_INBOX.FORGE.RELEASE.{}.>\", \"_INBOX.stager.{role}.>\"]",
+                role.to_ascii_uppercase()
+            ),
+            "release-{role} subscribe grants drifted"
         );
         if ns != "cicd" {
             remotes.insert((ns, secret));

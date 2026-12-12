@@ -12,7 +12,7 @@ ownedRelease:
     binarySubPath: latest/bin/forge-service-stager
     sourceMode: local-pvc
     natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
-    dispatchOrigin: https://runner.mission-control.internal
+    dispatchOrigin: http://192.168.4.162:18083
     dispatchSecret: forge-service-stager-dispatch
     natsSecret: forge-jetstream-release-github-observer
 observer:
