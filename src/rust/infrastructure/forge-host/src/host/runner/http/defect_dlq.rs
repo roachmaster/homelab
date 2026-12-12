@@ -46,9 +46,11 @@ impl DefectDlqIngress {
 pub fn load_coding_worker_token(
     env: &HashMap<String, String>,
     reserved: &[Option<&str>],
-) -> Result<Option<String>, String> {
+) -> Result<String, String> {
     let reserved: Vec<&str> = reserved.iter().flatten().copied().collect();
     load_scoped_token(env, "coding-worker.token", &reserved)
+        .map_err(|error| format!("coding-worker.token: {error}"))?
+        .ok_or_else(|| "Missing required credential coding-worker.token".into())
 }
 
 /// Dispatch `defect.dlq.claim@1` and `defect.dlq.settle@1` strictly through the

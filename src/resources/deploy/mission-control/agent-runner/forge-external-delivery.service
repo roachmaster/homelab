@@ -1,7 +1,7 @@
 [Unit]
 Description=Forge leased Jenkins verification and guarded external source delivery
-Requires=postgresql@16-main.service jenkins.service
-After=postgresql@16-main.service jenkins.service forge-jenkins-ci-agent.service network-online.target
+Requires=postgresql@16-main.service
+After=postgresql@16-main.service network-online.target
 Wants=network-online.target
 
 [Service]

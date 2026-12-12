@@ -12,6 +12,7 @@ Environment=FORGE_RELEASE_GLOBAL_ROOT=/var/lib/forge-release/global-release
 Environment=FORGE_RELEASE_WEB_ROOT=/var/lib/forge-release/global-release-web
 Environment=FORGE_RELEASE_GLOBAL_ROOT=/global-release
 EnvironmentFile=-/etc/homelab-forge/agent-runner/runner.env
+LoadCredential=coding-worker.token:/etc/homelab-forge/agent-runner/coding-worker.token
 LoadCredential=runner.token:/etc/homelab-forge/agent-runner/token
 LoadCredential=drive-packet.token:/etc/homelab-forge/agent-runner/drive-packet.token
 LoadCredential=forge.token:/etc/homelab-forge/web/llama.token

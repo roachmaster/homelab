@@ -3,6 +3,13 @@ use super::*;
 use serde_json::json;
 
 impl TrustedDeliveryPort {
+    fn main_quarantine_open(&self, project: &str, branch: Option<&str>) -> DeliveryResult<bool> {
+        let check = self.main_defect_check.as_ref().ok_or_else(|| {
+            DeliveryError::Unavailable("Main quarantine ledger is not configured".into())
+        })?;
+        check(project, branch)
+    }
+
     pub fn merge(
         &mut self,
         request: &Value,
@@ -153,6 +160,26 @@ impl TrustedDeliveryPort {
                 );
             }
         }
+        let source_branch = request["source_branch"]
+            .as_str()
+            .filter(|branch| {
+                crate::worker::agent_branch::branch_scope_for_branch(branch)
+                    .ok()
+                    .as_deref()
+                    == verification["branch_scope"].as_str()
+                    && verification["branch_scope"].as_str().is_some()
+            })
+            .map(|branch| format!("refs/heads/{branch}"));
+        let hold = || {
+            json!({
+                "status": "pending",
+                "receipt": request["previous_receipt"],
+                "summary": "Main merge held for guardian Order-3 quarantine clearance.",
+            })
+        };
+        if self.main_quarantine_open(&project, source_branch.as_deref())? {
+            return Ok(hold());
+        }
         // Only the sanitized commit and its already-public
         // main ancestry leave the quarantine. The raw
         // external author's private history never does.
@@ -203,6 +230,9 @@ impl TrustedDeliveryPort {
             }));
         }
         require_lease()?;
+        if self.main_quarantine_open(&project, source_branch.as_deref())? {
+            return Ok(hold());
+        }
         crate::publication::publication_clients::main_ref::update(
             &project_config.repository,
             &expected,

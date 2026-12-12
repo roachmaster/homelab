@@ -80,7 +80,7 @@ fn defect_dlq_front_door_enforces_scope_and_dispatches_claim_and_settle_via_brid
         assigned_agent: None,
         lease_token: None,
         lease_expires_at_unix_ms: None,
-        repair_attempts: 0,
+        repair_attempts: 1,
         max_attempts: 2,
         no_progress_streak: 0,
         last_attempt_tree_sha: None,
@@ -88,7 +88,20 @@ fn defect_dlq_front_door_enforces_scope_and_dispatches_claim_and_settle_via_brid
         created_at_unix_ms: 1_796_950_000_000,
     });
 
-    let ingress = DefectDlqIngress::with_store(store.clone(), WORKER_TOKEN.into());
+    let credentials =
+        std::env::temp_dir().join(format!("forge-dlq-credentials-{}", Uuid::new_v4()));
+    std::fs::create_dir(&credentials).unwrap();
+    let env = std::collections::HashMap::from([(
+        "CREDENTIALS_DIRECTORY".into(),
+        credentials.display().to_string(),
+    )]);
+    assert!(load_coding_worker_token(&env, &[Some(RUNNER_TOKEN)])
+        .unwrap_err()
+        .contains("coding-worker.token"));
+    std::fs::write(credentials.join("coding-worker.token"), WORKER_TOKEN).unwrap();
+    let token = load_coding_worker_token(&env, &[Some(RUNNER_TOKEN)]).unwrap();
+    std::fs::remove_dir_all(credentials).unwrap();
+    let ingress = DefectDlqIngress::with_store(store.clone(), token);
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));

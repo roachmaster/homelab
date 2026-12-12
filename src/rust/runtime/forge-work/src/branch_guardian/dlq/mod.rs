@@ -548,6 +548,9 @@ pub fn compute_settle_transition(
         }
         DlqSettleOutcome::AttemptFailed {
             attempt_tree_sha, ..
+        }
+        | DlqSettleOutcome::EscalateBudgetSpent {
+            attempt_tree_sha, ..
         } => {
             let next_attempts = existing.repair_attempts.saturating_add(1);
             let same_tree = attempt_tree_sha.is_some()
@@ -561,6 +564,9 @@ pub fn compute_settle_transition(
                 .clone()
                 .or_else(|| existing.last_attempt_tree_sha.clone());
             let exhausted = next_attempts >= existing.max_attempts || next_no_progress >= 2;
+            if matches!(outcome, DlqSettleOutcome::EscalateBudgetSpent { .. }) && !exhausted {
+                return Err(DlqError::Invalid("defect repair budget remains".into()));
+            }
             let (status, target, remaining) = if exhausted {
                 (
                     DefectStatus::UnclaimedPool,
@@ -592,39 +598,6 @@ pub fn compute_settle_transition(
                 repair_attempts: next_attempts,
                 max_attempts: existing.max_attempts,
                 no_progress_streak: next_no_progress,
-                last_attempt_tree_sha: next_tree,
-                repair_commit_oid: None,
-                notification: Some(notice),
-            })
-        }
-        DlqSettleOutcome::EscalateBudgetSpent {
-            attempt_tree_sha, ..
-        } => {
-            let next_attempts = existing
-                .repair_attempts
-                .saturating_add(1)
-                .max(existing.max_attempts);
-            let next_tree = attempt_tree_sha
-                .clone()
-                .or_else(|| existing.last_attempt_tree_sha.clone());
-            let notice = build_defect_notification(
-                existing.defect_id,
-                existing.failed_tier,
-                "unclaimed",
-                &existing.culprit_oid,
-                &existing.healthy_anchor_oid,
-                &existing.source_branch,
-                &existing.repro_target,
-                &existing.failure_artifact_sha256,
-                0,
-            )?;
-            Ok(DlqSettleReceipt {
-                defect_id: existing.defect_id,
-                status: DefectStatus::UnclaimedPool,
-                assigned_agent: None,
-                repair_attempts: next_attempts,
-                max_attempts: existing.max_attempts,
-                no_progress_streak: existing.no_progress_streak,
                 last_attempt_tree_sha: next_tree,
                 repair_commit_oid: None,
                 notification: Some(notice),

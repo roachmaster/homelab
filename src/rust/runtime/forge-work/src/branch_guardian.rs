@@ -380,6 +380,7 @@ impl<'a> BranchGuardian<'a> {
             }
             _ => None,
         };
+        let mut prechecked_tree = None;
         if let Some(defect) = precheck_defect {
             let GitResponse::Staged(inspected) = self.git.execute(GitRequest::InspectRef {
                 config: self.config,
@@ -427,6 +428,7 @@ impl<'a> BranchGuardian<'a> {
                     "defect_id": defect.defect_id.to_string(),
                     "culprit_oid": defect.culprit_oid,
                     "candidate_oid": event.after_oid,
+                    "candidate_tree_sha": inspected.candidate.tree,
                     "healthy_anchor_oid": turn.healthy.oid,
                     "source_branch": event.ref_name,
                     "repro_target": failure.repro_target,
@@ -448,6 +450,7 @@ impl<'a> BranchGuardian<'a> {
                 self.settle(turn, event, decision.clone(), vec![notice])?;
                 return Ok(decision);
             }
+            prechecked_tree = Some(inspected.candidate.tree);
         }
         let GitResponse::Staged(staged) = self.git.execute(GitRequest::FetchAndStage {
             config: self.config,
@@ -463,6 +466,13 @@ impl<'a> BranchGuardian<'a> {
                 .any(|revision| !valid_oid(&revision.oid) || !valid_oid(&revision.tree))
         {
             return Err(GuardianError::Contract);
+        }
+        if prechecked_tree.is_some_and(|tree| tree != staged.candidate.tree) {
+            let decision = Decision::Refused {
+                reason: RefusalReason::ReceiptMismatch,
+            };
+            self.settle(turn, event, decision.clone(), Vec::new())?;
+            return Ok(decision);
         }
         let (decision, notifications) = self.decide(&turn, staged, &author, &event)?;
         self.settle(turn, event, decision.clone(), notifications)?;

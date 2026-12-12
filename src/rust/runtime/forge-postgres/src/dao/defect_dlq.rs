@@ -18,7 +18,7 @@ use forge_work::branch_guardian::dlq::{
     DlqClaimRequest, DlqError, DlqRequest, DlqResponse, DlqSettleOutcome, DlqSettleReceipt,
     DlqSettleRequest,
 };
-use forge_work::branch_guardian::OpenDefect;
+use forge_work::branch_guardian::{Notification, OpenDefect};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -158,9 +158,16 @@ impl PgDefectDlqStore {
         project_alias: &str,
         branch: &str,
     ) -> Result<Option<OpenDefect>, DlqError> {
+        self.open_defect(project_alias, Some(branch))
+    }
+
+    /// With no verified branch identity, conservatively check the whole project.
+    pub(crate) fn open_defect(
+        &self,
+        project_alias: &str,
+        branch: Option<&str>,
+    ) -> Result<Option<OpenDefect>, DlqError> {
         let owner = self.owner_id.clone();
-        let project = project_alias.to_owned();
-        let branch = branch.to_owned();
         let mut found: Result<Option<OpenDefect>, DlqError> = Ok(None);
         execute_transaction(
             self.transactions.as_ref(),
@@ -176,7 +183,7 @@ impl PgDefectDlqStore {
                       WHERE owner_id = $1 \
                         AND project_alias = $2 \
                         AND ( \
-                            source_branch = $3 \
+                            $3::text IS NULL OR source_branch = $3 \
                             OR (status IN ('claimed', 'verifying_high_order') \
                                 AND assigned_agent IS NOT NULL \
                                 AND ('refs/heads/feature/' || assigned_agent) = $3) \
@@ -185,7 +192,7 @@ impl PgDefectDlqStore {
                       ORDER BY required_order DESC, created_at ASC, defect_id ASC \
                       LIMIT 1"
                 );
-                let rows = match tx.query_rows(&sql, &[&owner, &project, &branch]) {
+                let rows = match tx.query_rows(&sql, &[&owner, &project_alias, &branch]) {
                     Ok(rows) => rows,
                     Err(err) => {
                         found = Err(map_adapter_err(err));
@@ -212,20 +219,41 @@ impl PgDefectDlqStore {
     ) -> Result<DefectStatus, DlqError> {
         let owner = self.owner_id.clone();
         let candidate_tree = candidate_tree_sha.map(str::to_owned);
-        let mut outcome: Result<DefectStatus, DlqError> = Err(DlqError::Contract(
-            "precheck failure did not execute".into(),
-        ));
-        execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
-            outcome = Self::record_precheck_failure_in_tx(
-                tx,
-                &owner,
-                defect_id,
-                candidate_tree.as_deref(),
-            );
-            Ok(())
-        })
-        .map_err(map_adapter_err)?;
-        outcome
+        let mut rejected = None;
+        let result =
+            execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
+                let outcome = Self::record_precheck_failure_in_tx(
+                    tx,
+                    &owner,
+                    defect_id,
+                    candidate_tree.as_deref(),
+                )
+                .and_then(|(correlation, receipt)| {
+                    let payload = json!({
+                        "defect_id": defect_id,
+                        "status": receipt.status.as_str(),
+                        "repair_attempts": receipt.repair_attempts,
+                        "no_progress_streak": receipt.no_progress_streak,
+                    });
+                    Self::append_event(
+                        tx,
+                        &owner,
+                        correlation,
+                        "precheck_failed",
+                        forge_work::branch_guardian::routes::GUARDIAN_PRINCIPAL,
+                        &format!("defect-precheck:{defect_id}"),
+                        &payload,
+                        receipt.notification.as_ref(),
+                    )?;
+                    Ok(receipt.status)
+                });
+                outcome.map_err(|error| {
+                    let rollback = AdapterError::OutcomeConflict(error.to_string());
+                    rejected = Some(error);
+                    rollback
+                })
+            });
+        result.map_err(|error| rejected.unwrap_or_else(|| map_adapter_err(error)))
     }
 
     /// Resolve a `branch_defects` row upon clean promotion on `main`.
@@ -279,12 +307,11 @@ impl PgDefectDlqStore {
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
         req: &DlqClaimRequest,
-        now_ms: i64,
+        clock: &ClockMsFn,
     ) -> Result<Option<ClaimedDefect>, DlqError> {
         req.validate()?;
         bind_internal_rls(tx, owner_id)?;
-        let now_utc = ms_to_utc(now_ms)?;
-        let expires_utc = now_utc + Duration::seconds(i64::from(req.lease_ttl_secs));
+        let now_utc = ms_to_utc(clock())?;
         let sql = format!(
             "SELECT {DEFECT_COLUMNS} \
                FROM forge_kernel.branch_defects \
@@ -326,6 +353,7 @@ impl PgDefectDlqStore {
         };
         let record = decode_defect_row(row)?;
         let lease_token = Uuid::new_v4();
+        let expires_utc = ms_to_utc(clock())? + Duration::seconds(i64::from(req.lease_ttl_secs));
         let affected = tx
             .execute_count(
                 "UPDATE forge_kernel.branch_defects \
@@ -378,7 +406,7 @@ impl PgDefectDlqStore {
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
         req: &DlqSettleRequest,
-        now_ms: i64,
+        clock: &ClockMsFn,
     ) -> Result<DlqSettleReceipt, DlqError> {
         req.validate()?;
         bind_internal_rls(tx, owner_id)?;
@@ -405,7 +433,7 @@ impl PgDefectDlqStore {
         }
         if existing
             .lease_expires_at_unix_ms
-            .is_none_or(|exp| exp <= now_ms)
+            .is_none_or(|exp| exp <= clock())
         {
             return Err(DlqError::LeaseExpired("defect lease has expired".into()));
         }
@@ -444,26 +472,6 @@ impl PgDefectDlqStore {
             ));
         }
 
-        // Append an immutable kernel sub-event on the defect's guardian turn
-        // recording the repair commit or escalation, plus any atomic outbox wakeup.
-        let seq_rows = tx
-            .query_rows(
-                "UPDATE forge_kernel.orchestrations \
-                    SET last_seq = last_seq + 1, \
-                        version = version + 1, \
-                        updated_at = pg_catalog.clock_timestamp() \
-                  WHERE owner_id = $1 AND correlation_id = $2 \
-                  RETURNING last_seq",
-                &[&owner_id, &existing.guardian_turn_id],
-            )
-            .map_err(map_adapter_err)?;
-        let Some(seq_row) = seq_rows.first() else {
-            return Err(DlqError::Store(
-                "guardian orchestration row missing for branch_defect".into(),
-            ));
-        };
-        let next_seq: i64 = seq_row.get(0);
-        let sub_event_id = Uuid::new_v4();
         let (node_name, summary_text) = match &req.outcome {
             DlqSettleOutcome::RepairSubmitted { summary, .. } => {
                 ("repair_submitted", summary.as_deref().unwrap_or(""))
@@ -474,10 +482,7 @@ impl PgDefectDlqStore {
             }
         };
         let actor_id = format!("forge_coding_worker:{}", req.agent);
-        let idempotency_key = format!(
-            "defect-dlq:{}:{}:{next_seq}",
-            req.defect_id, req.lease_token
-        );
+        let idempotency_key = format!("defect-dlq:{}:{}", req.defect_id, req.lease_token);
         let sub_payload = json!({
             "defect_id": req.defect_id.to_string(),
             "agent": req.agent,
@@ -488,13 +493,58 @@ impl PgDefectDlqStore {
             "last_attempt_tree_sha": receipt.last_attempt_tree_sha,
             "summary": summary_text,
         });
+        Self::append_event(
+            tx,
+            owner_id,
+            existing.guardian_turn_id,
+            node_name,
+            &actor_id,
+            &idempotency_key,
+            &sub_payload,
+            receipt.notification.as_ref(),
+        )?;
+        Ok(receipt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_event(
+        tx: &mut Tx<'_, '_>,
+        owner_id: &str,
+        correlation: Uuid,
+        node_name: &str,
+        actor_id: &str,
+        event_key: &str,
+        sub_payload: &Value,
+        notification: Option<&Notification>,
+    ) -> Result<(), DlqError> {
+        // Append an immutable kernel sub-event on the defect's guardian turn
+        // recording the repair commit or escalation, plus any atomic outbox wakeup.
+        let seq_rows = tx
+            .query_rows(
+                "UPDATE forge_kernel.orchestrations \
+                    SET last_seq = last_seq + 1, \
+                        version = version + 1, \
+                        updated_at = pg_catalog.clock_timestamp() \
+                  WHERE owner_id = $1 AND correlation_id = $2 \
+                  RETURNING last_seq",
+                &[&owner_id, &correlation],
+            )
+            .map_err(map_adapter_err)?;
+        let Some(seq_row) = seq_rows.first() else {
+            return Err(DlqError::Store(
+                "guardian orchestration row missing for branch_defect".into(),
+            ));
+        };
+        let next_seq: i64 = seq_row.get(0);
+        let sub_event_id = Uuid::new_v4();
+        let idempotency_key = format!("{event_key}:{next_seq}");
         tx.execute_count(
             "INSERT INTO forge_kernel.sub_events ( \
                  correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
                  actor_id, idempotency_key, causation_ids, artifact_sha256, payload \
              ) VALUES ($1, $2, $3, 'stage', 'defect_dlq', $4, $5, $6, '{}'::uuid[], NULL, $7)",
             &[
-                &existing.guardian_turn_id,
+                &correlation,
                 &next_seq,
                 &sub_event_id,
                 &node_name,
@@ -505,7 +555,7 @@ impl PgDefectDlqStore {
         )
         .map_err(map_adapter_err)?;
 
-        if let Some(notice) = &receipt.notification {
+        if let Some(notice) = notification {
             let outbox_payload: Value = serde_json::from_slice(&notice.payload)
                 .map_err(|_| DlqError::Contract("invalid defect notification JSON".into()))?;
             let stream_name = notice.stream;
@@ -515,7 +565,7 @@ impl PgDefectDlqStore {
                  ) VALUES ($1, $2, $3, $4, $5, $6)",
                 &[
                     &owner_id,
-                    &existing.guardian_turn_id,
+                    &correlation,
                     &sub_event_id,
                     &stream_name,
                     &notice.subject,
@@ -524,7 +574,7 @@ impl PgDefectDlqStore {
             )
             .map_err(map_adapter_err)?;
         }
-        Ok(receipt)
+        Ok(())
     }
 
     pub(crate) fn record_precheck_failure_in_tx(
@@ -532,7 +582,7 @@ impl PgDefectDlqStore {
         owner_id: &str,
         defect_id: Uuid,
         candidate_tree_sha: Option<&str>,
-    ) -> Result<DefectStatus, DlqError> {
+    ) -> Result<(Uuid, DlqSettleReceipt), DlqError> {
         bind_internal_rls(tx, owner_id)?;
         let select_sql = format!(
             "SELECT {DEFECT_COLUMNS} \
@@ -597,7 +647,35 @@ impl PgDefectDlqStore {
             ],
         )
         .map_err(map_adapter_err)?;
-        Ok(next_status)
+        let notification = forge_work::branch_guardian::dlq::build_defect_notification(
+            defect_id,
+            existing.failed_tier,
+            if exhausted {
+                "unclaimed"
+            } else {
+                &existing.author_agent
+            },
+            &existing.culprit_oid,
+            &existing.healthy_anchor_oid,
+            &existing.source_branch,
+            &existing.repro_target,
+            &existing.failure_artifact_sha256,
+            existing.max_attempts.saturating_sub(next_attempts),
+        )?;
+        Ok((
+            existing.guardian_turn_id,
+            DlqSettleReceipt {
+                defect_id,
+                status: next_status,
+                assigned_agent: next_assigned,
+                repair_attempts: next_attempts,
+                max_attempts: existing.max_attempts,
+                no_progress_streak: next_no_progress,
+                last_attempt_tree_sha: next_tree,
+                repair_commit_oid: None,
+                notification: Some(notification),
+            },
+        ))
     }
 }
 
@@ -608,23 +686,24 @@ impl IoClient for PgDefectDlqStore {
 
     fn execute(&self, request: DlqRequest) -> Result<DlqResponse, DlqError> {
         let owner = self.owner_id.clone();
-        let now_ms = (self.clock)();
-        let mut outcome: Result<DlqResponse, DlqError> = Err(DlqError::Contract(
-            "defect dlq transaction did not execute".into(),
-        ));
-        execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
-            outcome = match &request {
-                DlqRequest::Claim(req) => {
-                    Self::claim_tx(tx, &owner, req, now_ms).map(DlqResponse::Claimed)
-                }
-                DlqRequest::Settle(req) => {
-                    Self::settle_tx(tx, &owner, req, now_ms).map(DlqResponse::Settled)
-                }
-            };
-            Ok(())
-        })
-        .map_err(map_adapter_err)?;
-        outcome
+        let mut rejected = None;
+        let result =
+            execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
+                let outcome = match &request {
+                    DlqRequest::Claim(req) => {
+                        Self::claim_tx(tx, &owner, req, &self.clock).map(DlqResponse::Claimed)
+                    }
+                    DlqRequest::Settle(req) => {
+                        Self::settle_tx(tx, &owner, req, &self.clock).map(DlqResponse::Settled)
+                    }
+                };
+                outcome.map_err(|error| {
+                    let rollback = AdapterError::OutcomeConflict(error.to_string());
+                    rejected = Some(error);
+                    rollback
+                })
+            });
+        result.map_err(|error| rejected.unwrap_or_else(|| map_adapter_err(error)))
     }
 }
 

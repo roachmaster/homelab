@@ -11,6 +11,8 @@ use tokio_postgres::types::Type;
 struct ScriptedTx {
     replies: Mutex<VecDeque<Result<StatementResult, AdapterError>>>,
     sqls: Mutex<Vec<String>>,
+    commits: Mutex<Vec<bool>>,
+    outbox_parameters: Mutex<Vec<String>>,
 }
 
 impl ScriptedTx {
@@ -18,6 +20,8 @@ impl ScriptedTx {
         Self {
             replies: Mutex::new(VecDeque::new()),
             sqls: Mutex::new(Vec::new()),
+            commits: Mutex::new(Vec::new()),
+            outbox_parameters: Mutex::new(Vec::new()),
         }
     }
     fn push(&self, reply: Result<StatementResult, AdapterError>) {
@@ -30,6 +34,13 @@ struct Handle<'a>(&'a ScriptedTx);
 impl StatementClient for Handle<'_> {
     fn execute(&mut self, stmt: Statement<'_>) -> Result<StatementResult, AdapterError> {
         self.0.sqls.lock().unwrap().push(stmt.sql.to_owned());
+        if stmt.sql.contains("INSERT INTO forge_kernel.outbox") {
+            self.0
+                .outbox_parameters
+                .lock()
+                .unwrap()
+                .push(format!("{:?}", stmt.parameters));
+        }
         self.0
             .replies
             .lock()
@@ -47,7 +58,9 @@ impl TransactionClient for ScriptedTx {
     ) -> Result<(), AdapterError> {
         let mut handle = Handle(self);
         let mut tx = Tx::new(&mut handle);
-        body(&mut tx)
+        let result = body(&mut tx);
+        self.commits.lock().unwrap().push(result.is_ok());
+        result
     }
 }
 
@@ -59,6 +72,33 @@ fn fixture_defect_row(
     lease_token: Option<Uuid>,
     lease_expires_at: Option<DateTime<Utc>>,
     repair_attempts: i16,
+) -> DatabaseRow {
+    defect_row_with_progress(
+        defect_id,
+        turn_id,
+        status,
+        assigned_agent,
+        lease_token,
+        lease_expires_at,
+        repair_attempts,
+        3,
+        0,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn defect_row_with_progress(
+    defect_id: Uuid,
+    turn_id: Uuid,
+    status: &str,
+    assigned_agent: Option<&str>,
+    lease_token: Option<Uuid>,
+    lease_expires_at: Option<DateTime<Utc>>,
+    repair_attempts: i16,
+    max_attempts: i16,
+    no_progress: i16,
+    last_tree: Option<String>,
 ) -> DatabaseRow {
     let owner = "mission-control".to_owned();
     let project = "homelab".to_owned();
@@ -74,9 +114,6 @@ fn fixture_defect_row(
     let artifact = "f".repeat(64);
     let status = status.to_owned();
     let assigned = assigned_agent.map(str::to_owned);
-    let max_attempts = 3i16;
-    let no_progress = 0i16;
-    let last_tree: Option<String> = None;
     let resolved_by: Option<String> = None;
     let created = ms_to_utc(1_796_950_000_000).unwrap();
     DatabaseRow::fixture(vec![
@@ -200,13 +237,26 @@ fn pg_defect_dlq_rejects_expired_lease_and_precheck_on_resolved_row() {
     let turn_id = Uuid::from_u128(103);
     let token = Uuid::from_u128(104);
     let now_ms = 1_796_950_500_000;
+    let clock_tx = tx.clone();
     let store = PgDefectDlqStore::with_transactions_and_clock(
         "mission-control",
         tx.clone(),
-        Arc::new(move || now_ms),
+        Arc::new(move || {
+            if clock_tx
+                .sqls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|sql| sql.contains("FOR UPDATE"))
+            {
+                now_ms + 2_000
+            } else {
+                now_ms
+            }
+        }),
     );
 
-    let expired_at = ms_to_utc(now_ms - 1_000).unwrap();
+    let expired_at = ms_to_utc(now_ms + 1_000).unwrap();
     tx.push(Ok(StatementResult::Affected(1)));
     tx.push(Ok(StatementResult::Rows(vec![fixture_defect_row(
         defect_id,
@@ -246,4 +296,102 @@ fn pg_defect_dlq_rejects_expired_lease_and_precheck_on_resolved_row() {
         .record_precheck_failure(defect_id, Some(&"5".repeat(40)))
         .unwrap_err();
     assert!(matches!(err, DlqError::NotFound(_)));
+}
+
+#[test]
+fn failed_dlq_settlement_aborts_the_ledger_update() {
+    let tx = Arc::new(ScriptedTx::new());
+    let defect = Uuid::from_u128(101);
+    let token = Uuid::from_u128(102);
+    let now = 1_796_950_500_000;
+    let store = PgDefectDlqStore::with_transactions_and_clock(
+        "mission-control",
+        tx.clone(),
+        Arc::new(move || now),
+    );
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![fixture_defect_row(
+        defect,
+        Uuid::from_u128(103),
+        "claimed",
+        Some("agy"),
+        Some(token),
+        Some(ms_to_utc(now + 600_000).unwrap()),
+        0,
+    )])));
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![])));
+
+    let result = store.execute(DlqRequest::Settle(DlqSettleRequest {
+        defect_id: defect,
+        lease_token: token,
+        agent: "agy".into(),
+        outcome: DlqSettleOutcome::AttemptFailed {
+            attempt_tree_sha: Some("4".repeat(40)),
+            summary: "verification failed".into(),
+        },
+    }));
+    assert!(
+        matches!(result, Err(DlqError::Store(message)) if message.contains("orchestration row missing"))
+    );
+    assert_eq!(*tx.commits.lock().unwrap(), [false]);
+}
+
+#[test]
+fn dlq_rejects_worker_escalation_before_the_budget_is_spent() {
+    let row = fixture_defect_row(
+        Uuid::from_u128(101),
+        Uuid::from_u128(102),
+        "claimed",
+        Some("agy"),
+        None,
+        None,
+        0,
+    );
+    let defect = decode_defect_row(&row).unwrap();
+    let result = compute_settle_transition(
+        &defect,
+        &DlqSettleOutcome::EscalateBudgetSpent {
+            attempt_tree_sha: Some("4".repeat(40)),
+            summary: "worker claims budget exhausted".into(),
+        },
+    );
+    assert!(matches!(result, Err(DlqError::Invalid(_))));
+}
+
+#[test]
+fn unchanged_precheck_tree_queues_the_pool_notice_with_the_ledger_update() {
+    let tx = Arc::new(ScriptedTx::new());
+    let defect = Uuid::from_u128(110);
+    let store = PgDefectDlqStore::with_transactions("mission-control", tx.clone());
+    let candidate_tree = "6".repeat(40);
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![defect_row_with_progress(
+        defect,
+        Uuid::from_u128(111),
+        "verifying_high_order",
+        Some("agy"),
+        None,
+        None,
+        1,
+        5,
+        1,
+        Some(candidate_tree.clone()),
+    )])));
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("last_seq", Type::INT8, &2i64),
+    ])])));
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Affected(1)));
+
+    let outcome = store
+        .record_precheck_failure(defect, Some(&candidate_tree))
+        .unwrap();
+    assert_eq!(outcome, DefectStatus::UnclaimedPool);
+    let outbox = tx.outbox_parameters.lock().unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert!(outbox[0].contains("forge.defects.rc.unclaimed"));
+    assert_eq!(*tx.commits.lock().unwrap(), [true]);
+    assert!(tx.replies.lock().unwrap().is_empty());
 }

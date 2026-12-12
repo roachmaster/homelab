@@ -240,7 +240,7 @@ fn main() {
             github_obs_tok.as_deref(),
             github_ing_tok.as_deref(),
             service_stager_token.as_deref(),
-            coding_worker_token.as_deref(),
+            Some(coding_worker_token.as_str()),
         ],
     )
     .unwrap_or_else(|error| fail(&error));
@@ -266,8 +266,10 @@ fn main() {
             .unwrap_or_else(|error| fail(&error)),
         )
     };
-    let defect_dlq = coding_worker_token
-        .map(|credential| DefectDlqIngress::for_postgres(workspace.clone(), credential));
+    let defect_dlq = Some(DefectDlqIngress::for_postgres(
+        workspace.clone(),
+        coding_worker_token,
+    ));
     let rc_smoke = branch_guardian_token.map(|credential| {
         let chart_dir = environ
             .get("FORGE_RC_SMOKE_CHART_DIR")

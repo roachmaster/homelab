@@ -176,12 +176,31 @@ pub fn external_delivery_worker_with<F>(
 where
     F: Fn() -> Box<dyn CommandExecutor>,
 {
+    let defects = crate::PgDefectDlqStore::with_transactions(
+        config.owner.clone(),
+        Arc::new(sessions.clone()),
+    );
     let dao = PgExternalDeliveryStore::with_sessions(sessions, &config.owner)
         .map_err(|e| e.to_string())?;
     let worker_id = config.worker_id.clone();
-    let delivery = DeliveryProviderFactory { config }
+    let mut delivery = DeliveryProviderFactory { config }
         .create(make_executor(), git_port)
         .map_err(|e| e.to_string())?;
+    delivery.set_main_defect_check(move |project, branch| {
+        defects
+            .open_defect(project, branch)
+            .map(|defect| {
+                defect.is_some_and(|defect| {
+                    defect.required_order
+                        == forge_work::branch_guardian::VerificationOrder::RcExternalBrowserE2e
+                })
+            })
+            .map_err(|_| {
+                forge_work::publication::trusted_delivery::DeliveryError::Unavailable(
+                    "Main quarantine ledger is unavailable".into(),
+                )
+            })
+    });
     Ok(ExternalDeliveryWorker {
         dao: std::rc::Rc::new(std::cell::RefCell::new(Box::new(dao))),
         delivery,
