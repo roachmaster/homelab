@@ -9,7 +9,7 @@ use forge_work::publication::{
     publication_clients::{
         CommandExecutor, ProcessCommandExecutor, PublicationError, PublicationResult,
     },
-    trusted_delivery::{DeliveryConfig, ForgeJenkinsPort},
+    trusted_delivery::{DeliveryConfig, MemoryCiVerifier},
     trusted_delivery_provider::TrustedDeliveryPort,
 };
 use serde_json::json;
@@ -315,10 +315,11 @@ impl World {
             "database":{"host":"/var/run/postgresql","port":5432,"name":"forge_agent","user":"forge_coding_reconciler"},
             "projects":{"homelab":{"repository":REPO,"canonical_repo":r.canonical}},
             "state_root":root.join("state"),"spool_root":root.join("spool"),"results_root":root.join("results"),
-            "github_config_dir":root.join("gh"),"jenkins_binary":"/usr/bin/jenkins","jenkins_binary_sha256":"a".repeat(64),
-            "jenkins_config":root.join("verifier.json"),"verifier":root.join("verifier")
+            "github_config_dir":root.join("gh"),
+            "ci_service":{"endpoint":"http://127.0.0.1:18084","token_file":root.join("ci.token")},
+            "verifier":root.join("verifier")
         })).map_err(|e|e.to_string())?;
-        let checks = ForgeJenkinsPort::new(dc.clone(), Box::new(r.clone()), None);
+        let checks = Box::new(MemoryCiVerifier::new());
         let port = TrustedDeliveryPort::new(dc, checks, Box::new(r.clone()), None);
         self.results
             .push(create_source_observer(&cfg, Box::new(self.store.clone()), port)?.run_once());

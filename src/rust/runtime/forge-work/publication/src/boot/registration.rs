@@ -1,4 +1,4 @@
-//! Publication delivery, merge, filesystem, and observer registration.
+//! Publication delivery, merge, and filesystem registration.
 
 #[path = "fs.rs"]
 pub mod fs;
@@ -13,7 +13,6 @@ use crate::publication::delivery_stores::{
     DeliveryStorePort, DeliveryVerificationStore, MergeStorePort,
 };
 use crate::publication::identity_store::MAX_SNAPSHOT_BYTES;
-use crate::publication::jenkins_observer::IoClientObserverExecute;
 use crate::publication::publication_clients::{
     CommandExecutor, FacadeCommandExecutor, PublicationError, PublicationResult,
 };
@@ -40,7 +39,6 @@ pub use native_pass_proof::{
 };
 
 pub const GROUP_ID: &str = "forge.work_publication";
-pub const OBSERVER_EXEC_BINDING: &str = "forge.work_publication.observer_exec";
 pub const AST_PORT_BINDING: &str = "forge.work_publication.ast_port";
 pub const FS_BINDING: &str = "forge.work_publication.fs";
 pub const DELIVERY_BINDING: &str = "forge.work_publication.delivery";
@@ -58,7 +56,6 @@ pub struct Config {
     pub state_root: PathBuf,
     pub owner_uid: Option<u32>,
     pub max_snapshot_bytes: usize,
-    pub observer_timeout_secs: u64,
     pub source_limits: SourceLimits,
 }
 
@@ -68,7 +65,6 @@ impl Default for Config {
             state_root: PathBuf::from("/var/lib/forge/publication"),
             owner_uid: None,
             max_snapshot_bytes: MAX_SNAPSHOT_BYTES,
-            observer_timeout_secs: 30,
             source_limits: SourceLimits::default(),
         }
     }
@@ -99,11 +95,6 @@ impl Config {
             return Err(BootError::Configuration(format!(
                 "max_snapshot_bytes must be within 1..={MAX_SNAPSHOT_BYTES}"
             )));
-        }
-        if !(1..=600).contains(&self.observer_timeout_secs) {
-            return Err(BootError::Configuration(
-                "observer_timeout_secs must be within 1..=600".into(),
-            ));
         }
         SourceLimits::new(
             self.source_limits.max_files,
@@ -188,59 +179,6 @@ where
         } else {
             Err(PublicationError::new("publication_command_failed"))
         }
-    }
-}
-
-/// 2-stage recipe for the observer executor. Bound after `Registry::freeze()`
-/// to the frozen upstream `process_exec` `IoClient`.
-#[derive(Clone, Debug)]
-pub struct ObserverExecRecipe {
-    timeout_secs: u64,
-}
-
-impl ObserverExecRecipe {
-    pub fn timeout_secs(&self) -> u64 {
-        self.timeout_secs
-    }
-
-    pub fn bind<C>(self, client: C) -> ObserverExecFactory<C>
-    where
-        C: IoClient<Request = ProcessRequest, Response = ProcessOutput, Error = WorkerError>
-            + Clone
-            + Send
-            + Sync,
-    {
-        ObserverExecFactory {
-            client,
-            timeout_secs: self.timeout_secs,
-        }
-    }
-}
-
-/// Repeatable `Factory` for `IoClientObserverExecute<C>`.
-#[derive(Clone, Debug)]
-pub struct ObserverExecFactory<C> {
-    client: C,
-    timeout_secs: u64,
-}
-
-impl<C> ObserverExecFactory<C> {
-    pub fn timeout_secs(&self) -> u64 {
-        self.timeout_secs
-    }
-}
-
-impl<C> Factory<IoClientObserverExecute<C>> for ObserverExecFactory<C>
-where
-    C: IoClient<Request = ProcessRequest, Response = ProcessOutput, Error = WorkerError>
-        + Clone
-        + Send
-        + Sync,
-{
-    type Error = BootError;
-
-    fn create(&self) -> Result<IoClientObserverExecute<C>, Self::Error> {
-        Ok(IoClientObserverExecute::new(self.client.clone()))
     }
 }
 
@@ -444,7 +382,6 @@ where
 /// Cohesive factory bundle returned by `Frozen::into_factories()` for `boot::register`.
 #[derive(Clone, Debug)]
 pub struct Factories {
-    pub observer_exec: ObserverExecRecipe,
     pub ast_port: AstPortFactory,
     pub fs: FsFactory,
     pub delivery: DeliveryRecipe,
@@ -455,7 +392,6 @@ pub struct Factories {
 /// implements `Factory<T>` for uniform `Singleton` / `Transient` wrapping.
 #[derive(Clone)]
 pub struct GenericFactories<C, F> {
-    pub observer_exec: ObserverExecFactory<C>,
     pub ast_port: AstPortFactory,
     pub fs: InjectedClientFactory<F>,
     pub delivery: DeliveryFactory<F>,
@@ -472,7 +408,6 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
     PreparedGroup::new(
         GROUP_ID,
         &[
-            OBSERVER_EXEC_BINDING,
             AST_PORT_BINDING,
             FS_BINDING,
             DELIVERY_BINDING,
@@ -480,9 +415,6 @@ pub fn register(config: Config) -> Result<PreparedGroup<Factories>, BootError> {
         ],
         &[PROCESS_EXEC_BINDING, STORE_BINDING],
         Factories {
-            observer_exec: ObserverExecRecipe {
-                timeout_secs: config.observer_timeout_secs,
-            },
             ast_port: AstPortFactory,
             fs: FsFactory {
                 state_root: config.state_root.clone(),
@@ -507,7 +439,6 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<Factories>, 
     PreparedGroup::new(
         GROUP_ID,
         &[
-            OBSERVER_EXEC_BINDING,
             AST_PORT_BINDING,
             FS_BINDING,
             DELIVERY_BINDING,
@@ -520,9 +451,6 @@ pub fn register_with_facade(config: Config) -> Result<PreparedGroup<Factories>, 
             CLIENT_PROCESS_BINDING,
         ],
         Factories {
-            observer_exec: ObserverExecRecipe {
-                timeout_secs: config.observer_timeout_secs,
-            },
             ast_port: AstPortFactory,
             fs: FsFactory {
                 state_root: config.state_root.clone(),
@@ -569,7 +497,6 @@ where
     PreparedGroup::new(
         GROUP_ID,
         &[
-            OBSERVER_EXEC_BINDING,
             AST_PORT_BINDING,
             FS_BINDING,
             DELIVERY_BINDING,
@@ -577,10 +504,6 @@ where
         ],
         &[],
         GenericFactories {
-            observer_exec: ObserverExecFactory {
-                client: process_exec.clone(),
-                timeout_secs: config.observer_timeout_secs,
-            },
             ast_port: AstPortFactory,
             fs: InjectedClientFactory { client: fs.clone() },
             delivery: DeliveryFactory {

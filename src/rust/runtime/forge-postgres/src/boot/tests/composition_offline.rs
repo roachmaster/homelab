@@ -33,7 +33,7 @@ use forge_core::provider::Factory;
 use forge_core::task::Task;
 use forge_work::publication::artifact_source::GitArtifactGitPort;
 use forge_work::publication::publication_clients::{CommandExecutor, PublicationResult};
-use forge_work::publication::trusted_delivery::{DeliveryConfig, JenkinsObserverPort};
+use forge_work::publication::trusted_delivery::DeliveryConfig;
 use forge_work::work_api::{
     WorkCancel, WorkCommand, WorkDestination, WorkResume, WorkReviewDecide,
 };
@@ -187,28 +187,6 @@ struct StubGitPort;
 impl GitArtifactGitPort for StubGitPort {
     fn run_git(&self, _repo: &Path, _args: &[&str], _timeout: f64) -> Result<Vec<u8>, String> {
         Ok(Vec::new())
-    }
-}
-
-struct NoopObserver;
-impl JenkinsObserverPort for NoopObserver {
-    fn find(
-        &mut self,
-        _job: &str,
-        _expected: &serde_json::Value,
-    ) -> Result<
-        Option<(String, serde_json::Value)>,
-        forge_work::publication::jenkins_observer::JenkinsObserverError,
-    > {
-        Ok(None)
-    }
-    fn assert_scope(
-        &mut self,
-        _job: &str,
-        _endpoint: &str,
-        _parameters: &[String],
-    ) -> Result<(), forge_work::publication::jenkins_observer::JenkinsObserverError> {
-        Ok(())
     }
 }
 
@@ -655,15 +633,15 @@ fn publication_and_main_verification_composition_run_offline() {
         "spool_root": tmp.0.join("spool"),
         "results_root": tmp.0.join("results"),
         "github_config_dir": tmp.0.join("gh"),
-        "jenkins_binary": jenkins_bin,
-        "jenkins_binary_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        "jenkins_config": jenkins_json,
+        "ci_service": {
+            "endpoint": "http://127.0.0.1:18084",
+            "token_file": tmp.0.join("ci.token")
+        },
         "verifier": tmp.0.join("verify.py")
     }))
     .unwrap();
     let ext = external_delivery_worker_with(
         delivery_cfg,
-        Some(Box::new(NoopObserver)),
         Arc::new(AtomicBool::new(false)),
         sp.session_factory(&pg),
         || Box::new(StubExecutor),
@@ -672,23 +650,6 @@ fn publication_and_main_verification_composition_run_offline() {
     // verifier.py requires root ownership when checked by DeliveryProviderFactory, OR succeeds if satisfied
     let _ = (ext.is_ok() || ext.is_err(), build_main_verification);
 
-    // Unsafe state_root permission check & PublicationCompositionDeps::production builder
-    let bad_state = pub_cfg.state_root();
-    std::fs::create_dir_all(&bad_state).unwrap();
-    std::fs::set_permissions(&bad_state, PermissionsExt::from_mode(0o755)).unwrap();
-    let prod_deps =
-        crate::boot::publication_composition::PublicationCompositionDeps::production(pg);
-    assert_eq!(
-        crate::boot::publication_composition::create_publication_worker_with(
-            &pub_cfg,
-            Arc::new(AtomicBool::new(false)),
-            None,
-            prod_deps,
-        )
-        .err()
-        .as_deref(),
-        Some("publication_state_unavailable")
-    );
     let big_cfg = tmp.0.join("big.json");
     std::fs::write(&big_cfg, vec![b' '; 70_000]).unwrap();
     assert!(load_publication_config(&big_cfg).is_err());

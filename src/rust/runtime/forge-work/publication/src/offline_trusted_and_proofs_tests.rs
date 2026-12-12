@@ -1,4 +1,4 @@
-//! Offline coverage tests for `jenkins_observer`, `publication::worker`, `native_ci_proofs`,
+//! Offline coverage tests for `publication::worker`, `native_ci_proofs`,
 //! and `trusted_delivery_provider::candidate`.
 
 use std::collections::BTreeMap;
@@ -8,23 +8,16 @@ use std::sync::{Arc, Mutex};
 
 use crate::native_ci_postfix::{NativeCiPostfix, PostfixProofPort};
 use crate::worker::config::parse_config as parse_worker_config;
-use crate::worker::error::WorkerError;
-use crate::worker::process_exec::{ProcessOutput, ProcessRequest};
 use crate::worker::review_candidate::ReviewedCandidateProvider;
 use crate::worker::review_ports::{
     ChecksPort, ReviewError, ReviewSnapshot, SnapshotPort, VerificationFailure,
     VerificationReportData,
 };
-use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::publication::ci_contract::LEGACY_PROFILE;
 use crate::publication::durable_files::{durable_json, effective_uid};
-use crate::publication::jenkins_observer::{
-    ImmutableReader, IoClientObserverExecute, JenkinsReadObserverConfig, ObserverClock,
-    ObserverExecute, ObserverReader, StdMonotonicClock,
-};
 use crate::publication::native_ci_proofs::{
     ActivePublicationSelector, NativePostfixProof, NativePostfixProofConfig,
 };
@@ -34,30 +27,8 @@ use crate::publication::publication_clients::{
     PublicationResult,
 };
 use crate::publication::publication_config::parse_config;
-use crate::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use crate::publication::trusted_delivery::{DeliveryConfig, MemoryCiVerifier};
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
-
-struct StubProcClient {
-    exit_code: i32,
-    timeout: bool,
-}
-
-impl IoClient for StubProcClient {
-    type Request = ProcessRequest;
-    type Response = ProcessOutput;
-    type Error = WorkerError;
-
-    fn execute(&self, _: ProcessRequest) -> Result<ProcessOutput, WorkerError> {
-        if self.timeout {
-            return Err(WorkerError::Protocol("time bound exceeded".into()));
-        }
-        Ok(ProcessOutput {
-            exit_code: self.exit_code,
-            stdout: b"{}".to_vec(),
-            stderr: Vec::new(),
-        })
-    }
-}
 
 struct ScriptExec;
 impl CommandExecutor for ScriptExec {
@@ -159,81 +130,6 @@ impl ChecksPort for StubChecks {
             ),
         })
     }
-}
-
-#[test]
-fn jenkins_observer_execute_reader_clock_and_config_cover_offline_paths() {
-    let exec_ok = IoClientObserverExecute::new(StubProcClient {
-        exit_code: 0,
-        timeout: false,
-    });
-    assert_eq!(
-        exec_ok
-            .execute(&["/usr/bin/true".into()], &[("K".into(), "V".into())], 2.0)
-            .unwrap(),
-        b"{}"
-    );
-    assert!(exec_ok.execute(&[], &[], 1.0).is_err());
-
-    let exec_fail = IoClientObserverExecute::new(StubProcClient {
-        exit_code: 1,
-        timeout: false,
-    });
-    assert!(exec_fail
-        .execute(&["/usr/bin/false".into()], &[], 1.0)
-        .is_err());
-
-    let exec_to = IoClientObserverExecute::new(StubProcClient {
-        exit_code: 0,
-        timeout: true,
-    });
-    assert!(exec_to
-        .execute(&["/usr/bin/sleep".into()], &[], 1.0)
-        .is_err());
-
-    let clock = StdMonotonicClock::default();
-    assert!(clock.now() >= 0.0);
-
-    let root = std::env::temp_dir().join(format!("fpub-obs-{}", Uuid::new_v4()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    let f = root.join("input.json");
-    std::fs::write(&f, b"{}").unwrap();
-    assert!(ImmutableReader.read(&f, 1024).is_err());
-
-    let cfg = JenkinsReadObserverConfig::parse(&json!({
-        "version": 1,
-        "binary": "/usr/local/bin/jenkins-read",
-        "binary_sha256": "a".repeat(64),
-        "jenkins_config": "/etc/forge/jenkins.json",
-        "jenkins_config_sha256": "b".repeat(64),
-        "jobs": [crate::publication::jenkins_observer::JOBS[0]],
-        "page_size": 20,
-        "max_pages": 10,
-        "timeout_seconds": 15,
-    }))
-    .unwrap();
-    assert_eq!(cfg.page_size, 20);
-    assert!(JenkinsReadObserverConfig::parse(&json!("bad")).is_err());
-    assert!(JenkinsReadObserverConfig::parse(&json!({
-        "version": 1,
-        "binary": "relative/bin",
-        "binary_sha256": "a".repeat(64),
-        "jenkins_config": "/etc/forge/jenkins.json",
-        "jenkins_config_sha256": "b".repeat(64),
-        "jobs": [crate::publication::jenkins_observer::JOBS[0]],
-    }))
-    .is_err());
-    assert!(JenkinsReadObserverConfig::parse(&json!({
-        "version": 1,
-        "binary": "/usr/local/bin/jenkins-read",
-        "binary_sha256": "short",
-        "jenkins_config": "/etc/forge/jenkins.json",
-        "jenkins_config_sha256": "b".repeat(64),
-        "jobs": [crate::publication::jenkins_observer::JOBS[0]],
-    }))
-    .is_err());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -378,13 +274,15 @@ fn native_ci_proofs_postfix_and_candidate_validation_cover_offline_paths() {
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("gh"),
-        "jenkins_binary": root.join("jenkins"),
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": root.join("jenkins.json"),
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": root.join("verify"),
     })).unwrap();
-    let jport = ForgeJenkinsPort::new(deliv_cfg.clone(), Box::new(ScriptExec), None);
-    let mut tport = TrustedDeliveryPort::new(deliv_cfg, jport, Box::new(ScriptExec), None);
+    let mut tport = TrustedDeliveryPort::new(
+        deliv_cfg,
+        Box::new(MemoryCiVerifier::new()),
+        Box::new(ScriptExec),
+        None,
+    );
     let bad_req = json!({"action_id": "10000000-0000-4000-8000-000000000001", "workflow_id": "11111111-1111-4111-8111-111111111111", "project_alias": "homelab", "identity_protocol": "unknown-v9"});
     assert!(tport.prepare_candidate(&bad_req, &|| Ok(())).is_err());
     let miss_id_req = json!({"action_id": "10000000-0000-4000-8000-000000000001", "workflow_id": "11111111-1111-4111-8111-111111111111", "project_alias": "homelab", "identity_protocol": "content-v2"});

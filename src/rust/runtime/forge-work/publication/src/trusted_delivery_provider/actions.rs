@@ -226,11 +226,9 @@ impl TrustedDeliveryPort {
         let mut receipt = record.clone();
         receipt["provider"] = json!("jenkins");
         receipt["job"] = json!(self.config.jenkins_job);
-        if let Some(ci_service) = &self.config.ci_service {
-            receipt["runner"] = json!("forge-ci-service");
-            receipt["service_endpoint"] = json!(ci_service.endpoint);
-        }
-        let found = match self.jenkins.find(&parameters) {
+        receipt["runner"] = json!("forge-ci-service");
+        receipt["service_endpoint"] = json!(self.config.ci_service.endpoint);
+        let found = match self.ci.find(&self.config.jenkins_job, &parameters) {
             Ok(found) => found,
             Err(DeliveryError::Unavailable(_)) => {
                 return Ok(json!({
@@ -258,7 +256,7 @@ impl TrustedDeliveryPort {
             require_lease()?;
             durable_json(&journal, &journal_record, 0o600)?;
             require_lease()?;
-            match self.jenkins.submit(&parameters) {
+            match self.ci.submit(&parameters) {
                 Ok(number) => {
                     journal_record["queue_id"] = json!(number);
                     durable_json(&journal, &journal_record, 0o600)?;
@@ -285,9 +283,7 @@ impl TrustedDeliveryPort {
         }
         receipt["build_number"] = value["number"].clone();
         receipt["queue_id"] = value["queue_id"].clone();
-        if self.config.ci_service.is_some() {
-            receipt["run_number"] = value["number"].clone();
-        }
+        receipt["run_number"] = value["number"].clone();
         // First build observation for the action: the
         // journaled build number becomes the trusted binding.
         // Later observations must equal it; the producer
@@ -532,7 +528,7 @@ impl TrustedDeliveryPort {
         }
         require_lease()?;
         let parameters = self.parameters(&target)?;
-        let found = self.jenkins.find(&parameters)?;
+        let found = self.ci.find(&self.config.jenkins_job, &parameters)?;
         let mut receipt = json!({
             "provider": "jenkins",
             "target_action_id": target["action_id"],
@@ -563,7 +559,7 @@ impl TrustedDeliveryPort {
                         Value::String(text) => text.clone(),
                         other => other.to_string(),
                     };
-                    if self.jenkins.queue_cancelled_without_build(&queue_text)? {
+                    if self.ci.queue_cancelled_without_build(&queue_text)? {
                         let mut cancelled = receipt.clone();
                         cancelled["queue_id"] = queue_id;
                         cancelled["process_started"] = json!(false);
@@ -588,7 +584,7 @@ impl TrustedDeliveryPort {
             }));
         };
         if kind == "queue" {
-            self.jenkins
+            self.ci
                 .stop(Some(value["id"].as_i64().unwrap_or_default()), None)?;
             let mut queued = receipt.clone();
             queued["queue_id"] = value["id"].clone();
@@ -600,7 +596,7 @@ impl TrustedDeliveryPort {
         }
         receipt["build_number"] = value["number"].clone();
         if value["building"] == Value::Bool(true) {
-            self.jenkins
+            self.ci
                 .stop(None, Some(value["number"].as_i64().unwrap_or_default()))?;
             return Ok(json!({
                 "status": "pending",

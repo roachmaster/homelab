@@ -7,7 +7,6 @@ use crate::worker::supervisor::unit_name;
 
 use crate::publication::ci_contract::{LEGACY_PROFILE, SCOPED_PROFILE};
 use crate::publication::durable_files::{effective_uid, read_private};
-use crate::publication::jenkins_lifecycle::{EventLookup, LifecycleTracker};
 use crate::publication::native_identity_provider::NativeVerificationIdentityProvider;
 use crate::publication::publication_clients::PublicationError;
 use crate::publication::trusted_delivery::{
@@ -560,63 +559,6 @@ impl NativeJenkinsVerification {
                 .collect();
         }
         Ok(report)
-    }
-
-    pub(super) fn lifecycle_tracker(&mut self, binding: &Value) -> Option<LifecycleTracker> {
-        if self.emitter.is_none() || self.jenkins_instance.is_none() {
-            return None;
-        }
-        let request = &binding["request"];
-        let action = text(request, "action_id").to_string();
-        let directory = self.directory(&action).ok()?;
-        let lookup = self.event_lookup.clone().map(|arc| {
-            Box::new(move |alias: &str, job: &str, sha: &str| arc(alias, job, sha))
-                as Box<EventLookup>
-        });
-        let mut tracker = LifecycleTracker::new(
-            directory,
-            &action,
-            text(request, "project_alias"),
-            self.jenkins_instance.as_deref().unwrap_or_default(),
-            &self.delivery.config.jenkins_job,
-            text(request, "candidate_commit"),
-            lookup,
-            binding["scope"]
-                .get("correlation_id")
-                .and_then(Value::as_str)
-                .map(|value| value.to_string()),
-            request
-                .get("source_branch")
-                .and_then(Value::as_str)
-                .map(|value| value.to_string()),
-            request
-                .get("branch_scope")
-                .and_then(Value::as_str)
-                .map(|value| value.to_string()),
-        );
-        let _ = tracker.reconcile();
-        Some(tracker)
-    }
-
-    pub(super) fn record_cancellation(
-        &self,
-        tracker: &mut Option<LifecycleTracker>,
-        binding: &Value,
-    ) {
-        let Some(tracker) = tracker.as_mut() else {
-            return;
-        };
-        let action = text(&binding["request"], "action_id");
-        let Ok(directory) = self.directory(action) else {
-            return;
-        };
-        let path = directory.join("cancel-observation.json");
-        if !path.exists() {
-            return;
-        }
-        if let Ok(value) = read_json(&path, Some(effective_uid())) {
-            tracker.observe_cancelled(&value);
-        }
     }
 }
 

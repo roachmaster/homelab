@@ -11,7 +11,7 @@ use super::*;
 use crate::publication::publication_clients::{
     CommandExecutor, PublicationError, PublicationResult,
 };
-use crate::publication::trusted_delivery::{DeliveryConfig, DeliveryResult, ForgeJenkinsPort};
+use crate::publication::trusted_delivery::{DeliveryConfig, DeliveryResult, MemoryCiVerifier};
 
 #[path = "actions_test/support.rs"]
 mod support;

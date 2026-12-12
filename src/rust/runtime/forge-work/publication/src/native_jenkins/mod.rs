@@ -19,7 +19,7 @@ use crate::worker::review_candidate::ReviewedCandidateProvider;
 use crate::publication::ci_contract::{
     CiGateContract, CiGateContractFactory, CiGatePlan, LEGACY_PROFILE, SCOPED_PROFILE,
 };
-use crate::publication::durable_files::{effective_uid, read_private};
+use crate::publication::durable_files::effective_uid;
 use crate::publication::native_identity_provider::NativeVerificationIdentityProvider;
 use crate::publication::publication_clients::{
     GitHubPullRequestClient, GitRepositoryProvider, PublicationError,
@@ -32,8 +32,6 @@ use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 
 pub(super) type Clock = Box<dyn Fn() -> f64 + Send>;
 pub(super) type Wait = Box<dyn FnMut(f64) + Send>;
-pub type Emitter = Box<dyn crate::publication::jenkins_lifecycle::JenkinsEventEmitter>;
-pub type SharedEventLookup = dyn Fn(&str, &str, &str) -> Result<Vec<Value>, String> + Send + Sync;
 
 pub fn monotonic_now() -> f64 {
     use std::sync::OnceLock;
@@ -92,8 +90,6 @@ pub struct NativeJenkinsVerification {
     pub client: Option<GitHubPullRequestClient>,
     pub identities: Option<NativeVerificationIdentityProvider>,
     pub branch_provider: Option<Box<dyn BranchProviderObject>>,
-    pub emitter: Option<Emitter>,
-    pub event_lookup: Option<Arc<SharedEventLookup>>,
     pub jenkins_instance: Option<String>,
     pub contract: CiGateContract,
     pub version: String,
@@ -132,8 +128,6 @@ impl NativeJenkinsVerification {
             client: None,
             identities: None,
             branch_provider: None,
-            emitter: None,
-            event_lookup: None,
             jenkins_instance: None,
             contract,
             version,
@@ -277,19 +271,14 @@ impl NativeJenkinsVerification {
 
     pub(super) fn transport_digest(&self) -> Result<String, PublicationError> {
         let selected = &self.delivery.config;
-        let (binary_sha256, config_sha256) = if let Some(ci_service) = &selected.ci_service {
-            let token = ci_service
-                .read_token()
-                .map_err(|error| PublicationError::new(&error.to_string()))?;
-            (
-                sha256_hex(ci_service.endpoint.as_bytes()),
-                sha256_hex(token.as_bytes()),
-            )
-        } else {
-            let raw = read_private(&selected.jenkins_config, 65_536, None)
-                .map_err(|message| PublicationError::new(&message))?;
-            (selected.jenkins_binary_sha256.clone(), sha256_hex(&raw))
-        };
+        let token = selected
+            .ci_service
+            .read_token()
+            .map_err(|error| PublicationError::new(&error.to_string()))?;
+        let (binary_sha256, config_sha256) = (
+            sha256_hex(selected.ci_service.endpoint.as_bytes()),
+            sha256_hex(token.as_bytes()),
+        );
         let mut identity = json!({
             "binary_sha256": binary_sha256,
             "config_sha256": config_sha256,
@@ -411,8 +400,6 @@ pub use run_loop::NativeRunError;
 
 use accounting::{err, is_int, read_json, sha256_hex, text, text_map, write_json};
 
-#[cfg(test)]
-mod lifecycle_tests;
 #[cfg(test)]
 mod offline_more_tests;
 #[cfg(test)]

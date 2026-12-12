@@ -34,7 +34,7 @@ use crate::publication::publication_clients::{
 };
 use crate::publication::publication_config::{parse_config, PublicationConfig};
 use crate::publication::trusted_delivery::{
-    DeliveryConfig, ForgeJenkinsPort, SourceArtifactRejected,
+    DeliveryConfig, MemoryCiVerifier, SourceArtifactRejected,
 };
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 
@@ -311,19 +311,21 @@ fn fixture_configs(root: &Path) -> (PublicationConfig, DeliveryConfig) {
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("home/.config/gh"),
-        "jenkins_binary": root.join("jenkins"),
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": root.join("jenkins.json"),
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": root.join("verify"),
     }))
     .unwrap();
-    durable_json(
-        &deliv_cfg.jenkins_config,
-        &json!({"url": "http://127.0.0.1:8080"}),
-        0o600,
+    std::fs::create_dir_all(&deliv_cfg.state_root).unwrap();
+    std::fs::write(
+        &deliv_cfg.ci_service.token_file,
+        "0123456789abcdef0123456789abcdef\n",
     )
     .unwrap();
-    std::fs::create_dir_all(&deliv_cfg.state_root).unwrap();
+    std::fs::set_permissions(
+        &deliv_cfg.ci_service.token_file,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
+    .unwrap();
     (pub_cfg, deliv_cfg)
 }
 
@@ -343,8 +345,12 @@ fn build_nj(
     exec: ScriptExec,
     store: StubCiStore,
 ) -> NativeJenkinsVerification {
-    let jport = ForgeJenkinsPort::new(deliv_cfg.clone(), make_exec(&exec), None);
-    let tport = TrustedDeliveryPort::new(deliv_cfg, jport, make_exec(&exec), None);
+    let tport = TrustedDeliveryPort::new(
+        deliv_cfg,
+        Box::new(MemoryCiVerifier::new()),
+        make_exec(&exec),
+        None,
+    );
     let git = GitRepositoryProvider::new(pub_cfg.clone(), make_exec(&exec), None, None);
     let cand_git = GitRepositoryProvider::new(pub_cfg.clone(), make_exec(&exec), None, None);
     let candidates = ReviewedCandidateProvider::new(
@@ -508,13 +514,9 @@ fn native_jenkins_factory_validates_config_and_ports_handle_requests() {
     let make_opts = || NativeJenkinsOptions {
         client: None,
         stop: Some(Arc::new(AtomicBool::new(false))),
-        emitter: None,
-        event_lookup: None,
         jenkins_instance: Some("ci-1".into()),
         identity_provider: None,
         branch_provider: None,
-        observer: None,
-        jenkins_execute: make_exec(&exec),
         execute: make_exec(&exec),
         git_port: Arc::new(StubGitArt),
     };

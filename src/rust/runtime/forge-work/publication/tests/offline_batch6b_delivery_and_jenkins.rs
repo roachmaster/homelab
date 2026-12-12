@@ -34,7 +34,7 @@ use forge_work::publication::publication_clients::{
 };
 use forge_work::publication::publication_config::parse_config;
 use forge_work::publication::trusted_delivery::{
-    CiServiceClient, CiServiceConfig, DeliveryConfig, ForgeJenkinsPort, PARAMETERS,
+    CiServiceClient, CiServiceConfig, CiVerifierPort, DeliveryConfig, DeliveryResult,
 };
 use forge_work::publication::trusted_delivery_provider::{
     ExternalDeliveryWorker, TrustedDeliveryPort,
@@ -352,26 +352,30 @@ fn ci_service_client_exercises_loopback_http_submit_find_stop_and_errors() {
     let _ = std::fs::remove_dir_all(&temp);
 }
 
+struct NoopCiVerifier;
+
+impl CiVerifierPort for NoopCiVerifier {
+    fn find(&mut self, _: &str, _: &Value) -> DeliveryResult<Option<(String, Value)>> {
+        Ok(None)
+    }
+    fn submit(&mut self, _: &Value) -> DeliveryResult<i64> {
+        Ok(1)
+    }
+    fn stop(&mut self, _: Option<i64>, _: Option<i64>) -> DeliveryResult<Value> {
+        Ok(json!({"stopped": true}))
+    }
+    fn queue_cancelled_without_build(&mut self, _: &str) -> DeliveryResult<bool> {
+        Ok(false)
+    }
+}
+
 #[test]
 fn prepare_candidate_and_external_delivery_worker_cover_legacy_and_content_v2_flows() {
     let temp = std::env::temp_dir().join(format!("fpub-cand-{}", Uuid::new_v4()));
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(temp.join("canon")).unwrap();
-    let jcfg = temp.join("jenkins.json");
-    let jbin = temp.join("jenkins-bin");
     let ver = temp.join("verifier");
-    std::fs::write(&jbin, b"#!/bin/sh\n").unwrap();
     std::fs::write(&ver, b"#!/usr/bin/env python3\ndef f():\n    return None\n").unwrap();
-    durable_json(
-        &jcfg,
-        &json!({
-            "endpoint": "http://127.0.0.1:18084/",
-            "allow_mutations": true,
-            "observed_parameters": PARAMETERS,
-        }),
-        0o600,
-    )
-    .unwrap();
 
     let dcfg = DeliveryConfig::parse(&json!({
         "owner": "owner-1",
@@ -382,9 +386,7 @@ fn prepare_candidate_and_external_delivery_worker_cover_legacy_and_content_v2_fl
         "spool_root": temp.join("spool"),
         "results_root": temp.join("results"),
         "github_config_dir": temp.join("home/.config/gh"),
-        "jenkins_binary": jbin,
-        "jenkins_binary_sha256": forge_work::canonical::sha256_hex(b"#!/bin/sh\n"),
-        "jenkins_config": jcfg,
+        "ci_service": {"endpoint": "http://127.0.0.1:18084", "token_file": temp.join("ci.token")},
         "verifier": ver,
         "verification_profile": SCOPED_PROFILE,
     }))
@@ -396,12 +398,7 @@ fn prepare_candidate_and_external_delivery_worker_cover_legacy_and_content_v2_fl
         candidate: rev('b'),
         tree: rev('c'),
     };
-    let mut port = TrustedDeliveryPort::new(
-        dcfg.clone(),
-        ForgeJenkinsPort::new(dcfg.clone(), Box::new(exec.clone()), None),
-        Box::new(exec),
-        None,
-    );
+    let mut port = TrustedDeliveryPort::new(dcfg, Box::new(NoopCiVerifier), Box::new(exec), None);
     port.identities = Some(ExternalCandidateIdentityProvider {
         artifacts: Box::new(StubArtifacts {
             cand_hash: sha('1'),

@@ -133,22 +133,14 @@ impl PostMergeVerificationProvider {
 
     fn transport_digest(&self) -> Result<String, ProviderError> {
         let selected = &self.delivery.config;
-        let (binary_sha256, config_sha256) = if let Some(ci_service) = &selected.ci_service {
-            let token = ci_service.read_token().map_err(provider_error)?;
-            (
-                format!("{:x}", Sha256::digest(ci_service.endpoint.as_bytes())),
-                format!("{:x}", Sha256::digest(token.as_bytes())),
-            )
-        } else {
-            let cfg_sha = format!(
+        let token = selected.ci_service.read_token().map_err(provider_error)?;
+        let (binary_sha256, config_sha256) = (
+            format!(
                 "{:x}",
-                Sha256::digest(
-                    read_private(&selected.jenkins_config, 65536, Some(effective_uid()))
-                        .map_err(ProviderError::Other)?
-                )
-            );
-            (selected.jenkins_binary_sha256.clone(), cfg_sha)
-        };
+                Sha256::digest(selected.ci_service.endpoint.as_bytes())
+            ),
+            format!("{:x}", Sha256::digest(token.as_bytes())),
+        );
         let verifier_sha256 = format!(
             "{:x}",
             Sha256::digest(
@@ -425,30 +417,17 @@ pub struct PostMergeProviderFactory {
 impl PostMergeProviderFactory {
     pub fn create(
         self,
-        jenkins_execute: Box<dyn CommandExecutor>,
         execute: Box<dyn CommandExecutor>,
         git_port: std::sync::Arc<
             dyn crate::publication::artifact_source::GitArtifactGitPort + Send + Sync,
         >,
-    ) -> Result<PostMergeVerificationProvider, ProviderError> {
-        self.create_with_observer(jenkins_execute, execute, git_port, None)
-    }
-
-    pub fn create_with_observer(
-        self,
-        jenkins_execute: Box<dyn CommandExecutor>,
-        execute: Box<dyn CommandExecutor>,
-        git_port: std::sync::Arc<
-            dyn crate::publication::artifact_source::GitArtifactGitPort + Send + Sync,
-        >,
-        observer: Option<Box<dyn crate::publication::trusted_delivery::JenkinsObserverPort>>,
     ) -> Result<PostMergeVerificationProvider, ProviderError> {
         let config = &self.config;
         let delivery_config_path = config
             .post_merge_jenkins_delivery_config
             .clone()
             .ok_or_else(|| {
-                ProviderError::Other("Post-merge Jenkins delivery is not configured".to_string())
+                ProviderError::Other("Post-merge CI delivery is not configured".to_string())
             })?;
         let raw = read_private(&delivery_config_path, 65536, Some(effective_uid()))
             .map_err(ProviderError::Other)?;
@@ -466,7 +445,7 @@ impl PostMergeProviderFactory {
             || selected.github_config_dir != config.github_config_dir
             || !projects_match
         {
-            return value_error("Post-merge Jenkins configuration scope changed");
+            return value_error("Post-merge CI configuration scope changed");
         }
         for (alias, repository) in &config.repositories {
             let project = &selected.projects[alias];
@@ -479,16 +458,13 @@ impl PostMergeProviderFactory {
             if project.repository != *repository
                 || Some(project.canonical_repo.clone()) != worker_project
             {
-                return value_error("Post-merge Jenkins project scope changed");
+                return value_error("Post-merge CI project scope changed");
             }
         }
         selected.state_root = config.state_root().join("post-merge-ci");
-        let delivery = DeliveryProviderFactory {
-            config: selected,
-            observer,
-        }
-        .create(jenkins_execute, execute, git_port)
-        .map_err(provider_error)?;
+        let delivery = DeliveryProviderFactory { config: selected }
+            .create(execute, git_port)
+            .map_err(provider_error)?;
         PostMergeVerificationProvider::new(delivery)
     }
 }

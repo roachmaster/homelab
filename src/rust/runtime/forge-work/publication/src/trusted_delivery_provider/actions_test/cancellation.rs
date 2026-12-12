@@ -18,7 +18,7 @@ fn cancellation_preserves_uncertain_submission_until_jenkins_proves_queue_remova
         vec![json!({"id":7,"parameters":parameters,"job":job})],
         vec![],
     );
-    fixture.jenkins("cancel", &["7"], Ok(b"cancelled=true\n".to_vec()));
+    fixture.ci.push_stop(Ok(json!({"cancelled": true})));
     let pending = fixture.port.cancel(&cancel_request(), &lease_ok).unwrap();
     assert_eq!(pending["status"], "pending");
     assert_eq!(pending["receipt"]["queue_id"], 7);
@@ -27,13 +27,9 @@ fn cancellation_preserves_uncertain_submission_until_jenkins_proves_queue_remova
     assert_eq!(marker["cancel_action_id"], CANCEL);
     fixture.assert_finished();
 
-    for (ack, status) in [("false", "pending"), ("true", "cancelled")] {
+    for (ack, status) in [(false, "pending"), (true, "cancelled")] {
         fixture.observation(vec![], vec![]);
-        fixture.jenkins(
-            "queue",
-            &["7"],
-            Ok(format!("queue_id=7\ncancelled={ack}\nbuild_number=not_reported\n").into_bytes()),
-        );
+        fixture.ci.push_cancelled(Ok(ack));
         let receipt = fixture.port.cancel(&cancel_request(), &lease_ok).unwrap();
         assert_eq!(receipt["status"], status);
         if status == "cancelled" {
@@ -53,11 +49,8 @@ fn cancellation_does_not_infer_cleanup_from_a_finished_jenkins_build() {
         vec![],
         vec![json!({"number":13,"queue_id":7,"building":true,"parameters":parameter})],
     );
-    fixture.jenkins(
-        "stop-build",
-        &[&job, "13"],
-        Ok(b"stop_requested=true\n".to_vec()),
-    );
+    let _ = job;
+    fixture.ci.push_stop(Ok(json!({"stop_requested": true})));
     let stopping = fixture.port.cancel(&cancel_request(), &lease_ok).unwrap();
     assert_eq!(stopping["status"], "pending");
     assert_eq!(stopping["receipt"]["build_number"], 13);

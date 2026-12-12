@@ -14,7 +14,7 @@ use crate::publication::native_ci_proofs::{PassProofRead, ProtectedPassProofFile
 use crate::publication::publication_clients::CommandExecutor;
 use crate::publication::trusted_delivery::{
     canonical_branch_slug, canonical_bytes, sha, validate_branch_name, validate_uid,
-    DeliveryConfig, DeliveryError, DeliveryResult, ForgeJenkinsPort, RequireLease,
+    CiVerifierPort, DeliveryConfig, DeliveryError, DeliveryResult, RequireLease,
     EPHEMERAL_BRANCH_PREFIX,
 };
 use crate::WorkError;
@@ -46,12 +46,12 @@ pub(super) fn parse_json(raw: &[u8]) -> DeliveryResult<Value> {
         .map_err(|_| DeliveryError::value("Invalid JSON observation".to_string()))
 }
 
-/// The trusted port: owns Git, the Jenkins CLI port, and the
-/// (optional) content identity provider. Models never
-/// receive these credentials.
+/// The trusted port: owns Git, the `forge-ci-service` verification port, and
+/// the (optional) content identity provider. Models never receive these
+/// credentials.
 pub struct TrustedDeliveryPort {
     pub config: DeliveryConfig,
-    pub jenkins: ForgeJenkinsPort,
+    pub ci: Box<dyn CiVerifierPort>,
     pub execute: Box<dyn CommandExecutor>,
     pub identities: Option<ExternalCandidateIdentityProvider>,
     pub env: Vec<(String, String)>,
@@ -73,7 +73,7 @@ pub struct TrustedDeliveryPort {
 impl TrustedDeliveryPort {
     pub fn new(
         config: DeliveryConfig,
-        jenkins: ForgeJenkinsPort,
+        ci: Box<dyn CiVerifierPort>,
         execute: Box<dyn CommandExecutor>,
         identities: Option<ExternalCandidateIdentityProvider>,
     ) -> Self {
@@ -113,7 +113,7 @@ impl TrustedDeliveryPort {
                 fs.max_snapshot_bytes,
             )),
             config,
-            jenkins,
+            ci,
             execute,
             identities,
             env,
@@ -125,17 +125,6 @@ impl TrustedDeliveryPort {
 
     pub(crate) fn read_stage_proof(&self, read: PassProofRead) -> Result<Vec<u8>, WorkError> {
         self.pass_files.execute(read)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_fixture_proof_files(
-        &mut self,
-        files: impl IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError>
-            + Send
-            + Sync
-            + 'static,
-    ) {
-        self.pass_files = Box::new(files);
     }
 
     pub fn git(

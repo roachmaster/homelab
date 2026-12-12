@@ -14,10 +14,8 @@ mod registration;
 pub use registration::memory;
 
 pub use registration::{
-    assemble_coding_worker, assemble_external_delivery, assemble_gpu_worker,
-    assemble_publication_worker, assemble_runner, register, register_daemon, BootError,
-    CodingWorkerHost, Config, DaemonKind, DaemonPlan, DaemonPlanFactory, ExternalDeliveryHost,
-    Factories, GpuWorkerHost, PublicationWorkerHost, RunnerHost, CODING_WORKER_BINDING,
-    EXTERNAL_DELIVERY_BINDING, GPU_WORKER_BINDING, GROUP_ID, PUBLICATION_WORKER_BINDING,
-    RUNNER_BINDING,
+    assemble_coding_worker, assemble_external_delivery, assemble_gpu_worker, assemble_runner,
+    register, register_daemon, BootError, CodingWorkerHost, Config, DaemonKind, DaemonPlan,
+    DaemonPlanFactory, ExternalDeliveryHost, Factories, GpuWorkerHost, RunnerHost,
+    CODING_WORKER_BINDING, EXTERNAL_DELIVERY_BINDING, GPU_WORKER_BINDING, GROUP_ID, RUNNER_BINDING,
 };

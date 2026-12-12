@@ -23,20 +23,20 @@ Feature: Publication boot module and process-backed ports honor contracts
     When publication is staged with a nonexistent absolute state directory
     Then staging succeeds while filesystem factory creation reports a construction error
 
-  Scenario: Observer execution returns stdout on zero exit
-    Given the publication observer can run over an injected executor
-    When the observer runs a command that exits with zero status
-    Then the observer returns the captured stdout payload
+  Scenario: Merge executor returns stdout on zero exit
+    Given the merge command executor can run over an injected process port
+    When the merge executor runs a command that exits with zero status
+    Then the merge executor returns the captured stdout payload
 
-  Scenario: Observer execution translates a time-bound failure
-    Given the publication observer can run over an injected executor
+  Scenario: Merge executor translates a time-bound failure
+    Given the merge command executor can run over an injected process port
     When the executor reports a time-bound protocol error
-    Then the observer reports a timed-out command
+    Then the merge executor reports an unavailable command
 
-  Scenario: Observer execution rejects an empty argument list
-    Given the publication observer can run over an injected executor
-    When the observer is given an empty argument list
-    Then the observer refuses the command with zero executor calls
+  Scenario: Merge executor rejects an empty argument list
+    Given the merge command executor can run over an injected process port
+    When the merge executor is given an empty argument list
+    Then the merge executor refuses the command with zero executor calls
 
   Scenario: Verifier AST parsing preserves structure and reports invalid syntax
     Given the historical verifier factory can parse policy source

@@ -66,10 +66,11 @@ fn config_parse_rejects_scope_drift() {
         "spool_root": "/srv/spool",
         "results_root": "/srv/results",
         "github_config_dir": "/srv/gh",
-        "jenkins_binary": "/srv/bin/forge-ci-common",
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": "/srv/jenkins.json",
         "verifier": "/srv/verify.py",
+        "ci_service": {
+            "endpoint": "http://127.0.0.1:8792",
+            "token_file": "/etc/homelab-forge/ci-service/token"
+        },
     });
     let config = DeliveryConfig::parse(&raw).unwrap();
     assert_eq!(config.verification_profile, LEGACY_PROFILE);
@@ -151,7 +152,7 @@ fn delivery_config_accepts_loopback_ci_service_and_rejects_bad_endpoints() {
     });
     let parsed = DeliveryConfig::parse(&raw)
         .expect("ci_service config should parse without legacy jenkins fields");
-    let svc = parsed.ci_service.expect("ci_service present");
+    let svc = parsed.ci_service;
     assert_eq!(svc.endpoint, "http://127.0.0.1:8792");
     assert_eq!(
         svc.token_file,
@@ -170,7 +171,7 @@ fn delivery_config_accepts_loopback_ci_service_and_rejects_bad_endpoints() {
     missing_both.as_object_mut().unwrap().remove("ci_service");
     assert!(
         DeliveryConfig::parse(&missing_both).is_err(),
-        "jenkins_binary/jenkins_config stay required when ci_service is absent"
+        "ci_service is required"
     );
 
     let client = CiServiceClient::new(svc);

@@ -200,9 +200,8 @@ fn worker(
         state: state.clone(),
     };
     let config = fixture.port.config.clone();
-    let jenkins = ForgeJenkinsPort::new(config.clone(), Box::new(fixture.commands.clone()), None);
-    let delivery =
-        TrustedDeliveryPort::new(config, jenkins, Box::new(fixture.commands.clone()), None);
+    let ci = Box::new(fixture.ci.clone());
+    let delivery = TrustedDeliveryPort::new(config, ci, Box::new(fixture.commands.clone()), None);
     (
         ExternalDeliveryWorker {
             dao: Rc::new(RefCell::new(Box::new(store))),
@@ -400,7 +399,7 @@ fn worker_releases_the_branch_only_when_main_contains_the_verified_candidate() {
 
 #[test]
 fn worker_cancellation_retains_the_reservation_until_queue_removal_is_proven() {
-    for (ack, status) in [("false", "pending"), ("true", "cancelled")] {
+    for (ack, status) in [(false, "pending"), (true, "cancelled")] {
         let fixture = DeliveryFixture::new();
         let submission = fixture.port.config.spool_root.join(ACTION);
         std::fs::create_dir_all(&submission).unwrap();
@@ -411,11 +410,7 @@ fn worker_cancellation_retains_the_reservation_until_queue_removal_is_proven() {
         )
         .unwrap();
         fixture.observation(vec![], vec![]);
-        fixture.jenkins(
-            "queue",
-            &["7"],
-            Ok(format!("queue_id=7\ncancelled={ack}\nbuild_number=not_reported\n").into_bytes()),
-        );
+        fixture.ci.push_cancelled(Ok(ack));
         let (mut worker, state) = worker(
             &fixture,
             "cancel",
@@ -426,7 +421,7 @@ fn worker_cancellation_retains_the_reservation_until_queue_removal_is_proven() {
 
         let state = state.borrow();
         let mut expected = vec![BranchEffect::Acquire];
-        if ack == "true" {
+        if ack {
             expected.push(BranchEffect::Release {
                 reason: "cancelled".to_string(),
                 remote_pr_absent: true,

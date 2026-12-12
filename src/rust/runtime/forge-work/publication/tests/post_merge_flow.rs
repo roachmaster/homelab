@@ -15,7 +15,7 @@ use forge_work::publication::publication_clients::{
     CommandExecutor, ProviderError, PublicationError, PublicationResult,
 };
 use forge_work::publication::publication_config::{parse_config, PublicationConfig};
-use forge_work::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use forge_work::publication::trusted_delivery::{CiVerifierPort, DeliveryConfig, DeliveryResult};
 use forge_work::publication::trusted_delivery_provider::TrustedDeliveryPort;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -279,8 +279,8 @@ fn delivery_parameters(root: &Path) -> Value {
         "projects":{"homelab":{"repository":"fixture/project", "canonical_repo":root.join("repo")}},
         "state_root":root.join("delivery"), "spool_root":root.join("spool"),
         "results_root":root.join("results"), "github_config_dir":root.join("home/.config/gh"),
-        "jenkins_binary":root.join("jenkins"), "jenkins_binary_sha256":"e".repeat(64),
-        "jenkins_config":root.join("jenkins.json"), "verifier":root.join("verifier"),
+        "ci_service":{"endpoint":"http://127.0.0.1:8792","token_file":root.join("ci.token")},
+        "verifier":root.join("verifier"),
         "verification_profile":SCOPED_PROFILE,
     })
 }
@@ -290,6 +290,23 @@ struct ConcreteFixture {
     config: PublicationConfig,
     selected: DeliveryConfig,
     commands: Commands,
+}
+
+struct NoopCiVerifier;
+
+impl CiVerifierPort for NoopCiVerifier {
+    fn find(&mut self, _: &str, _: &Value) -> DeliveryResult<Option<(String, Value)>> {
+        Ok(None)
+    }
+    fn submit(&mut self, _: &Value) -> DeliveryResult<i64> {
+        Ok(1)
+    }
+    fn stop(&mut self, _: Option<i64>, _: Option<i64>) -> DeliveryResult<Value> {
+        Ok(json!({"stopped": true}))
+    }
+    fn queue_cancelled_without_build(&mut self, _: &str) -> DeliveryResult<bool> {
+        Ok(false)
+    }
 }
 
 impl ConcreteFixture {
@@ -312,10 +329,10 @@ impl ConcreteFixture {
 
     fn provider(&self) -> PostMergeVerificationProvider {
         let cfg = self.selected.clone();
-        let jenkins = ForgeJenkinsPort::new(cfg.clone(), Box::new(self.commands.clone()), None);
+        let ci = Box::new(NoopCiVerifier);
         PostMergeVerificationProvider::new(TrustedDeliveryPort::new(
             cfg,
-            jenkins,
+            ci,
             Box::new(self.commands.clone()),
             None,
         ))
@@ -874,32 +891,32 @@ fn post_merge_factory_enforces_exact_project_and_config_scope_before_using_trans
         (
             "verification_profile",
             json!(LEGACY_PROFILE),
-            "Post-merge Jenkins configuration scope changed",
+            "Post-merge CI configuration scope changed",
         ),
         (
             "owner",
             json!("another-owner"),
-            "Post-merge Jenkins configuration scope changed",
+            "Post-merge CI configuration scope changed",
         ),
         (
             "github_config_dir",
             json!(fixture.scratch.0.join("other-gh")),
-            "Post-merge Jenkins configuration scope changed",
+            "Post-merge CI configuration scope changed",
         ),
         (
             "projects",
             json!({"other":{"repository":"fixture/project","canonical_repo": fixture.canonical()}}),
-            "Post-merge Jenkins configuration scope changed",
+            "Post-merge CI configuration scope changed",
         ),
         (
             "projects",
             json!({"homelab":{"repository":"fixture/other","canonical_repo": fixture.canonical()}}),
-            "Post-merge Jenkins project scope changed",
+            "Post-merge CI project scope changed",
         ),
         (
             "projects",
             json!({"homelab":{"repository":"fixture/project","canonical_repo": fixture.scratch.0.join("other-source")}}),
-            "Post-merge Jenkins project scope changed",
+            "Post-merge CI project scope changed",
         ),
     ] {
         let mut selection = original.clone();
@@ -910,7 +927,6 @@ fn post_merge_factory_enforces_exact_project_and_config_scope_before_using_trans
         };
         assert!(matches!(
             constructor.create(
-                Box::new(fixture.commands.clone()),
                 Box::new(fixture.commands.clone()),
                 Arc::new(NoArtifactRead),
             ),
@@ -924,7 +940,6 @@ fn post_merge_factory_enforces_exact_project_and_config_scope_before_using_trans
     };
     assert!(matches!(
         constructor.create(
-            Box::new(fixture.commands.clone()),
             Box::new(fixture.commands.clone()),
             Arc::new(NoArtifactRead),
         ),

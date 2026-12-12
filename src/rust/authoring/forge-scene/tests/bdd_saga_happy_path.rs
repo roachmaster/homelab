@@ -27,7 +27,7 @@ use forge_work::publication::boot::{
     register_with as register_pub_with, Config as PubBootConfig, PublicationFsRequest,
     PublicationFsResponse,
 };
-use forge_work::publication::jenkins_observer::ObserverExecute;
+use forge_work::publication::publication_clients::CommandExecutor;
 use forge_work::work_actors::{Actor, ActorKind};
 use forge_work::work_api::{
     decode, NoPolicyIdentity, WorkApiService, WorkCatalogPort, WorkDestination,
@@ -504,8 +504,12 @@ fn saga_happy_path_feature() {
                     .map_err(|e| e.to_string())?;
                 let ((), pub_f) = frozen_pub.into_factories();
 
-                let observer = pub_f.observer_exec.create().map_err(|e| e.to_string())?;
-                let obs_bytes = observer
+                let mut merge_exec = pub_f
+                    .merge
+                    .create()
+                    .map_err(|e| e.to_string())?
+                    .command_executor();
+                let obs_bytes = merge_exec
                     .execute(
                         &[
                             "/usr/bin/forge-ci-observe".to_string(),
@@ -513,12 +517,14 @@ fn saga_happy_path_feature() {
                             CANDIDATE_COMMIT.to_string(),
                         ],
                         &[],
+                        None,
+                        None,
                         5.0,
                     )
-                    .map_err(|e| format!("observer execute failed: {e:?}"))?;
+                    .map_err(|e| format!("merge executor failed: {e:?}"))?;
                 ensure(
                     String::from_utf8_lossy(&obs_bytes).contains("VERIFIED"),
-                    "CI + post-merge observer must report VERIFIED",
+                    "CI + post-merge check must report VERIFIED",
                 )?;
 
                 // 2. Persist durable delivery/merge receipt through PublicationFsRequest.

@@ -454,8 +454,8 @@ impl PgPublicationListener {
     }
 }
 
-impl forge_work::publication::publication::PublicationListenerPort for PgPublicationListener {
-    fn wait(&mut self, seconds: f64) -> bool {
+impl PgPublicationListener {
+    pub fn wait(&mut self, seconds: f64) -> bool {
         let timeout = std::time::Duration::from_secs_f64(seconds.max(0.0));
         !timeout.is_zero() && self.subscription.wait(timeout) == Wake::Signal
     }
@@ -494,8 +494,8 @@ impl RetryingPublicationListener {
     }
 }
 
-impl forge_work::publication::publication::PublicationListenerPort for RetryingPublicationListener {
-    fn wait(&mut self, seconds: f64) -> bool {
+impl RetryingPublicationListener {
+    pub fn wait(&mut self, seconds: f64) -> bool {
         if self.inner.is_none() {
             match PgPublicationListener::subscribe(self.provider.as_ref()) {
                 Ok(listener) => self.inner = Some(listener),

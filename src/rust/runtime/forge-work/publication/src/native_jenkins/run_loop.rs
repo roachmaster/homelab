@@ -7,7 +7,6 @@ use crate::worker::review_ports::{HostedReportData, VerificationFailure};
 
 use crate::publication::ci_contract::LEGACY_PROFILE;
 use crate::publication::durable_files::effective_uid;
-use crate::publication::jenkins_lifecycle::LifecycleTracker;
 use crate::publication::publication_clients::PublicationError;
 use crate::publication::trusted_delivery::{validate_uid, DeliveryError};
 use crate::publication::verification::{check_id, project_verification, VerificationReport};
@@ -51,10 +50,9 @@ impl NativeJenkinsVerification {
             self.publish_source(job, repository, Some(stop))?;
         }
         let binding = self.prepare(job, repository)?;
-        let mut tracker = self.lifecycle_tracker(&binding);
         let deadline = self.now() + self.timeout;
         let mut store = self.take_store();
-        let outcome = self.run_loop(job, &binding, &mut store, stop, deadline, &mut tracker);
+        let outcome = self.run_loop(job, &binding, &mut store, stop, deadline);
         self.store = store;
         outcome
     }
@@ -66,7 +64,6 @@ impl NativeJenkinsVerification {
         store: &mut Box<dyn NativeCiStorePort>,
         stop: &AtomicBool,
         deadline: f64,
-        tracker: &mut Option<LifecycleTracker>,
     ) -> Result<VerificationReport, NativeRunError> {
         use std::cell::RefCell;
         let store_cell = RefCell::new(store);
@@ -78,10 +75,10 @@ impl NativeJenkinsVerification {
                 || stop.load(Ordering::SeqCst)
                 || !store_cell.borrow_mut().review_renew(&job).unwrap_or(false)
             {
-                return self.cancelled_outcome(binding, tracker);
+                return self.cancelled_outcome(binding);
             }
             if self.now() >= deadline {
-                return self.cancelled_outcome(binding, tracker);
+                return self.cancelled_outcome(binding);
             }
             let self_stop = self.stop.clone();
             let stop_flag = stop;
@@ -104,9 +101,6 @@ impl NativeJenkinsVerification {
                         .map_err(NativeRunError::Publication)?;
                     write_json(&directory.join("observation.json"), &result)
                         .map_err(NativeRunError::Publication)?;
-                    if let Some(tracker) = tracker.as_mut() {
-                        tracker.observe(&result);
-                    }
                     let status = result
                         .get("status")
                         .and_then(Value::as_str)
@@ -150,7 +144,7 @@ impl NativeJenkinsVerification {
                     self.wait(2.0);
                 }
                 Err(DeliveryError::LeaseLost) => {
-                    return self.cancelled_outcome(binding, tracker);
+                    return self.cancelled_outcome(binding);
                 }
                 Err(_) => {
                     // Receipt, I/O or transport failures after a
@@ -158,7 +152,6 @@ impl NativeJenkinsVerification {
                     // stopped. Retain cancellation intent and
                     // require an actual cleanup observation.
                     let cleanup = self.cancel_wait(binding);
-                    self.record_cancellation(tracker, binding);
                     let result = json!({
                         "status": "failed",
                         "summary": "Native Jenkins observation failed; scoped cleanup was requested.",
@@ -182,10 +175,8 @@ impl NativeJenkinsVerification {
     pub(super) fn cancelled_outcome(
         &mut self,
         binding: &Value,
-        tracker: &mut Option<LifecycleTracker>,
     ) -> Result<VerificationReport, NativeRunError> {
         let cleanup = self.cancel_wait(binding);
-        self.record_cancellation(tracker, binding);
         let result = json!({
             "status": "failed",
             "summary": "Native Jenkins verification was cancelled or lost its lease.",

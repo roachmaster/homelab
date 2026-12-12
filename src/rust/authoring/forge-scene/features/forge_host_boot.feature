@@ -3,7 +3,7 @@
 
 Feature: Host composition root freezes all six groups and swaps storage doubles cleanly
   The forge-host boot module enforces upstream capability bindings at freeze
-  and composes all five daemon plans over PostgreSQL memory doubles without I/O.
+  and composes all four active daemon plans over PostgreSQL memory doubles without I/O.
 
   Scenario: Freezing host without upstream capability groups fails
     Given the host boot group needs upstream storage, work, worker, publication, and usage bindings

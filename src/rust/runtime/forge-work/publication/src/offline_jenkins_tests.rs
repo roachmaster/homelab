@@ -19,13 +19,13 @@ use crate::publication::artifact_source::{
     DirectorySourceConfig, MemoryArtifactSource, MemorySourceConfig, SourceLimits,
 };
 use crate::publication::ci_contract::LEGACY_PROFILE;
-use crate::publication::durable_files::{durable_json, effective_uid};
+use crate::publication::durable_files::effective_uid;
 use crate::publication::native_jenkins::{NativeCiStorePort, NativeJenkinsVerification};
 use crate::publication::post_merge_provider::PostMergeVerificationProvider;
 use crate::publication::publication_clients::{
     CommandExecutor, GitRepositoryProvider, PublicationResult,
 };
-use crate::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use crate::publication::trusted_delivery::{DeliveryConfig, MemoryCiVerifier};
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 
 struct ScriptExec {
@@ -173,33 +173,27 @@ fn native_jenkins_publish_and_prepare_reject_inactive_and_stopped_scopes() {
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("home/.config/gh"),
-        "jenkins_binary": root.join("jenkins"),
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": root.join("jenkins.json"),
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": root.join("verify"),
     }))
     .unwrap();
-    durable_json(
-        &deliv_cfg.jenkins_config,
-        &json!({"url": "http://127.0.0.1:8080"}),
-        0o600,
+    std::fs::write(
+        &deliv_cfg.ci_service.token_file,
+        "0123456789abcdef0123456789abcdef\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &deliv_cfg.ci_service.token_file,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
     )
     .unwrap();
 
     let head = "a".repeat(40);
     let tree = "b".repeat(40);
     let make_nj = |active: bool, renew_ok: bool| {
-        let jport = ForgeJenkinsPort::new(
-            deliv_cfg.clone(),
-            Box::new(ScriptExec {
-                head: head.clone(),
-                tree: tree.clone(),
-            }),
-            None,
-        );
         let deliv = TrustedDeliveryPort::new(
             deliv_cfg.clone(),
-            jport,
+            Box::new(MemoryCiVerifier::new()),
             Box::new(ScriptExec {
                 head: head.clone(),
                 tree: tree.clone(),
@@ -265,16 +259,12 @@ fn native_jenkins_publish_and_prepare_reject_inactive_and_stopped_scopes() {
         .publish_source(&job, &root, None)
         .is_err());
 
-    let jport = ForgeJenkinsPort::new(
-        deliv_cfg.clone(),
-        Box::new(ScriptExec {
-            head: head.clone(),
-            tree: tree.clone(),
-        }),
+    let deliv = TrustedDeliveryPort::new(
+        deliv_cfg,
+        Box::new(MemoryCiVerifier::new()),
+        Box::new(ScriptExec { head, tree }),
         None,
     );
-    let deliv =
-        TrustedDeliveryPort::new(deliv_cfg, jport, Box::new(ScriptExec { head, tree }), None);
     assert!(PostMergeVerificationProvider::new(deliv).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }

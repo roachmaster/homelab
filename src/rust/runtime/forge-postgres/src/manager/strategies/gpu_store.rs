@@ -120,7 +120,6 @@ impl GpuStorePort for DirectGpuStore {
         GpuStorePort::publish(&mut self.connect()?, run_id, attempt, outcome)
     }
     fn wait(&mut self, seconds: f64) {
-        use forge_work::publication::publication::PublicationListenerPort;
         self.listener.wait(seconds);
     }
 }

@@ -1,20 +1,5 @@
 use super::*;
 
-struct NoopExec;
-
-impl CommandExecutor for NoopExec {
-    fn execute(
-        &mut self,
-        _argv: &[String],
-        _env: &[(String, String)],
-        _cwd: Option<&Path>,
-        _data: Option<&[u8]>,
-        _timeout_seconds: f64,
-    ) -> PublicationResult<Vec<u8>> {
-        Ok(Vec::new())
-    }
-}
-
 struct MockMergeExec {
     head_sha: String,
     commands: Arc<Mutex<Vec<Vec<String>>>>,
@@ -64,9 +49,10 @@ fn sample_config() -> DeliveryConfig {
         "spool_root": "/tmp/spool",
         "results_root": "/tmp/results",
         "github_config_dir": "/tmp/gh",
-        "jenkins_binary": "/usr/bin/jenkins",
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": "/tmp/jenkins.json",
+        "ci_service": {
+            "endpoint": "http://127.0.0.1:8792",
+            "token_file": "/tmp/ci-service.token"
+        },
         "verifier": "/tmp/verify.py"
     });
     DeliveryConfig::parse(&raw).expect("sample delivery config parses")
@@ -77,12 +63,12 @@ pub(super) fn port_with_head(
     commands: Arc<Mutex<Vec<Vec<String>>>>,
 ) -> TrustedDeliveryPort {
     let config = sample_config();
-    let jenkins = ForgeJenkinsPort::new(config.clone(), Box::new(NoopExec), None);
+    let ci = Box::new(MemoryCiVerifier::new());
     let exec = Box::new(MockMergeExec {
         head_sha: head_sha.to_string(),
         commands,
     });
-    TrustedDeliveryPort::new(config, jenkins, exec, None)
+    TrustedDeliveryPort::new(config, ci, exec, None)
 }
 
 pub(super) fn merge_request(commit: &str, tree: &str, verification: Value) -> Value {
@@ -150,6 +136,7 @@ pub(super) struct DeliveryFixture {
     pub(super) root: PathBuf,
     pub(super) port: TrustedDeliveryPort,
     pub(super) commands: Commands,
+    pub(super) ci: MemoryCiVerifier,
 }
 
 impl DeliveryFixture {
@@ -167,23 +154,30 @@ impl DeliveryFixture {
         config.results_root = root.join("results");
         config.github_config_dir = root.join("gh");
         config.projects.get_mut("homelab").unwrap().canonical_repo = root.join("repo");
-        config.jenkins_binary = root.join("jenkins-binary");
-        config.jenkins_config = root.join("jenkins.json");
-        let binary = b"pinned Jenkins command fixture, never executed";
-        std::fs::write(&config.jenkins_binary, binary).unwrap();
+        config.ci_service.token_file = root.join("ci-service.token");
+        std::fs::write(
+            &config.ci_service.token_file,
+            "0123456789abcdef0123456789abcdef\n",
+        )
+        .unwrap();
         std::fs::set_permissions(
-            &config.jenkins_binary,
+            &config.ci_service.token_file,
             std::os::unix::fs::PermissionsExt::from_mode(0o600),
         )
         .unwrap();
-        config.jenkins_binary_sha256 = sha256_hex(binary);
         let commands = Commands::default();
-        let jenkins = ForgeJenkinsPort::new(config.clone(), Box::new(commands.clone()), None);
-        let port = TrustedDeliveryPort::new(config, jenkins, Box::new(commands.clone()), None);
+        let ci = MemoryCiVerifier::new();
+        let port = TrustedDeliveryPort::new(
+            config,
+            Box::new(ci.clone()),
+            Box::new(commands.clone()),
+            None,
+        );
         Self {
             root,
             port,
             commands,
+            ci,
         }
     }
 
@@ -313,38 +307,14 @@ impl DeliveryFixture {
         );
     }
 
-    pub(super) fn jenkins(
-        &self,
-        action: &str,
-        args: &[&str],
-        response: PublicationResult<Vec<u8>>,
-    ) {
-        let mut argv = vec![
-            self.port.config.jenkins_binary.display().to_string(),
-            "--jenkins-config".into(),
-            self.port.config.jenkins_config.display().to_string(),
-            format!("jenkins.{action}"),
-        ];
-        argv.extend(args.iter().map(|arg| (*arg).into()));
-        self.enqueue(CommandStep {
-            argv,
-            input: None,
-            response,
-            timeout: 20.0,
-        });
-    }
-
     pub(super) fn observation(&self, queue: Vec<Value>, builds: Vec<Value>) {
-        self.jenkins(
-            "queue-list",
-            &[],
-            Ok(serde_json::to_vec(&json!({"items":queue})).unwrap()),
-        );
-        self.jenkins(
-            "recent-builds",
-            &[&self.port.config.jenkins_job, "50"],
-            Ok(serde_json::to_vec(&json!({"builds":builds})).unwrap()),
-        );
+        if let Some(build) = builds.into_iter().next() {
+            self.ci.push_find(Ok(Some(("build".into(), build))));
+        } else if let Some(item) = queue.into_iter().next() {
+            self.ci.push_find(Ok(Some(("queue".into(), item))));
+        } else {
+            self.ci.push_find(Ok(None));
+        }
     }
 
     pub(super) fn action_path(&self, name: &str) -> PathBuf {

@@ -20,7 +20,7 @@ use crate::publication::publication_config::parse_config;
 use crate::publication::source_revision::{
     private_revision, VerifiedSourceSyncProvider, SOURCE_REVISION_MESSAGE, VERIFIED_REF,
 };
-use crate::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use crate::publication::trusted_delivery::{DeliveryConfig, MemoryCiVerifier};
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 
 struct ScriptExec {
@@ -291,9 +291,7 @@ fn post_merge_provider_validates_profiles_and_scopes() {
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("gh"),
-        "jenkins_binary": root.join("jenkins"),
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": root.join("jenkins.json"),
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": root.join("verify"),
     })).unwrap();
     let exec = || {
@@ -307,8 +305,8 @@ fn post_merge_provider_validates_profiles_and_scopes() {
         })
     };
     assert!(PostMergeVerificationProvider::new(TrustedDeliveryPort::new(
-        deliv_cfg_legacy.clone(),
-        ForgeJenkinsPort::new(deliv_cfg_legacy, exec(), None),
+        deliv_cfg_legacy,
+        Box::new(MemoryCiVerifier::new()),
         exec(),
         None
     ))
@@ -324,15 +322,13 @@ fn post_merge_provider_validates_profiles_and_scopes() {
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("gh"),
-        "jenkins_binary": root.join("jenkins"),
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": root.join("jenkins.json"),
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": root.join("verify"),
     })).unwrap();
     deliv_scoped.projects.clear();
     let mut pm = PostMergeVerificationProvider::new(TrustedDeliveryPort::new(
-        deliv_scoped.clone(),
-        ForgeJenkinsPort::new(deliv_scoped, exec(), None),
+        deliv_scoped,
+        Box::new(MemoryCiVerifier::new()),
         exec(),
         None,
     ))
@@ -368,7 +364,7 @@ fn post_merge_provider_validates_profiles_and_scopes() {
         config: make_pub_cfg(&root),
     };
     assert!(factory
-        .create(exec(), exec(), std::sync::Arc::new(StubGitArt))
+        .create(exec(), std::sync::Arc::new(StubGitArt))
         .is_err());
     let _ = std::fs::remove_dir_all(&root);
 }

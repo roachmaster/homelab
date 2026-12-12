@@ -24,7 +24,7 @@ use crate::publication::publication_clients::{
     ProviderResult as SnapRes, PublicationBranchPort, PublicationError, PublicationResult,
 };
 use crate::publication::publication_config::{parse_config, PublicationConfig};
-use crate::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort, PARAMETERS};
+use crate::publication::trusted_delivery::{DeliveryConfig, MemoryCiVerifier, PARAMETERS};
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 
 #[derive(Clone)]
@@ -212,13 +212,12 @@ fn build_cfgs(root: &Path, branch_first: bool) -> (PublicationConfig, DeliveryCo
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("home/.config/gh"),
-        "jenkins_binary": jbin,
-        "jenkins_binary_sha256": crate::canonical::sha256_hex(b"#!/bin/sh\n"),
-        "jenkins_config": jcfg,
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": ver,
         "verification_profile": SCOPED_PROFILE,
     }))
     .unwrap();
+    let _ = (jbin, jcfg);
     (pub_cfg, dcfg)
 }
 
@@ -274,7 +273,7 @@ fn git_prepare_native_jenkins_and_post_merge_cover_offline_branches() {
     // PostMergeVerificationProvider scope/prepare/verify/cancel error paths via trait
     let mut pm = PostMergeVerificationProvider::new(TrustedDeliveryPort::new(
         dcfg.clone(),
-        ForgeJenkinsPort::new(dcfg.clone(), Box::new(exec.clone()), None),
+        Box::new(MemoryCiVerifier::new()),
         Box::new(exec.clone()),
         None,
     ))
@@ -312,7 +311,7 @@ fn git_prepare_native_jenkins_and_post_merge_cover_offline_branches() {
     );
     let deliv = TrustedDeliveryPort::new(
         dcfg.clone(),
-        ForgeJenkinsPort::new(dcfg.clone(), Box::new(exec.clone()), None),
+        Box::new(MemoryCiVerifier::new()),
         Box::new(exec),
         None,
     );

@@ -1,13 +1,10 @@
 use std::collections::BTreeMap;
 use std::path::{Component, PathBuf};
 
-use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
+use serde_json::Value;
 
 use crate::publication::ci_contract::{CiGateContractFactory, LEGACY_PROFILE};
-use crate::publication::durable_files::{effective_uid, home_dir, read_private};
-use crate::publication::jenkins_observer::JenkinsObserverError;
-use crate::publication::publication_clients::CommandExecutor;
+use crate::publication::durable_files::effective_uid;
 
 use super::*;
 
@@ -27,20 +24,15 @@ pub struct DeliveryConfig {
     pub spool_root: PathBuf,
     pub results_root: PathBuf,
     pub github_config_dir: PathBuf,
-    pub jenkins_binary: PathBuf,
-    pub jenkins_binary_sha256: String,
-    pub jenkins_config: PathBuf,
     pub verifier: PathBuf,
     pub policy_path: Option<PathBuf>,
     pub policy_sha256: Option<String>,
     pub verifier_sha256: Option<String>,
     pub jenkins_job: String,
     pub verification_profile: String,
-    /// The Jenkins instance alias this delivery client
-    /// submits to, journaled at submit time (fix 3).
     pub jenkins_instance: Option<String>,
-    /// Optional loopback `forge-ci-service` configuration replacing legacy Jenkins CLI.
-    pub ci_service: Option<CiServiceConfig>,
+    /// Loopback `forge-ci-service` configuration replacing the retired Jenkins CLI.
+    pub ci_service: CiServiceConfig,
 }
 
 fn is_identifier_64(value: &str) -> bool {
@@ -66,11 +58,7 @@ impl DeliveryConfig {
         let object = raw
             .as_object()
             .ok_or_else(|| invalid("Invalid delivery configuration fields"))?;
-        let ci_service = match raw.get("ci_service") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(CiServiceConfig::parse(value)?),
-        };
-        let mut required = vec![
+        let required = [
             "owner",
             "worker_id",
             "database",
@@ -80,21 +68,16 @@ impl DeliveryConfig {
             "results_root",
             "github_config_dir",
             "verifier",
+            "ci_service",
         ];
-        let mut optional = vec![
+        let optional = [
             "jenkins_job",
             "verification_profile",
             "jenkins_instance",
             "policy_path",
             "policy_sha256",
             "verifier_sha256",
-            "ci_service",
         ];
-        if ci_service.is_none() {
-            required.extend(["jenkins_binary", "jenkins_binary_sha256", "jenkins_config"]);
-        } else {
-            optional.extend(["jenkins_binary", "jenkins_binary_sha256", "jenkins_config"]);
-        }
         if !required.iter().all(|key| object.contains_key(*key))
             || !object
                 .keys()
@@ -102,6 +85,7 @@ impl DeliveryConfig {
         {
             return Err(invalid("Invalid delivery configuration fields"));
         }
+        let ci_service = CiServiceConfig::parse(&raw["ci_service"])?;
         let owner = raw["owner"].as_str().unwrap_or_default();
         if owner.is_empty() || owner.len() > 128 {
             return Err(invalid("Invalid delivery owner"));
@@ -172,29 +156,18 @@ impl DeliveryConfig {
             absolute_path(&raw[key])
                 .ok_or_else(|| invalid("Delivery paths must be explicit absolute paths"))
         };
-        let jenkins_binary_sha256 = if ci_service.is_none()
-            || raw
-                .get("jenkins_binary_sha256")
-                .is_some_and(|v| !v.is_null())
-        {
-            let text = raw["jenkins_binary_sha256"].as_str().unwrap_or_default();
-            digest(text)?;
-            text.to_string()
-        } else {
-            String::new()
-        };
         let job = raw["jenkins_job"]
             .as_str()
             .unwrap_or("forge-exact-candidate");
         if job != "forge-exact-candidate" && job != "forge-native-candidate" {
-            return Err(invalid("Invalid fixed Jenkins job"));
+            return Err(invalid("Invalid fixed CI job"));
         }
         let instance = match raw.get("jenkins_instance") {
             None | Some(Value::Null) => None,
             Some(value) => {
                 let text = value.as_str().unwrap_or_default();
                 if !is_identifier_64(text) {
-                    return Err(invalid("Invalid delivery Jenkins instance alias"));
+                    return Err(invalid("Invalid delivery CI instance alias"));
                 }
                 Some(text.to_string())
             }
@@ -230,18 +203,6 @@ impl DeliveryConfig {
         } else {
             None
         };
-        let jenkins_binary =
-            if ci_service.is_none() || raw.get("jenkins_binary").is_some_and(|v| !v.is_null()) {
-                path_field("jenkins_binary")?
-            } else {
-                PathBuf::new()
-            };
-        let jenkins_config =
-            if ci_service.is_none() || raw.get("jenkins_config").is_some_and(|v| !v.is_null()) {
-                path_field("jenkins_config")?
-            } else {
-                PathBuf::new()
-            };
         Ok(DeliveryConfig {
             owner: owner.to_string(),
             worker_id: worker_id.to_string(),
@@ -251,9 +212,6 @@ impl DeliveryConfig {
             spool_root: path_field("spool_root")?,
             results_root: path_field("results_root")?,
             github_config_dir: path_field("github_config_dir")?,
-            jenkins_binary,
-            jenkins_binary_sha256,
-            jenkins_config,
             verifier: path_field("verifier")?,
             policy_path,
             policy_sha256,
@@ -266,313 +224,38 @@ impl DeliveryConfig {
     }
 }
 
-/// The read-only Jenkins observer port the delivery factory
-/// accepts (Python requires find + assert_scope callables).
-pub trait JenkinsObserverPort: Send {
-    fn find(
-        &mut self,
-        job: &str,
-        expected: &Value,
-    ) -> Result<Option<(String, Value)>, JenkinsObserverError>;
-
-    fn assert_scope(
-        &mut self,
-        job: &str,
-        endpoint: &str,
-        parameters: &[String],
-    ) -> Result<(), JenkinsObserverError>;
+/// Verification transport port backed by `forge-ci-service` (`/forge/v1/dispatch`),
+/// replacing the retired `ForgeJenkinsPort` CLI and read-observer adapters.
+pub trait CiVerifierPort: Send {
+    fn find(&mut self, job: &str, expected: &Value) -> DeliveryResult<Option<(String, Value)>>;
+    fn submit(&mut self, parameters: &Value) -> DeliveryResult<i64>;
+    fn stop(&mut self, queue: Option<i64>, build: Option<i64>) -> DeliveryResult<Value>;
+    fn queue_cancelled_without_build(&mut self, queue_text: &str) -> DeliveryResult<bool>;
 }
 
-impl<E, R, C> JenkinsObserverPort
-    for crate::publication::jenkins_observer::JenkinsReadObserver<E, R, C>
-where
-    E: crate::publication::jenkins_observer::ObserverExecute + Send,
-    R: crate::publication::jenkins_observer::ObserverReader + Send,
-    C: crate::publication::jenkins_observer::ObserverClock + Send,
-{
-    fn find(
-        &mut self,
-        job: &str,
-        expected: &Value,
-    ) -> Result<Option<(String, Value)>, JenkinsObserverError> {
-        crate::publication::jenkins_observer::JenkinsReadObserver::find(self, job, expected)
+impl CiVerifierPort for CiServiceClient {
+    fn find(&mut self, job: &str, expected: &Value) -> DeliveryResult<Option<(String, Value)>> {
+        CiServiceClient::find(self, job, expected)
     }
 
-    fn assert_scope(
-        &mut self,
-        job: &str,
-        endpoint: &str,
-        parameters: &[String],
-    ) -> Result<(), JenkinsObserverError> {
-        crate::publication::jenkins_observer::JenkinsReadObserver::assert_scope(
-            self, job, endpoint, parameters,
-        )
-    }
-}
-
-/// Uses the real Rust IoClient CLI; no alternate Python
-/// Jenkins transport.
-pub struct ForgeJenkinsPort {
-    pub config: DeliveryConfig,
-    pub execute: Box<dyn CommandExecutor>,
-    pub observer: Option<Box<dyn JenkinsObserverPort>>,
-}
-
-impl ForgeJenkinsPort {
-    pub fn new(
-        config: DeliveryConfig,
-        execute: Box<dyn CommandExecutor>,
-        observer: Option<Box<dyn JenkinsObserverPort>>,
-    ) -> Self {
-        ForgeJenkinsPort {
-            config,
-            execute,
-            observer,
-        }
+    fn submit(&mut self, parameters: &Value) -> DeliveryResult<i64> {
+        CiServiceClient::submit(self, parameters)
     }
 
-    pub fn call(
-        &mut self,
-        action: &str,
-        arguments: &[String],
-        structured: bool,
-    ) -> DeliveryResult<Value> {
-        let binary = &self.config.jenkins_binary;
-        let pinned = format!(
-            "{:x}",
-            Sha256::digest(read_private(binary, 64 * 1024 * 1024, None)?)
-        );
-        if pinned != self.config.jenkins_binary_sha256 {
-            return value_error("Pinned Jenkins executable changed");
-        }
-        let env = vec![
-            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
-            ("LANG".to_string(), "C.UTF-8".to_string()),
-            ("HOME".to_string(), home_dir()),
-        ];
-        let mut argv = vec![
-            binary.to_string_lossy().into_owned(),
-            "--jenkins-config".to_string(),
-            self.config.jenkins_config.to_string_lossy().into_owned(),
-            format!("jenkins.{action}"),
-        ];
-        argv.extend(arguments.iter().cloned());
-        let output = self.execute.execute(&argv, &env, None, None, 20.0)?;
-        if output.len() > 1024 * 1024 {
-            return value_error("Oversized Jenkins observation");
-        }
-        if structured {
-            return serde_json::from_slice(&output)
-                .map_err(|_| DeliveryError::value("Malformed Jenkins observation".to_string()));
-        }
-        let text = String::from_utf8(output)
-            .map_err(|_| DeliveryError::value("Malformed Jenkins observation".to_string()))?;
-        let mut result = Map::new();
-        if text.is_empty() {
-            return Ok(Value::Object(result));
-        }
-        for line in text.split('\n') {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            if line.is_empty()
-                && text.ends_with('\n')
-                && line == text.split('\n').next_back().unwrap_or_default()
-            {
-                continue;
-            }
-            let Some((key, value)) = line.split_once('=') else {
-                return value_error("Malformed Jenkins observation");
-            };
-            if result.contains_key(key) {
-                return value_error("Malformed Jenkins observation");
-            }
-            result.insert(key.to_string(), json!(value));
-        }
-        Ok(Value::Object(result))
+    fn stop(&mut self, queue: Option<i64>, build: Option<i64>) -> DeliveryResult<Value> {
+        CiServiceClient::stop(self, queue, build)
     }
 
-    pub fn find(&mut self, expected: &Value) -> DeliveryResult<Option<(String, Value)>> {
-        if let Some(observer) = self.observer.as_mut() {
-            return observer
-                .find(&self.config.jenkins_job, expected)
-                .map_err(|_| {
-                    DeliveryError::Unavailable(
-                        "Jenkins read-only history observation unavailable".to_string(),
-                    )
-                });
-        }
-        if let Some(ci_service) = &self.config.ci_service {
-            return CiServiceClient::for_policy(
-                ci_service.clone(),
-                self.config.policy_sha256.as_deref(),
-            )
-            .find(&self.config.jenkins_job, expected);
-        }
-        let (queue, builds) = (|| -> DeliveryResult<(Value, Value)> {
-            let queue = self.call("queue-list", &[], true)?;
-            let builds = self.call(
-                "recent-builds",
-                &[self.config.jenkins_job.clone(), "50".to_string()],
-                true,
-            )?;
-            Ok((queue, builds))
-        })()
-        .map_err(|error| match error {
-            DeliveryError::Publication(_) | DeliveryError::Value(_) => {
-                DeliveryError::Unavailable("Jenkins observation unavailable".to_string())
-            }
-            other => other,
-        })?;
-        let mut matches: Vec<(String, Value)> = Vec::new();
-        for (kind, rows) in [
-            (
-                "build",
-                builds["builds"].as_array().cloned().unwrap_or_default(),
-            ),
-            (
-                "queue",
-                queue["items"].as_array().cloned().unwrap_or_default(),
-            ),
-        ] {
-            for item in rows {
-                let params = &item["parameters"];
-                if params["FORGE_ACTION_ID"] != expected["FORGE_ACTION_ID"] {
-                    continue;
-                }
-                let expected_map = expected.as_object().cloned().unwrap_or_default();
-                for (key, value) in &expected_map {
-                    if &params[key] != value {
-                        return value_error("Jenkins correlation intent changed");
-                    }
-                }
-                if kind == "queue" && item["job"].as_str() != Some(self.config.jenkins_job.as_str())
-                {
-                    return value_error("Jenkins queue job changed");
-                }
-                matches.push((kind.to_string(), item));
-            }
-        }
-        if matches.len() > 1 {
-            // A queue entry can briefly retain the executable
-            // that also appears in builds. That is one run,
-            // not permission for a second run.
-            let actual: Vec<&(String, Value)> =
-                matches.iter().filter(|(kind, _)| kind == "build").collect();
-            let queued: Vec<&(String, Value)> =
-                matches.iter().filter(|(kind, _)| kind == "queue").collect();
-            let consistent = actual.len() == 1
-                && queued.iter().all(|(_, item)| {
-                    let executable = &item["executable"];
-                    !executable.is_null()
-                        && executable["number"] == actual[0].1["number"]
-                        && item["id"] == actual[0].1["queue_id"]
-                });
-            if !consistent {
-                return Err(DeliveryError::Unavailable(
-                    "Conflicting Jenkins runs require reconciliation".to_string(),
-                ));
-            }
-            return Ok(Some(
-                matches
-                    .into_iter()
-                    .find(|(kind, _)| kind == "build")
-                    .unwrap(),
-            ));
-        }
-        if let Some(found) = matches.into_iter().next() {
-            return Ok(Some(found));
-        }
-        if queue["truncated"] == Value::Bool(true) || builds["truncated"] == Value::Bool(true) {
-            return Err(DeliveryError::Unavailable(
-                "The bounded Jenkins snapshot does not prove absence".to_string(),
-            ));
-        }
-        Ok(None)
-    }
-
-    pub fn submit(&mut self, parameters: &Value) -> DeliveryResult<i64> {
-        if let Some(ci_service) = &self.config.ci_service {
-            return CiServiceClient::for_policy(
-                ci_service.clone(),
-                self.config.policy_sha256.as_deref(),
-            )
-            .submit(parameters);
-        }
-        let mut pairs: Vec<String> = parameters
-            .as_object()
-            .cloned()
-            .unwrap_or_default()
-            .iter()
-            .map(|(key, value)| format!("{}={}", key, value.as_str().unwrap_or_default()))
-            .collect();
-        pairs.sort();
-        let mut arguments = vec![self.config.jenkins_job.clone()];
-        arguments.extend(pairs);
-        let result = self.call("build", &arguments, false)?;
-        let keys: Vec<&str> = match result.as_object() {
-            Some(map) => map.keys().map(String::as_str).collect(),
-            None => return value_error("Invalid Jenkins queue receipt"),
-        };
-        if keys.len() != 3
-            || !["acceptance", "queue_id", "completion"]
-                .iter()
-                .all(|key| keys.contains(key))
-            || result["acceptance"].as_str() != Some("queued")
-            || result["completion"].as_str() != Some("not_observed")
-        {
-            return value_error("Invalid Jenkins queue receipt");
-        }
-        let number: i64 = result["queue_id"]
-            .as_str()
-            .unwrap_or_default()
-            .parse()
-            .map_err(|_| DeliveryError::value("Invalid Jenkins queue ID".to_string()))?;
-        if !(1..=i64::MAX).contains(&number) {
-            return value_error("Invalid Jenkins queue ID");
-        }
-        Ok(number)
-    }
-
-    pub fn stop(&mut self, queue: Option<i64>, build: Option<i64>) -> DeliveryResult<Value> {
-        if let Some(ci_service) = &self.config.ci_service {
-            return CiServiceClient::for_policy(
-                ci_service.clone(),
-                self.config.policy_sha256.as_deref(),
-            )
-            .stop(queue, build);
-        }
-        if let Some(build) = build {
-            return self.call(
-                "stop-build",
-                &[self.config.jenkins_job.clone(), build.to_string()],
-                false,
-            );
-        }
-        if let Some(queue) = queue {
-            return self.call("cancel", &[queue.to_string()], false);
-        }
-        Ok(Value::Null)
-    }
-
-    pub fn queue_cancelled_without_build(&mut self, queue_text: &str) -> DeliveryResult<bool> {
-        if let Some(ci_service) = &self.config.ci_service {
-            let queue_id = queue_text.parse::<i64>().map_err(|_| {
-                DeliveryError::value("Invalid forge-ci-service queue ID".to_string())
-            })?;
-            return CiServiceClient::for_policy(
-                ci_service.clone(),
-                self.config.policy_sha256.as_deref(),
-            )
-            .queue_cancelled_without_build(queue_id);
-        }
-        let observation = self.call("queue", &[queue_text.to_string()], false)?;
-        Ok(observation["queue_id"].as_str() == Some(queue_text)
-            && observation["cancelled"].as_str() == Some("true")
-            && observation["build_number"].as_str() == Some("not_reported"))
+    fn queue_cancelled_without_build(&mut self, queue_text: &str) -> DeliveryResult<bool> {
+        let queue_id = queue_text
+            .parse::<i64>()
+            .map_err(|_| DeliveryError::value("Invalid forge-ci-service queue ID".to_string()))?;
+        CiServiceClient::queue_cancelled_without_build(self, queue_id)
     }
 }
 
 /// The process effective uid, for composition code that
-/// needs the delivery owner (Python: os.geteuid()).
+/// needs the delivery owner.
 pub fn owner_uid() -> u32 {
     effective_uid()
 }
@@ -583,5 +266,91 @@ pub fn verifier_maximum(profile: &str) -> usize {
         64 * 1024 * 1024
     } else {
         1024 * 1024
+    }
+}
+
+/// In-memory `CiVerifierPort` double for offline unit, component, and BDD tests.
+#[cfg(any(test, feature = "test-doubles"))]
+#[derive(Clone, Default)]
+pub struct MemoryCiVerifier {
+    state: std::sync::Arc<std::sync::Mutex<MemoryCiState>>,
+}
+
+#[cfg(any(test, feature = "test-doubles"))]
+#[derive(Default)]
+struct MemoryCiState {
+    finds: std::collections::VecDeque<DeliveryResult<Option<(String, Value)>>>,
+    submits: std::collections::VecDeque<DeliveryResult<i64>>,
+    stops: std::collections::VecDeque<DeliveryResult<Value>>,
+    cancelled: std::collections::VecDeque<DeliveryResult<bool>>,
+    find_calls: Vec<(String, Value)>,
+    submit_calls: Vec<Value>,
+    stop_calls: Vec<(Option<i64>, Option<i64>)>,
+    cancelled_calls: Vec<String>,
+}
+
+#[cfg(any(test, feature = "test-doubles"))]
+impl MemoryCiVerifier {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push_find(&self, reply: DeliveryResult<Option<(String, Value)>>) {
+        self.state.lock().unwrap().finds.push_back(reply);
+    }
+
+    pub fn push_submit(&self, reply: DeliveryResult<i64>) {
+        self.state.lock().unwrap().submits.push_back(reply);
+    }
+
+    pub fn push_stop(&self, reply: DeliveryResult<Value>) {
+        self.state.lock().unwrap().stops.push_back(reply);
+    }
+
+    pub fn push_cancelled(&self, reply: DeliveryResult<bool>) {
+        self.state.lock().unwrap().cancelled.push_back(reply);
+    }
+
+    pub fn find_calls(&self) -> Vec<(String, Value)> {
+        self.state.lock().unwrap().find_calls.clone()
+    }
+
+    pub fn submit_calls(&self) -> Vec<Value> {
+        self.state.lock().unwrap().submit_calls.clone()
+    }
+
+    pub fn stop_calls(&self) -> Vec<(Option<i64>, Option<i64>)> {
+        self.state.lock().unwrap().stop_calls.clone()
+    }
+
+    pub fn cancelled_calls(&self) -> Vec<String> {
+        self.state.lock().unwrap().cancelled_calls.clone()
+    }
+}
+
+#[cfg(any(test, feature = "test-doubles"))]
+impl CiVerifierPort for MemoryCiVerifier {
+    fn find(&mut self, job: &str, expected: &Value) -> DeliveryResult<Option<(String, Value)>> {
+        let mut state = self.state.lock().unwrap();
+        state.find_calls.push((job.to_string(), expected.clone()));
+        state.finds.pop_front().unwrap_or(Ok(None))
+    }
+
+    fn submit(&mut self, parameters: &Value) -> DeliveryResult<i64> {
+        let mut state = self.state.lock().unwrap();
+        state.submit_calls.push(parameters.clone());
+        state.submits.pop_front().unwrap_or(Ok(1))
+    }
+
+    fn stop(&mut self, queue: Option<i64>, build: Option<i64>) -> DeliveryResult<Value> {
+        let mut state = self.state.lock().unwrap();
+        state.stop_calls.push((queue, build));
+        state.stops.pop_front().unwrap_or(Ok(Value::Null))
+    }
+
+    fn queue_cancelled_without_build(&mut self, queue_text: &str) -> DeliveryResult<bool> {
+        let mut state = self.state.lock().unwrap();
+        state.cancelled_calls.push(queue_text.to_string());
+        state.cancelled.pop_front().unwrap_or(Ok(false))
     }
 }
