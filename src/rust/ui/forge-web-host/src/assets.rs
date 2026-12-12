@@ -8,7 +8,9 @@
 //! [`AssetReader`] and plug directly into [`Assets`].
 
 use crate::http::{Request, Response, RESERVED_PREFIXES};
-use forge_clients::fs::{FsConfig, FsError, FsOps, FsRequest, FsResponse, FsService, SystemFsClient};
+use forge_clients::fs::{
+    FsConfig, FsError, FsOps, FsRequest, FsResponse, FsService, SystemFsClient,
+};
 use forge_core::provider::Factory;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -634,7 +636,11 @@ mod tests {
     fn custom_asset_reader_plugs_into_assets_load() {
         struct MapReader(BTreeMap<String, Vec<u8>>);
         impl AssetReader for MapReader {
-            fn read_file(&self, path: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, AssetError> {
+            fn read_file(
+                &self,
+                path: &str,
+                max_bytes: usize,
+            ) -> Result<Option<Vec<u8>>, AssetError> {
                 match self.0.get(path) {
                     Some(bytes) if bytes.len() <= max_bytes => Ok(Some(bytes.clone())),
                     Some(_) => Err(AssetError::Configuration("asset regular file")),
@@ -673,7 +679,11 @@ mod tests {
     #[test]
     fn serve_request_enforces_methods_readiness_and_navigation_redirects() {
         let mut assets = Assets::empty();
-        assets.insert("index.html", "text/html; charset=utf-8", b"<h1>ok</h1>".to_vec());
+        assets.insert(
+            "index.html",
+            "text/html; charset=utf-8",
+            b"<h1>ok</h1>".to_vec(),
+        );
 
         let ok = assets.serve_request(&req("GET", "/"));
         assert_eq!(ok.status, 200);

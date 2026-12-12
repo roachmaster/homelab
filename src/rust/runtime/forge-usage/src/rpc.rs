@@ -14,15 +14,15 @@ mod failure;
 mod json;
 mod port;
 
+pub use codex::CodexMetadataRPC;
+pub use config::MetadataProcessConfig;
+pub use connection::{stop_rpc_process, Connection};
 pub use failure::{ProviderFailure, ProviderResult};
+pub use json::parse_strict_json;
 pub use port::{
     GroupSignal, HostSystem, MetadataProcess, MetadataProcessFactory, ProcessPorts, SpawnSpec,
     StreamEvent, StreamKind,
 };
-pub use config::MetadataProcessConfig;
-pub use json::parse_strict_json;
-pub use connection::{stop_rpc_process, Connection};
-pub use codex::CodexMetadataRPC;
 
 #[cfg(test)]
 #[path = "rpc_test.rs"]

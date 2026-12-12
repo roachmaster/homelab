@@ -23,8 +23,8 @@ pub use dispatch::{
 };
 pub use http::{
     browser_admitted, complete_request, read_head, refuse_expired, refuse_expired_with_csp,
-    remaining, serve, serve_next, status_reason, write_response, write_response_with_csp,
-    Incoming, LimitedBytes, Rejection, Request, Response, RouteDecision, ServeError, ServeOutcome,
+    remaining, serve, serve_next, status_reason, write_response, write_response_with_csp, Incoming,
+    LimitedBytes, Rejection, Request, Response, RouteDecision, ServeError, ServeOutcome,
     ServerConfig, DEFAULT_CSP, MAX_HEADER_BYTES, RESERVED_PREFIXES,
 };
 pub use session::{

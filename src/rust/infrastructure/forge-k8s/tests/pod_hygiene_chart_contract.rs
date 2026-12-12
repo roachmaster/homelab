@@ -12,9 +12,7 @@ use forge_k8s::{
         parse::parse_rendered_documents,
         tasks::{HelmTemplateInput, HelmTemplateTask},
     },
-    pod_gc::{
-        MemoryPodGcKubeClient, ObservedPod, PodGcConfig, PodGcInput, PodGcPhase, PodGcTask,
-    },
+    pod_gc::{MemoryPodGcKubeClient, ObservedPod, PodGcConfig, PodGcInput, PodGcPhase, PodGcTask},
     port::CliHelmClient,
 };
 use serde_json::Value;
@@ -363,10 +361,7 @@ fn helm_renders_forge_pod_gc_and_verifies_deployment_and_job_hygiene_limits() {
                 ("role".into(), "pod-gc".into()),
                 ("workspaceLayout".into(), "peers".into()),
                 ("sourceCommit".into(), "a".repeat(40)),
-                (
-                    "image".into(),
-                    "localhost/forge-base:latest".into(),
-                ),
+                ("image".into(), "localhost/forge-base:latest".into()),
                 (
                     "sourcePath".into(),
                     "/mnt/data/homelab-build/pod-gc/source".into(),

@@ -179,9 +179,7 @@ impl SessionConfig {
 
 /// Validate a Content-Security-Policy header value against header injection and empty policy.
 pub fn validate_csp(csp: &str) -> Result<(), SessionError> {
-    if csp.is_empty()
-        || csp.len() > MAX_CSP_BYTES
-        || !csp.bytes().all(|b| (32..=126).contains(&b))
+    if csp.is_empty() || csp.len() > MAX_CSP_BYTES || !csp.bytes().all(|b| (32..=126).contains(&b))
     {
         return Err(SessionError::Configuration(
             "invalid content-security-policy",

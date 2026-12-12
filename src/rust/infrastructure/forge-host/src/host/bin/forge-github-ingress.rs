@@ -66,9 +66,8 @@ fn run() -> Result<(), String> {
         cfg.dispatch_base_url.clone(),
         Duration::from_secs(cfg.dispatch_timeout_secs),
     );
-    let adapter = Arc::new(
-        GitHubWebhookAdapter::new(webhook_cfg, client).map_err(|e| e.to_string())?,
-    );
+    let adapter =
+        Arc::new(GitHubWebhookAdapter::new(webhook_cfg, client).map_err(|e| e.to_string())?);
     let server = Arc::new(GitHubIngressHttpServer::bind(cfg.bind_addr, adapter)?);
     let srv_shutdown = Arc::clone(&server);
     ctrlc::set_handler(move || srv_shutdown.shutdown())

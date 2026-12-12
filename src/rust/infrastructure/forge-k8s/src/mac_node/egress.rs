@@ -240,11 +240,7 @@ pub struct EgressFetchTask {
 }
 
 impl EgressFetchTask {
-    pub fn new(
-        config: MacNodeConfig,
-        proc: Arc<dyn ProcessOps>,
-        host_fs: Arc<dyn FsOps>,
-    ) -> Self {
+    pub fn new(config: MacNodeConfig, proc: Arc<dyn ProcessOps>, host_fs: Arc<dyn FsOps>) -> Self {
         Self {
             config,
             proc,
@@ -293,11 +289,13 @@ impl Task for EgressFetchTask {
             DEFAULT_MAX_CONTROL_STDOUT,
         );
         let fetch_resp = self.proc.execute(fetch_req)?;
-        check_git_response(fetch_resp, "git fetch")
-            .map_err(|msg| EgressStepFailure::Fetch {
+        check_git_response(fetch_resp, "git fetch").map_err(|msg| {
+            EgressStepFailure::Fetch {
                 repo: repo.name.clone(),
                 detail: msg,
-            }.into_k8s_error())?;
+            }
+            .into_k8s_error()
+        })?;
 
         let rev_req = build_git_process_request(
             &self.config.git_program,
@@ -308,16 +306,21 @@ impl Task for EgressFetchTask {
             4096,
         );
         let rev_resp = self.proc.execute(rev_req)?;
-        let rev_bytes = check_git_response(rev_resp, "git rev-parse HEAD")
-            .map_err(|msg| EgressStepFailure::Fetch {
+        let rev_bytes = check_git_response(rev_resp, "git rev-parse HEAD").map_err(|msg| {
+            EgressStepFailure::Fetch {
                 repo: repo.name.clone(),
                 detail: msg,
-            }.into_k8s_error())?;
-        let head_sha = validate_commit_sha(&String::from_utf8_lossy(&rev_bytes))
-            .map_err(|msg| EgressStepFailure::Fetch {
-                repo: repo.name.clone(),
-                detail: msg,
-            }.into_k8s_error())?;
+            }
+            .into_k8s_error()
+        })?;
+        let head_sha =
+            validate_commit_sha(&String::from_utf8_lossy(&rev_bytes)).map_err(|msg| {
+                EgressStepFailure::Fetch {
+                    repo: repo.name.clone(),
+                    detail: msg,
+                }
+                .into_k8s_error()
+            })?;
 
         Ok(EgressFetchOutput {
             repo_name: repo.name,
@@ -456,10 +459,7 @@ impl EgressVerifyTask {
             self.config.git_timeout_secs,
             DEFAULT_MAX_CONTROL_STDOUT,
         );
-        let verify_resp = self
-            .proc
-            .execute(verify_req)
-            .map_err(|e| e.to_string())?;
+        let verify_resp = self.proc.execute(verify_req).map_err(|e| e.to_string())?;
         check_git_response(verify_resp, "git bundle verify")?;
 
         let heads_req = build_git_process_request(
@@ -470,10 +470,7 @@ impl EgressVerifyTask {
             self.config.git_timeout_secs,
             DEFAULT_MAX_CONTROL_STDOUT,
         );
-        let heads_resp = self
-            .proc
-            .execute(heads_req)
-            .map_err(|e| e.to_string())?;
+        let heads_resp = self.proc.execute(heads_req).map_err(|e| e.to_string())?;
         let heads_bytes = check_git_response(heads_resp, "git bundle list-heads")?;
         let heads_text = String::from_utf8_lossy(&heads_bytes);
         let contains_tip = heads_text.lines().any(|line| {
@@ -677,7 +674,7 @@ impl MacEgressRoleTask {
     pub(crate) fn run_detailed(
         &self,
         input: MacEgressRoleInput,
-    ) -> Result<MacEgressRoleReport, ( &'static str, K8sError)> {
+    ) -> Result<MacEgressRoleReport, (&'static str, K8sError)> {
         let targets: Vec<MacRepoEgressConfig> = if input.requested_repos.is_empty() {
             self.config.repos.clone()
         } else {

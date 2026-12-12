@@ -335,9 +335,7 @@ fn visit(
         {
             return Err("pane action requires a button directly in a pane layout");
         }
-        Component::PaneAction(button) => {
-            visit(button, depth + 1, count, ids, Some(c), navigation)?
-        }
+        Component::PaneAction(button) => visit(button, depth + 1, count, ids, Some(c), navigation)?,
         Component::Workspace(_) => insert(ids, "workspace")?,
         Component::PairForm { id, .. } => {
             for suffix in ["form", "code"] {

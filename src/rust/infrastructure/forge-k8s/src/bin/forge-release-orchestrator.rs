@@ -60,7 +60,11 @@ mod orchestrator_bin {
             }
         }
 
-        fn get_deployment(&self, namespace: &str, name: &str) -> Result<serde_json::Value, K8sError> {
+        fn get_deployment(
+            &self,
+            namespace: &str,
+            name: &str,
+        ) -> Result<serde_json::Value, K8sError> {
             let mut response = self
                 .client
                 .get(self.deployment_url(namespace, name))
@@ -144,9 +148,13 @@ mod orchestrator_bin {
     fn deployment_ready(document: &serde_json::Value) -> bool {
         let replicas = document["spec"]["replicas"].as_u64().unwrap_or(0);
         let ready = document["status"]["readyReplicas"].as_u64().unwrap_or(0);
-        let unavailable = document["status"]["unavailableReplicas"].as_u64().unwrap_or(0);
+        let unavailable = document["status"]["unavailableReplicas"]
+            .as_u64()
+            .unwrap_or(0);
         let generation = document["metadata"]["generation"].as_u64().unwrap_or(0);
-        let observed = document["status"]["observedGeneration"].as_u64().unwrap_or(0);
+        let observed = document["status"]["observedGeneration"]
+            .as_u64()
+            .unwrap_or(0);
         replicas > 0 && ready == replicas && unavailable == 0 && observed >= generation
     }
 
@@ -155,14 +163,15 @@ mod orchestrator_bin {
             .as_array()
             .and_then(|conditions| {
                 conditions.iter().find_map(|condition| {
-                    (condition["type"] == "Available" || condition["type"] == "Progressing")
-                        .then(|| {
+                    (condition["type"] == "Available" || condition["type"] == "Progressing").then(
+                        || {
                             format!(
                                 "{}: {}",
                                 condition["reason"].as_str().unwrap_or("Unknown"),
                                 condition["message"].as_str().unwrap_or("")
                             )
-                        })
+                        },
+                    )
                 })
             })
             .unwrap_or_else(|| "deployment has not reported a readiness condition".into())
@@ -209,11 +218,9 @@ mod orchestrator_bin {
     }
 
     fn kube_client() -> Result<KubeDeploy, String> {
-        let token = std::fs::read_to_string(
-            "/var/run/secrets/kubernetes.io/serviceaccount/token",
-        )
-        .map(|value| value.trim().to_string())
-        .map_err(|err| format!("service account token: {err}"))?;
+        let token = std::fs::read_to_string("/var/run/secrets/kubernetes.io/serviceaccount/token")
+            .map(|value| value.trim().to_string())
+            .map_err(|err| format!("service account token: {err}"))?;
         let pem = std::fs::read("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
             .map_err(|err| format!("service account ca: {err}"))?;
         let cert = ureq::tls::Certificate::from_pem(&pem)
@@ -277,7 +284,10 @@ mod orchestrator_bin {
                 let Some(delivery) = delivery else {
                     break;
                 };
-                if !delivery.subject().starts_with("forge.orchestrator.restart.") {
+                if !delivery
+                    .subject()
+                    .starts_with("forge.orchestrator.restart.")
+                {
                     return Err(format!(
                         "unexpected orchestrator subject {}",
                         delivery.subject()
@@ -302,7 +312,8 @@ mod orchestrator_bin {
                 .drive(requests)
                 .map_err(|err| err.to_string())?;
             for delivery in &deliveries {
-                let request = parse_restart_payload(delivery.payload()).map_err(|err| err.to_string())?;
+                let request =
+                    parse_restart_payload(delivery.payload()).map_err(|err| err.to_string())?;
                 if orchestrator.is_pending(&request.service_role) {
                     continue;
                 }

@@ -93,11 +93,7 @@ pub struct ManagedWriterConfig {
 }
 
 pub(super) fn validate_root(root: &Path) -> Result<(), AssemblyError> {
-    if !root.is_absolute()
-        || root
-            .components()
-            .any(|c| matches!(c, Component::ParentDir))
-    {
+    if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
         return Err(AssemblyError::Configuration(InspectError::Configuration(
             "root must be absolute without parent traversal",
         )));

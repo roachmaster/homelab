@@ -3,7 +3,9 @@
 use super::contract::{InspectCall, InspectReply, RemoteInspectError};
 use crate::{
     model::{Entry, FileContent, Name, ProjectReport},
-    syntax::{Counts, Declaration, DeclarationKind, Position, RustSummary, SourceSpan, SyntaxError},
+    syntax::{
+        Counts, Declaration, DeclarationKind, Position, RustSummary, SourceSpan, SyntaxError,
+    },
 };
 use std::collections::BTreeSet;
 

@@ -190,8 +190,9 @@ fn run() -> Result<(), String> {
             let mut out: Option<PathBuf> = None;
             let mut archive: Option<PathBuf> = None;
             let mut levels = PathBuf::from("src/rust/applications/forge-game-scout/assets/levels");
-            let mut recipe =
-                PathBuf::from("src/rust/applications/forge-game-scout/assets/art/room-one-scout.json");
+            let mut recipe = PathBuf::from(
+                "src/rust/applications/forge-game-scout/assets/art/room-one-scout.json",
+            );
             let mut skin = PathBuf::from(
                 "src/rust/applications/forge-game-scout/assets/art/room-one-scout-illustrated.json",
             );
@@ -259,7 +260,8 @@ fn run() -> Result<(), String> {
         }
         "character-assets" => {
             let mut repo_root = PathBuf::from(".");
-            let mut examples_dir = PathBuf::from("src/rust/applications/forge-game-scout/assets/art");
+            let mut examples_dir =
+                PathBuf::from("src/rust/applications/forge-game-scout/assets/art");
             let mut output_dir =
                 PathBuf::from("src/rust/applications/forge-portal-web/design/characters");
             let mut i = 0;

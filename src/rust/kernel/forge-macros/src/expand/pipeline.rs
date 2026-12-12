@@ -1,4 +1,4 @@
-use super::args::{MacroArgs, non_empty_path};
+use super::args::{non_empty_path, MacroArgs};
 use super::workspace::{read_utf8, template_workspace};
 use crate::yaml;
 use forge_template::TemplateError;

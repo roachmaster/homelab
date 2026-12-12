@@ -35,7 +35,10 @@ fn dry_run_rehearsal_performs_zero_process_calls_and_writes_durable_record() {
     let proc = MemoryRepoProcess::default();
     let cp = sample_checkpoint();
     fs.seed("/repo/checkpoint.json", serde_json::to_vec(&cp).unwrap());
-    fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+    fs.seed(
+        "/repo/src/resources/deploy/mission-control/portal.env",
+        b"BIND=127.0.0.1",
+    );
 
     let report = run_release_procedure(
         &fs,
@@ -90,7 +93,10 @@ fn release_procedure_rejects_bad_checklist_protected_branch_and_stale_main() {
     let proc = MemoryRepoProcess::default();
     let cp = sample_checkpoint();
     fs.seed("/repo/cp.json", serde_json::to_vec(&cp).unwrap());
-    fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+    fs.seed(
+        "/repo/src/resources/deploy/mission-control/portal.env",
+        b"BIND=127.0.0.1",
+    );
     proc.push_response(0, format!("{}\n", "c".repeat(40)).as_bytes(), b"");
 
     let err = run_release_procedure(
@@ -112,7 +118,10 @@ fn execute_mode_records_merge_cleanup_restarts_and_http_401_probe() {
     let proc = MemoryRepoProcess::default();
     let cp = sample_checkpoint();
     fs.seed("/repo/cp.json", serde_json::to_vec(&cp).unwrap());
-    fs.seed("/repo/src/resources/deploy/mission-control/portal.env", b"BIND=127.0.0.1");
+    fs.seed(
+        "/repo/src/resources/deploy/mission-control/portal.env",
+        b"BIND=127.0.0.1",
+    );
 
     let merged_sha = "a".repeat(40);
     proc.push_response(0, format!("{}\n", "b".repeat(40)).as_bytes(), b"");

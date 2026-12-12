@@ -597,7 +597,9 @@ fn interruption_between_selector_renames_preserves_rollback_invariant_and_recove
                 "interruption between renames must never persist previous == latest"
             );
             assert!(owned_root.join(".rotation.intent").is_file());
-            Err(K8sError::Io("simulated crash between selector renames".into()))
+            Err(K8sError::Io(
+                "simulated crash between selector renames".into(),
+            ))
         })
         .unwrap_err();
     assert!(interrupted
@@ -639,7 +641,10 @@ fn interruption_between_selector_renames_preserves_rollback_invariant_and_recove
 
     let emitted = emitter.emitted.lock().unwrap();
     assert_eq!(emitted.len(), 3);
-    assert_eq!(emitted[2].from_version.as_deref(), Some(v2.version.as_str()));
+    assert_eq!(
+        emitted[2].from_version.as_deref(),
+        Some(v2.version.as_str())
+    );
     assert_eq!(emitted[2].target_version, v3.version);
     assert_eq!(emitted[2].promotion_seq, 3);
     assert_eq!(
@@ -649,7 +654,8 @@ fn interruption_between_selector_renames_preserves_rollback_invariant_and_recove
 }
 
 #[test]
-fn startup_recovery_restores_previous_after_first_rotation_interruption_and_cleans_unstarted_intent() {
+fn startup_recovery_restores_previous_after_first_rotation_interruption_and_cleans_unstarted_intent(
+) {
     let env = TempEnv::new("rotate-boot-recover");
     let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
     let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");

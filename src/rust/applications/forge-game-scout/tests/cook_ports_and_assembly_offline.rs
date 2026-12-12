@@ -266,8 +266,9 @@ fn asset_cook_config_level_and_cli_steps_work_offline() {
             archive_dir: None,
             levels_dir: repo_root.join("src/rust/applications/forge-game-scout/assets/levels"),
             recipe_path,
-            skin_path: repo_root
-                .join("src/rust/applications/forge-game-scout/assets/art/room-one-scout-illustrated.json"),
+            skin_path: repo_root.join(
+                "src/rust/applications/forge-game-scout/assets/art/room-one-scout-illustrated.json",
+            ),
             clean: true,
         },
     );

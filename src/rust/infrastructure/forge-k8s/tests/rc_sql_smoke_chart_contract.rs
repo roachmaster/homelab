@@ -81,10 +81,7 @@ fn rc_sql_smoke_chart_satisfies_static_airgapped_socket_and_hygiene_contracts() 
             sql_root.join(sql_rel).is_file(),
             "missing SQL script referenced by forge-rc-sql-smoke: {sql_rel}"
         );
-        assert!(
-            job_raw.contains(sql_rel),
-            "job.yaml must execute {sql_rel}"
-        );
+        assert!(job_raw.contains(sql_rel), "job.yaml must execute {sql_rel}");
     }
 }
 
@@ -139,10 +136,7 @@ fn helm_renders_rc_sql_smoke_in_offline_cargo_and_prebuilt_binary_modes() {
     assert_eq!(pod["securityContext"]["fsGroup"], 1000);
 
     let inits = pod["initContainers"].as_array().unwrap();
-    let init_names: Vec<&str> = inits
-        .iter()
-        .map(|c| c["name"].as_str().unwrap())
-        .collect();
+    let init_names: Vec<&str> = inits.iter().map(|c| c["name"].as_str().unwrap()).collect();
     assert_eq!(
         init_names,
         vec![
@@ -191,7 +185,11 @@ fn helm_renders_rc_sql_smoke_in_offline_cargo_and_prebuilt_binary_modes() {
     let bin_job = bin_docs.iter().find(|d| d["kind"] == "Job").unwrap();
     let bin_pod = &bin_job["spec"]["template"]["spec"];
     assert_eq!(
-        bin_pod["initContainers"].as_array().unwrap().last().unwrap()["name"],
+        bin_pod["initContainers"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["name"],
         "stage-smoke-binary"
     );
     assert_eq!(

@@ -304,7 +304,10 @@ impl ManagedWriter {
         Ok(())
     }
 
-    pub(super) fn file_location(&self, path: &str) -> Result<(Dir, std::ffi::OsString), WriteError> {
+    pub(super) fn file_location(
+        &self,
+        path: &str,
+    ) -> Result<(Dir, std::ffi::OsString), WriteError> {
         let names = components(Path::new(path)).map_err(|_| WriteError::Invalid)?;
         let (filename, parents) = names.split_last().ok_or(WriteError::Invalid)?;
         if names
@@ -327,7 +330,11 @@ impl ManagedWriter {
         Ok((directory, filename.clone()))
     }
 
-    pub(super) fn current(&self, directory: &Dir, name: impl AsRef<Path>) -> Result<Current, WriteError> {
+    pub(super) fn current(
+        &self,
+        directory: &Dir,
+        name: impl AsRef<Path>,
+    ) -> Result<Current, WriteError> {
         let name = name.as_ref();
         if !directory.symlink_metadata(name)?.is_file() {
             return Err(WriteError::Unmanaged);

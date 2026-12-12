@@ -1,6 +1,4 @@
-use crate::process::{
-    self, EnvPolicy, ExitStatus, ProcessResponse, TeardownPolicy, TimeoutPolicy,
-};
+use crate::process::{self, EnvPolicy, ExitStatus, ProcessResponse, TeardownPolicy, TimeoutPolicy};
 use crate::tool::types::{
     build_bounded_request, default_tool_teardown, format_octal_mode, validate_extra_args,
     validate_flag_safe_token, validate_kv_assignment, validate_non_empty_path, validate_program,

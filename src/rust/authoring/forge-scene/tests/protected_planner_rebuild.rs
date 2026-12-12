@@ -4,6 +4,7 @@ mod fixtures;
 #[path = "bdd_forge_pipeline_artifacts/planner.rs"]
 mod planner;
 use fixtures::{completed_job, BINARY, MAIN};
+use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use forge_clients::{
     fs::{FsRequest, FsResponse, FsService, MemoryFsClient},
     process::{boot::Config, ProcessService, SystemProcessClient},
@@ -12,7 +13,6 @@ use forge_core::{
     ingress::{Envelope, Header, RouteKey},
     io_client::IoClient,
 };
-use forge_ci_common::pipeline_policy::{plan_pipeline, PipelineScope};
 use forge_k8s::{
     bridge::{CONTRACT_VERSION, ROUTE_RUNTIME_RELEASE_VERIFY_CI},
     build_bridge,

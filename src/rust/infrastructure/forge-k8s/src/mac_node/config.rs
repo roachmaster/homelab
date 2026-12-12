@@ -172,9 +172,9 @@ fn default_max_bundle_bytes() -> usize {
 /// Enforce normalized absolute paths containing only `[A-Za-z0-9._/-]` so paths
 /// used in `GIT_SSH_COMMAND` and filesystem roots have zero shell or traversal ambiguity.
 pub(crate) fn validate_strict_abs_path(field: &str, path: &Path) -> Result<(), K8sError> {
-    let raw = path.to_str().ok_or_else(|| {
-        K8sError::Config(format!("{field} must be valid UTF-8"))
-    })?;
+    let raw = path
+        .to_str()
+        .ok_or_else(|| K8sError::Config(format!("{field} must be valid UTF-8")))?;
     if raw.is_empty() || !path.is_absolute() {
         return Err(K8sError::Config(format!(
             "{field} `{raw}` must be a non-empty absolute path"
@@ -206,9 +206,9 @@ pub(crate) fn validate_strict_abs_path(field: &str, path: &Path) -> Result<(), K
 
 /// Enforce normalized relative paths containing only `[A-Za-z0-9._/-]` with normal components only.
 pub(crate) fn validate_strict_rel_path(field: &str, path: &Path) -> Result<(), K8sError> {
-    let raw = path.to_str().ok_or_else(|| {
-        K8sError::Config(format!("{field} must be valid UTF-8"))
-    })?;
+    let raw = path
+        .to_str()
+        .ok_or_else(|| K8sError::Config(format!("{field} must be valid UTF-8")))?;
     if raw.is_empty() || path.is_absolute() || raw.starts_with('/') {
         return Err(K8sError::Config(format!(
             "{field} `{raw}` must be a non-empty relative path"
@@ -227,10 +227,7 @@ pub(crate) fn validate_strict_rel_path(field: &str, path: &Path) -> Result<(), K
             "{field} `{raw}` contains characters outside [A-Za-z0-9._/-]"
         )));
     }
-    if !path
-        .components()
-        .all(|c| matches!(c, Component::Normal(_)))
-    {
+    if !path.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(K8sError::Config(format!(
             "{field} `{raw}` must contain only normal path segments (no `.` or `..`)"
         )));
@@ -253,9 +250,9 @@ fn validate_outside_outbox(field: &str, path: &Path, outbox_dir: &Path) -> Resul
 fn validate_ssh_remote_url(field: &str, url: &str) -> Result<(), K8sError> {
     validate_safe_token(field, url).map_err(|e| K8sError::Config(e.to_string()))?;
     let valid_scp = url.starts_with("git@")
-        && url
-            .split_once(':')
-            .is_some_and(|(host, repo)| host.len() > 4 && !repo.is_empty() && !repo.starts_with('/'));
+        && url.split_once(':').is_some_and(|(host, repo)| {
+            host.len() > 4 && !repo.is_empty() && !repo.starts_with('/')
+        });
     let valid_ssh = url.starts_with("ssh://git@") && url.len() > "ssh://git@x/y".len();
     if !(valid_scp || valid_ssh) {
         return Err(K8sError::Config(format!(

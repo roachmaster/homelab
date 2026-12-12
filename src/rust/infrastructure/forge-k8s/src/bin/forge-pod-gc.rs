@@ -49,7 +49,9 @@ fn parse_reap_config(host_fs: &dyn FsOps, args: &[String]) -> Result<PodGcConfig
                 i += 2;
             }
             "--api-server-url" => {
-                let val = args.get(i + 1).ok_or("missing value for --api-server-url")?;
+                let val = args
+                    .get(i + 1)
+                    .ok_or("missing value for --api-server-url")?;
                 cfg.api_server_url = val.clone();
                 i += 2;
             }
@@ -163,7 +165,10 @@ fn run() -> Result<(), String> {
             );
         }
         "reap" => {
-            if args[1..].iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+            if args[1..]
+                .iter()
+                .any(|a| matches!(a.as_str(), "-h" | "--help"))
+            {
                 println!("{}", usage());
                 return Ok(());
             }

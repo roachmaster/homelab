@@ -2,18 +2,14 @@
 //! runtime and serves one request at a time.
 
 use super::protocol::{
-    bounded_body, check_completed_deadline, remaining, Busy, MEDIA, MAX_HTTP_BUFFER,
-    MAX_HTTP_HEADERS, PATH,
+    bounded_body, check_completed_deadline, remaining, Busy, MAX_HTTP_BUFFER, MAX_HTTP_HEADERS,
+    MEDIA, PATH,
 };
 use crate::{assembly::Limits, gateway::RequestMetadata, wire};
 use forge_core::io_client::IoClient;
 use forge_remote::{now_unix_ms, NodeCall, NodeReply, RemoteError, Target};
 use http_body_util::Full;
-use hyper::{
-    body::Bytes,
-    client::conn::http1 as client_http1,
-    Request, StatusCode,
-};
+use hyper::{body::Bytes, client::conn::http1 as client_http1, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
 use std::{cell::Cell, net::SocketAddr, sync::Arc, time::Instant};

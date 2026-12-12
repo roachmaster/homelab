@@ -57,7 +57,10 @@ fn studio_lifecycle_drives_worker_cell_submit_poll_cancel_and_preview() {
     let resumed = dispatch(&cell, StudioEvent::Resume {});
     assert_eq!(resumed["protocol_version"], PROTOCOL_VERSION);
     assert_eq!(resumed["effects"][0]["kind"], "resume");
-    let resume_id = resumed["effects"][0]["request_id"].as_str().unwrap().to_owned();
+    let resume_id = resumed["effects"][0]["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     // Paired ignores IDE catalog fields and triggers game_project_list.
     let paired_raw = serde_json::json!({
@@ -73,7 +76,10 @@ fn studio_lifecycle_drives_worker_cell_submit_poll_cancel_and_preview() {
         .unwrap();
     let paired: serde_json::Value = serde_json::from_slice(&paired_bytes).unwrap();
     assert_eq!(paired["effects"][0]["kind"], "game_project_list");
-    let list_id = paired["effects"][0]["request_id"].as_str().unwrap().to_owned();
+    let list_id = paired["effects"][0]["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
 
     let listed = dispatch(
         &cell,
@@ -83,7 +89,13 @@ fn studio_lifecycle_drives_worker_cell_submit_poll_cancel_and_preview() {
         },
     );
     assert_eq!(listed["error"], serde_json::Value::Null);
-    assert_eq!(listed["view"]["choices"][0]["options"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        listed["view"]["choices"][0]["options"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(listed["view"]["inputs"][0]["value"], rev('a'));
 
     // Invalid revision is rejected before dispatching.
@@ -269,14 +281,20 @@ fn checkpoint_restores_selection_intent_and_build_poll_after_projects_load() {
     };
     let _ = dispatch(&cell, StudioEvent::RestoreCheckpoint { checkpoint: saved });
     let resumed = dispatch(&cell, StudioEvent::Resume {});
-    let resume_id = resumed["effects"][0]["request_id"].as_str().unwrap().to_owned();
+    let resume_id = resumed["effects"][0]["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let paired = dispatch(
         &cell,
         StudioEvent::Paired {
             request_id: resume_id,
         },
     );
-    let list_id = paired["effects"][0]["request_id"].as_str().unwrap().to_owned();
+    let list_id = paired["effects"][0]["request_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let listed = dispatch(
         &cell,
         StudioEvent::ProjectsListed {
@@ -294,20 +312,28 @@ fn checkpoint_restores_selection_intent_and_build_poll_after_projects_load() {
 fn model_enforces_clock_bounds_and_handles_resume_network_failure() {
     let mut model = StudioModel::default();
     let initial = model.render_view();
-    assert!(initial.texts().iter().any(|binding| binding.id == "studio-status"));
-    assert!(initial.texts().iter().any(|binding| {
-        binding.id == "studio-preview-expiry" && binding.text.is_empty()
-    }));
-    assert!(initial.visibility().iter().any(|binding| {
-        binding.id == "studio-preview-expiry" && !binding.visible
-    }));
+    assert!(initial
+        .texts()
+        .iter()
+        .any(|binding| binding.id == "studio-status"));
+    assert!(initial
+        .texts()
+        .iter()
+        .any(|binding| { binding.id == "studio-preview-expiry" && binding.text.is_empty() }));
+    assert!(initial
+        .visibility()
+        .iter()
+        .any(|binding| { binding.id == "studio-preview-expiry" && !binding.visible }));
     assert_eq!(initial.choices().len(), 2);
 
     let bad = InputFrame {
         now_ms: MAX_JS_INTEGER + 1,
         event: StudioEvent::Resume {},
     };
-    assert_eq!(model.dispatch_frame(bad).unwrap_err(), FrameError::InvalidClock);
+    assert_eq!(
+        model.dispatch_frame(bad).unwrap_err(),
+        FrameError::InvalidClock
+    );
 
     let resumed = model
         .dispatch_frame(InputFrame {
@@ -338,8 +364,7 @@ fn model_enforces_clock_bounds_and_handles_resume_network_failure() {
 mod asset_bundle_tests {
     use super::StudioModel;
     use crate::ui::page::{
-        render_studio_shell, studio_mount, STUDIO_ASSET_PREFIX, STUDIO_CHECKPOINT_KEY,
-        STUDIO_THEME,
+        render_studio_shell, studio_mount, STUDIO_ASSET_PREFIX, STUDIO_CHECKPOINT_KEY, STUDIO_THEME,
     };
     use forge_ui::{RenderView, ViewModelBindings};
     use forge_ui_web::Theme;

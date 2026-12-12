@@ -235,7 +235,9 @@ impl Payload for K8sPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum K8sResponse {
     JetStreamConfigured(crate::jetstream::Report),
-    HostServiceControlled { enabled: bool },
+    HostServiceControlled {
+        enabled: bool,
+    },
     K3sStatus(K3sStatusReport),
     K3sResources(K3sResourcesReport),
     K3sNamespaces(K3sNamespacesReport),

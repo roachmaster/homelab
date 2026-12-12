@@ -4,8 +4,8 @@ use crate::git::{
 };
 use crate::process::boot::memory::MemoryProcessClient;
 use crate::process::{
-    EnvPolicy, ExitStatus, ProcessError, ProcessResponse, StdinPolicy, StdioPolicy,
-    TeardownPolicy, TimeoutPolicy,
+    EnvPolicy, ExitStatus, ProcessError, ProcessResponse, StdinPolicy, StdioPolicy, TeardownPolicy,
+    TimeoutPolicy,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;

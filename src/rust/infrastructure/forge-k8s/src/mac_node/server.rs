@@ -1,11 +1,7 @@
 //! Thin Mac Node reconciler and lifecycle (`B1`–`B5`, `B8`, `B9`).
 
-use super::config::{
-    MacNodeConfig, EGRESS_GOOGLE_DRIVE, LABEL_FORGE_EGRESS, LABEL_FORGE_NODE,
-};
-use super::egress::{
-    BundleMappingEntry, MacEgressRoleInput, MacEgressRoleTask, STAGING_DIRNAME,
-};
+use super::config::{MacNodeConfig, EGRESS_GOOGLE_DRIVE, LABEL_FORGE_EGRESS, LABEL_FORGE_NODE};
+use super::egress::{BundleMappingEntry, MacEgressRoleInput, MacEgressRoleTask, STAGING_DIRNAME};
 use super::port::{
     MacAssignedPod, MacClock, MacEventSpec, MacEventType, MacKubeRequest, MacKubeResponse,
     MacNodeLeaseSpec, MacNodeSpec, MacNodeTaint, MacPodOutcome, MacPodPhase, MacPodStatusPatch,
@@ -269,7 +265,9 @@ where
         let startup = loop {
             match self.startup() {
                 Ok(rep) => break rep,
-                Err(err) if is_transient_kube_error(&err) && startup_failures < max_probe_retries => {
+                Err(err)
+                    if is_transient_kube_error(&err) && startup_failures < max_probe_retries =>
+                {
                     startup_failures += 1;
                     sleeper.sleep(self.heartbeat_interval);
                 }
@@ -324,13 +322,14 @@ where
 
     fn renew_lease(&self) -> Result<String, K8sError> {
         let MacKubeResponse::LeaseRenewed { resource_version } =
-            self.kube.execute(MacKubeRequest::RenewLease(MacNodeLeaseSpec {
-                lease_name: self.config.node_name.clone(),
-                lease_namespace: self.config.lease_namespace.clone(),
-                holder_identity: self.config.node_name.clone(),
-                lease_duration_secs: self.config.lease_duration_secs,
-                renew_time_micro_rfc3339: self.clock.now_micro_rfc3339(),
-            }))?
+            self.kube
+                .execute(MacKubeRequest::RenewLease(MacNodeLeaseSpec {
+                    lease_name: self.config.node_name.clone(),
+                    lease_namespace: self.config.lease_namespace.clone(),
+                    holder_identity: self.config.node_name.clone(),
+                    lease_duration_secs: self.config.lease_duration_secs,
+                    renew_time_micro_rfc3339: self.clock.now_micro_rfc3339(),
+                }))?
         else {
             return Err(K8sError::Parse("unexpected RenewLease response".into()));
         };
@@ -344,7 +343,9 @@ where
                 node_name: self.config.node_name.clone(),
             })?
         else {
-            return Err(K8sError::Parse("unexpected ListAssignedPods response".into()));
+            return Err(K8sError::Parse(
+                "unexpected ListAssignedPods response".into(),
+            ));
         };
         Ok(pods)
     }
@@ -394,20 +395,19 @@ where
                     started_at_rfc3339: started_at.clone(),
                 },
             }))?;
-        self.kube
-            .execute(MacKubeRequest::EmitEvent(MacEventSpec {
-                namespace: pod.namespace.clone(),
-                pod_name: pod.name.clone(),
-                pod_uid: pod.uid.clone(),
-                node_name: self.config.node_name.clone(),
-                event_type: MacEventType::Normal,
-                reason: "Started".to_string(),
-                message: format!(
-                    "Started Google Drive git-bundle egress on `{}`",
-                    self.config.node_name
-                ),
-                timestamp_rfc3339: started_at.clone(),
-            }))?;
+        self.kube.execute(MacKubeRequest::EmitEvent(MacEventSpec {
+            namespace: pod.namespace.clone(),
+            pod_name: pod.name.clone(),
+            pod_uid: pod.uid.clone(),
+            node_name: self.config.node_name.clone(),
+            event_type: MacEventType::Normal,
+            reason: "Started".to_string(),
+            message: format!(
+                "Started Google Drive git-bundle egress on `{}`",
+                self.config.node_name
+            ),
+            timestamp_rfc3339: started_at.clone(),
+        }))?;
 
         let role = MacEgressRoleTask::new(
             self.config.clone(),
@@ -449,17 +449,16 @@ where
                             message: msg.clone(),
                         },
                     }))?;
-                self.kube
-                    .execute(MacKubeRequest::EmitEvent(MacEventSpec {
-                        namespace: pod.namespace.clone(),
-                        pod_name: pod.name.clone(),
-                        pod_uid: pod.uid.clone(),
-                        node_name: self.config.node_name.clone(),
-                        event_type: MacEventType::Normal,
-                        reason: "Completed".to_string(),
-                        message: msg,
-                        timestamp_rfc3339: finished_at,
-                    }))?;
+                self.kube.execute(MacKubeRequest::EmitEvent(MacEventSpec {
+                    namespace: pod.namespace.clone(),
+                    pod_name: pod.name.clone(),
+                    pod_uid: pod.uid.clone(),
+                    node_name: self.config.node_name.clone(),
+                    event_type: MacEventType::Normal,
+                    reason: "Completed".to_string(),
+                    message: msg,
+                    timestamp_rfc3339: finished_at,
+                }))?;
                 Ok(MacPodExecutionOutcome {
                     pod_name: pod.name.clone(),
                     final_phase: MacPodPhase::Succeeded,
@@ -501,17 +500,16 @@ where
                     message: message.to_string(),
                 },
             }))?;
-        self.kube
-            .execute(MacKubeRequest::EmitEvent(MacEventSpec {
-                namespace: pod.namespace.clone(),
-                pod_name: pod.name.clone(),
-                pod_uid: pod.uid.clone(),
-                node_name: self.config.node_name.clone(),
-                event_type: MacEventType::Warning,
-                reason: reason.to_string(),
-                message: message.to_string(),
-                timestamp_rfc3339: finished_at,
-            }))?;
+        self.kube.execute(MacKubeRequest::EmitEvent(MacEventSpec {
+            namespace: pod.namespace.clone(),
+            pod_name: pod.name.clone(),
+            pod_uid: pod.uid.clone(),
+            node_name: self.config.node_name.clone(),
+            event_type: MacEventType::Warning,
+            reason: reason.to_string(),
+            message: message.to_string(),
+            timestamp_rfc3339: finished_at,
+        }))?;
         Ok(())
     }
 }

@@ -17,9 +17,9 @@ mod ast;
 mod execution;
 mod grammar;
 mod steps;
-mod voice;
 #[cfg(test)]
 mod tests;
+mod voice;
 
 pub use ast::{Behavior, Capability, Feature, Scenario, State, Step, FEATURE_SCHEMA};
 pub use execution::{verify, verify_scenarios};

@@ -267,7 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn record_published_commits_order_and_kernel_outbox_in_one_transaction_and_rolls_back_on_error() {
+    fn record_published_commits_order_and_kernel_outbox_in_one_transaction_and_rolls_back_on_error()
+    {
         let session = Arc::new(ScriptedSession::new());
         let mut cfg = PgConfig::new("mission-control");
         cfg.user = "forge_workspace_supervisor".into();
@@ -305,9 +306,13 @@ mod tests {
         });
 
         // 1. Atomic commit path: record_published + set_config + load_head + INSERT orchestrations + sub_events + outbox
-        session.push(Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
-            vec![FixtureColumn::new("record_published", Type::JSONB, &settlement)],
-        )))));
+        session.push(Ok(StatementResult::OptionalRow(Some(
+            DatabaseRow::fixture(vec![FixtureColumn::new(
+                "record_published",
+                Type::JSONB,
+                &settlement,
+            )]),
+        ))));
         session.push(Ok(StatementResult::Affected(1)));
         session.push(Ok(StatementResult::Rows(Vec::new())));
         session.push(Ok(StatementResult::Affected(1)));
@@ -344,14 +349,20 @@ mod tests {
         }
 
         // 2. Rollback path: if kernel outbox insert fails, the single tx rolls back cleanly.
-        session.push(Ok(StatementResult::OptionalRow(Some(DatabaseRow::fixture(
-            vec![FixtureColumn::new("record_published", Type::JSONB, &settlement)],
-        )))));
+        session.push(Ok(StatementResult::OptionalRow(Some(
+            DatabaseRow::fixture(vec![FixtureColumn::new(
+                "record_published",
+                Type::JSONB,
+                &settlement,
+            )]),
+        ))));
         session.push(Ok(StatementResult::Affected(1)));
         session.push(Ok(StatementResult::Rows(Vec::new())));
         session.push(Ok(StatementResult::Affected(1)));
         session.push(Ok(StatementResult::Affected(1)));
-        session.push(Err(AdapterError::Protocol("simulated outbox failure".into())));
+        session.push(Err(AdapterError::Protocol(
+            "simulated outbox failure".into(),
+        )));
 
         let err = grants
             .execute(GrantStoreRequest::Record {

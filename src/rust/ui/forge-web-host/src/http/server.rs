@@ -168,9 +168,7 @@ where
             let deadline = Instant::now() + self.config.timeout;
             let response = match read_head(&mut stream, deadline, self.stop) {
                 Err(e) => Response::rejected(e),
-                Ok(head)
-                    if head.request.header("host") != Some(self.config.authority) =>
-                {
+                Ok(head) if head.request.header("host") != Some(self.config.authority) => {
                     Response::error(400, "invalid_host")
                 }
                 Ok(head) if !browser_admitted(self.config.access, &head.request) => {

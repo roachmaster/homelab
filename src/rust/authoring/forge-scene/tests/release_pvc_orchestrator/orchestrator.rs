@@ -26,14 +26,19 @@ impl IoClient for ScriptedDeploy {
     fn execute(&self, request: DeployRequest) -> Result<DeployResponse, K8sError> {
         match request {
             DeployRequest::Restart { deployment, .. } => {
-                self.calls.lock().expect("calls").push(format!("restart:{deployment}"));
+                self.calls
+                    .lock()
+                    .expect("calls")
+                    .push(format!("restart:{deployment}"));
                 Ok(DeployResponse::Restarted)
             }
-            DeployRequest::WatchReadiness { deployment, bound, .. } => {
-                self.calls.lock().expect("calls").push(format!(
-                    "watch:{deployment}:{}",
-                    bound.as_secs()
-                ));
+            DeployRequest::WatchReadiness {
+                deployment, bound, ..
+            } => {
+                self.calls
+                    .lock()
+                    .expect("calls")
+                    .push(format!("watch:{deployment}:{}", bound.as_secs()));
                 ensure_bound(bound)?;
                 Ok(DeployResponse::Readiness {
                     ready: self.ready,
@@ -52,7 +57,9 @@ fn ensure_bound(bound: std::time::Duration) -> Result<(), K8sError> {
     if bound == RELEASE_RESTART_BOUND {
         Ok(())
     } else {
-        Err(K8sError::Validation("readiness watch ignored the restart bound".into()))
+        Err(K8sError::Validation(
+            "readiness watch ignored the restart bound".into(),
+        ))
     }
 }
 
@@ -68,14 +75,22 @@ impl IoClient for ScriptedPointer {
     fn execute(&self, request: PointerRequest) -> Result<PointerResponse, K8sError> {
         match request {
             PointerRequest::RevertLatestToPrevious { role } => {
-                self.calls.lock().expect("calls").push(format!("revert:{role}"));
+                self.calls
+                    .lock()
+                    .expect("calls")
+                    .push(format!("revert:{role}"));
                 Ok(PointerResponse::Reverted {
                     previous_version: version(1),
                 })
             }
             PointerRequest::PruneExcept { role, .. } => {
-                self.calls.lock().expect("calls").push(format!("prune:{role}"));
-                Ok(PointerResponse::Pruned { removed: Vec::new() })
+                self.calls
+                    .lock()
+                    .expect("calls")
+                    .push(format!("prune:{role}"));
+                Ok(PointerResponse::Pruned {
+                    removed: Vec::new(),
+                })
             }
         }
     }

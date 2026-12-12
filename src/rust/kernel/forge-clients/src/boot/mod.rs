@@ -16,9 +16,7 @@ pub use config::ProcessCoreMode;
 #[cfg(feature = "process-streaming")]
 pub use config::ProcessSessionCoreMode;
 pub use config::{CoreMode, FacadeConfig, FacadeError, SpyInner};
-pub use provider::{
-    register, Clients, FacadeFactory, FacadeProvider, FACADE_BINDING, GROUP_ID,
-};
+pub use provider::{register, Clients, FacadeFactory, FacadeProvider, FACADE_BINDING, GROUP_ID};
 
 forge_macros::render_template!(
     "kernel/forge-clients/resources/boot_facade.yaml",

@@ -141,7 +141,9 @@ impl MemoryBrokerDouble {
         consumer: &str,
     ) -> Option<(String, Vec<u8>, i64, u64)> {
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        let queue = s.broadcasts.get_mut(&(stream.to_string(), consumer.to_string()))?;
+        let queue = s
+            .broadcasts
+            .get_mut(&(stream.to_string(), consumer.to_string()))?;
         let msg = queue.iter_mut().find(|m| !m.acked)?;
         msg.deliveries += 1;
         Some((
@@ -154,7 +156,10 @@ impl MemoryBrokerDouble {
 
     pub fn settle_broadcast(&self, stream: &str, consumer: &str, seq: u64, ack: bool) {
         let mut s = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(queue) = s.broadcasts.get_mut(&(stream.to_string(), consumer.to_string())) {
+        if let Some(queue) = s
+            .broadcasts
+            .get_mut(&(stream.to_string(), consumer.to_string()))
+        {
             if let Some(msg) = queue.iter_mut().find(|m| m.sequence == seq) {
                 if ack {
                     msg.acked = true;

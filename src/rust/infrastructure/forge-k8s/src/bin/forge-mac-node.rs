@@ -10,9 +10,7 @@ use forge_core::bootstrap::Registry;
 use forge_core::command::{validate_descriptors, DescribeCommand};
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
 use forge_k8s::describe::K8sCommandCatalog;
-use forge_k8s::mac_node::{
-    register_mac_node, MacNodeConfig, MacNodeServer, TlsMacKubeClient,
-};
+use forge_k8s::mac_node::{register_mac_node, MacNodeConfig, MacNodeServer, TlsMacKubeClient};
 use forge_k8s::port::StdSleeper;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -115,9 +113,8 @@ fn run() -> Result<(), String> {
         return Ok(());
     }
 
-    let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(SystemFsClient::new(
-        FsConfig::default(),
-    )));
+    let host_fs: Arc<dyn FsOps> =
+        Arc::new(FsService::from_io(SystemFsClient::new(FsConfig::default())));
     match cmd {
         "validate-config" => {
             let path = args.get(1).ok_or_else(|| usage().to_string())?;

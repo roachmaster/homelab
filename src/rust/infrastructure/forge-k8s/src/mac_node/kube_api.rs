@@ -315,7 +315,8 @@ impl IoClient for TlsMacKubeClient {
                 Ok(MacKubeResponse::AssignedPods(pods))
             }
             MacKubeRequest::PatchPodStatus(patch) => {
-                let pod_path = format!("/api/v1/namespaces/{}/pods/{}", patch.namespace, patch.name);
+                let pod_path =
+                    format!("/api/v1/namespaces/{}/pods/{}", patch.namespace, patch.name);
                 let (get_code, current) = self.get_json(&auth, &pod_path)?;
                 ensure_2xx(get_code, "GET Pod before status update")?;
                 let observed_node = current["spec"]["nodeName"].as_str().unwrap_or("");
@@ -367,10 +368,7 @@ pub fn build_node_object_json(spec: &MacNodeSpec, existing: Option<&Value>) -> V
         "kubernetes.io/hostname".into(),
         Value::String(spec.node_name.clone()),
     );
-    labels.insert(
-        "kubernetes.io/os".into(),
-        Value::String(spec.os.clone()),
-    );
+    labels.insert("kubernetes.io/os".into(), Value::String(spec.os.clone()));
     labels.insert(
         "kubernetes.io/arch".into(),
         Value::String(spec.arch.clone()),
@@ -615,10 +613,7 @@ fn parse_assigned_pods_value(
         if node_name != expected_node {
             continue;
         }
-        let name = item["metadata"]["name"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        let name = item["metadata"]["name"].as_str().unwrap_or("").to_string();
         let namespace = item["metadata"]["namespace"]
             .as_str()
             .unwrap_or("")
@@ -626,10 +621,7 @@ fn parse_assigned_pods_value(
         if name.is_empty() || namespace.is_empty() {
             continue;
         }
-        let uid = item["metadata"]["uid"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        let uid = item["metadata"]["uid"].as_str().unwrap_or("").to_string();
         let resource_version = item["metadata"]["resourceVersion"]
             .as_str()
             .unwrap_or("0")
@@ -644,18 +636,17 @@ fn parse_assigned_pods_value(
             .and_then(|c| c["name"].as_str())
             .unwrap_or("egress")
             .to_string();
-        let tolerates_mac_egress = item["spec"]["tolerations"]
-            .as_array()
-            .is_some_and(|tols| {
-                tols.iter().any(|t| {
-                    let key_ok = t["key"].as_str() == Some(TAINT_DEDICATED_KEY);
-                    let effect_ok = t["effect"].as_str().is_none_or(|e| e == TAINT_DEDICATED_EFFECT);
-                    let op = t["operator"].as_str().unwrap_or("Equal");
-                    let val_ok = op == "Exists"
-                        || t["value"].as_str() == Some(TAINT_DEDICATED_VALUE);
-                    key_ok && effect_ok && val_ok
-                })
-            });
+        let tolerates_mac_egress = item["spec"]["tolerations"].as_array().is_some_and(|tols| {
+            tols.iter().any(|t| {
+                let key_ok = t["key"].as_str() == Some(TAINT_DEDICATED_KEY);
+                let effect_ok = t["effect"]
+                    .as_str()
+                    .is_none_or(|e| e == TAINT_DEDICATED_EFFECT);
+                let op = t["operator"].as_str().unwrap_or("Equal");
+                let val_ok = op == "Exists" || t["value"].as_str() == Some(TAINT_DEDICATED_VALUE);
+                key_ok && effect_ok && val_ok
+            })
+        });
 
         let raw_repos = item["metadata"]["annotations"][ANNOTATION_EGRESS_REPOS]
             .as_str()

@@ -27,10 +27,9 @@ fn contains_hex40(text: &str) -> bool {
 #[test]
 fn orchestrator_holds_the_only_deployment_restart_role() {
     let k8s = repo_root().join("src/resources/deploy/k8s");
-    let orchestrator = fs::read_to_string(
-        k8s.join("charts/forge-runtime/templates/release-orchestrator.yaml"),
-    )
-    .unwrap();
+    let orchestrator =
+        fs::read_to_string(k8s.join("charts/forge-runtime/templates/release-orchestrator.yaml"))
+            .unwrap();
     assert!(orchestrator.contains("apiGroups: [\"apps\"]"));
     assert!(orchestrator.contains("resources: [\"deployments\"]"));
     assert!(orchestrator.contains("verbs: [\"get\", \"patch\", \"watch\"]"));
@@ -48,7 +47,9 @@ fn orchestrator_holds_the_only_deployment_restart_role() {
     let mut restart_roles = Vec::new();
     for entry in walk(&k8s.join("charts")) {
         let text = fs::read_to_string(&entry).unwrap_or_default();
-        if text.contains("resources: [\"deployments\"]") && text.contains("verbs:") && text.contains("patch")
+        if text.contains("resources: [\"deployments\"]")
+            && text.contains("verbs:")
+            && text.contains("patch")
         {
             restart_roles.push(entry);
         }

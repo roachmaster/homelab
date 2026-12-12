@@ -24,8 +24,8 @@ use forge_k8s::mac_node::kube_api::{build_node_object_json, parse_assigned_pods_
 use forge_k8s::mac_node::{
     format_mappings_txt, format_unix_rfc3339, format_unix_rfc3339_micro, parse_mappings_txt,
     BundleMappingEntry, MacNodeCapacity, MacNodeConfig, MacNodeSpec, MacNodeTaint, MacPodPhase,
-    MacRepoEgressConfig, DEFAULT_MAC_EGRESS_NAMESPACE, DEFAULT_MAC_NODE_NAME,
-    EGRESS_GOOGLE_DRIVE, LABEL_FORGE_EGRESS, LABEL_FORGE_NODE,
+    MacRepoEgressConfig, DEFAULT_MAC_EGRESS_NAMESPACE, DEFAULT_MAC_NODE_NAME, EGRESS_GOOGLE_DRIVE,
+    LABEL_FORGE_EGRESS, LABEL_FORGE_NODE,
 };
 use forge_k8s::port::MemoryHttpProbeClient;
 use serde_json::json;
@@ -116,8 +116,10 @@ fn mac_node_example_yaml_validates_and_enforces_per_repo_ssh_deploy_key_rules() 
     );
 
     // Missing ssh_deploy_key_path in YAML must fail deserialization immediately.
-    let missing_key_yaml =
-        raw.replace("ssh_deploy_key_path: \".ssh/forge_mac_egress_homelab_ed25519\"\n", "");
+    let missing_key_yaml = raw.replace(
+        "ssh_deploy_key_path: \".ssh/forge_mac_egress_homelab_ed25519\"\n",
+        "",
+    );
     assert!(MacNodeConfig::from_yaml_str(&missing_key_yaml).is_err());
 
     // Deploy key resolving inside Google Drive outbox must fail closed so private keys never sync to Drive.
@@ -356,7 +358,11 @@ fn bridge_route_validates_mac_node_config_and_denies_unauthorized_callers_with_z
             facade.process().unwrap().raw(),
         )));
         let fs_ops = Arc::new(FsService::new(Arc::clone(facade.fs().unwrap().raw())));
-        let k3s = k8s_factories.k3s.bind(Arc::clone(&proc_ops)).create().unwrap();
+        let k3s = k8s_factories
+            .k3s
+            .bind(Arc::clone(&proc_ops))
+            .create()
+            .unwrap();
         let helm = k8s_factories.helm.bind(proc_ops).create().unwrap();
         (
             mem_fs,
@@ -393,8 +399,7 @@ fn bridge_route_validates_mac_node_config_and_denies_unauthorized_callers_with_z
     assert!(fs_unauth.recorded_requests().is_empty());
 
     // Foreign namespace caller denied before touching FsOps.
-    let (fs_foreign, _, ctx_foreign) =
-        build_ctx(K8sCallerContext::mutating_namespace("storage"));
+    let (fs_foreign, _, ctx_foreign) = build_ctx(K8sCallerContext::mutating_namespace("storage"));
     let err = bridge
         .dispatch(
             Envelope::new(
@@ -524,10 +529,7 @@ fn build_node_object_json_preserves_pod_cidrs_and_metadata_on_update_and_is_mini
         put_doc["metadata"]["labels"]["forge/egress"],
         EGRESS_GOOGLE_DRIVE
     );
-    assert_eq!(
-        put_doc["metadata"]["labels"]["kubernetes.io/os"],
-        "darwin"
-    );
+    assert_eq!(put_doc["metadata"]["labels"]["kubernetes.io/os"], "darwin");
     assert_eq!(
         put_doc["metadata"]["annotations"]["meta.helm.sh/release-name"],
         "forge-mac-egress"
