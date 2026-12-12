@@ -216,8 +216,12 @@ impl PgDefectDlqStore {
             "precheck failure did not execute".into(),
         ));
         execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
-            outcome =
-                Self::record_precheck_failure_tx(tx, &owner, defect_id, candidate_tree.as_deref());
+            outcome = Self::record_precheck_failure_in_tx(
+                tx,
+                &owner,
+                defect_id,
+                candidate_tree.as_deref(),
+            );
             Ok(())
         })
         .map_err(map_adapter_err)?;
@@ -523,7 +527,7 @@ impl PgDefectDlqStore {
         Ok(receipt)
     }
 
-    fn record_precheck_failure_tx(
+    pub(crate) fn record_precheck_failure_in_tx(
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
         defect_id: Uuid,

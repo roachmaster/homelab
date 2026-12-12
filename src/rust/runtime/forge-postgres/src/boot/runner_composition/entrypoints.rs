@@ -170,7 +170,8 @@ pub fn create_drive_packet_service(
     pg.validate()
         .map_err(|e| WorkError::store(format!("invalid runner PgConfig: {e}")))?;
     let allowed: BTreeSet<String> = config.allowed_projects.iter().cloned().collect();
-    let store = PgKernelStore::new(pg.clone(), VisibilityBoundary::External);
+    let store = PgKernelStore::new(pg.clone(), VisibilityBoundary::External)
+        .with_principal_enforcement(true);
     DrivePacketService::new(config.owner.clone(), allowed, store)
         .map_err(|e| WorkError::store(e.to_string()))
 }

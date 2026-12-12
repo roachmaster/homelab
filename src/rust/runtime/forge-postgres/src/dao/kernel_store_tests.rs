@@ -813,3 +813,81 @@ fn confirm_finding1_pg_kernel_store_rejects_unentitled_or_mismatched_artifact_re
     );
     assert_eq!(*tx_client.committed.lock().unwrap(), 1);
 }
+
+#[test]
+fn pg_kernel_store_principal_enforcement_denies_unenrolled_drive_packet_and_admits_enrolled() {
+    let tx_client = Arc::new(ScriptedTx::new());
+    let store = PgKernelStore::with_transactions(
+        "mission-control",
+        VisibilityBoundary::External,
+        tx_client.clone(),
+    )
+    .with_principal_enforcement(true);
+
+    let start_cmd = StartOrchestrationCommand {
+        correlation_id: Uuid::new_v4(),
+        parent_correlation_id: None,
+        sub_event_id: Uuid::new_v4(),
+        owner_id: "mission-control".into(),
+        project_alias: "homelab".into(),
+        lifecycle_kind: LifecycleKind::ReleasePromotion,
+        visibility_boundary: VisibilityBoundary::External,
+        initial_stage: "drive.candidate_test".into(),
+        initial_queue: Some("mac-drive-ingest".into()),
+        policy_digest: None,
+        overview: json!({"packet_kind": "candidate_test"}),
+        node_name: "drive.packet_notified".into(),
+        actor_id: "mcp.drive_packet".into(),
+        idempotency_key: "enroll-check-1".into(),
+        causation_ids: Vec::new(),
+        artifact_sha256: None,
+        title: "Enroll admission proof".into(),
+        base_revision: None,
+        metadata: BTreeMap::new(),
+    };
+
+    // 1. Before enrollment (0 rows in principals/capability_grants): fails with Unauthorized (403).
+    tx_client.push(Ok(StatementResult::Affected(1))); // set_config RLS
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // principals JOIN capability_grants -> empty
+    let denied = store.execute(KernelStoreRequest::Start {
+        command: start_cmd.clone(),
+        artifact: None,
+        wakeup: None,
+        now_unix_ms: 1_796_950_000_000,
+    });
+    assert!(
+        matches!(denied, Err(KernelError::Unauthorized(_))),
+        "expected Unauthorized when principal is not enrolled, got {denied:?}"
+    );
+    let denied_sqls = std::mem::take(&mut *tx_client.executed_sql.lock().unwrap());
+    assert!(
+        denied_sqls
+            .iter()
+            .any(|s| s.contains("FROM forge_kernel.principals")),
+        "must query forge_kernel.principals before starting orchestration"
+    );
+    assert!(
+        denied_sqls
+            .iter()
+            .all(|s| !s.contains("INSERT INTO forge_kernel.orchestrations")),
+        "denied principal must never insert orchestration rows"
+    );
+
+    // 2. After enrollment (1 active grant row): commits cleanly.
+    tx_client.push(Ok(StatementResult::Affected(1))); // set_config RLS
+    tx_client.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("enrolled", Type::INT4, &1i32),
+    ])]))); // enrolled principal + grant
+    tx_client.push(Ok(StatementResult::Rows(Vec::new()))); // load_head (none)
+    tx_client.push(Ok(StatementResult::Affected(1))); // INSERT orchestrations
+    tx_client.push(Ok(StatementResult::Affected(1))); // INSERT sub_events
+    let ok = store
+        .execute(KernelStoreRequest::Start {
+            command: start_cmd,
+            artifact: None,
+            wakeup: None,
+            now_unix_ms: 1_796_950_001_000,
+        })
+        .unwrap();
+    assert!(matches!(ok, KernelStoreResponse::Committed(_)));
+}

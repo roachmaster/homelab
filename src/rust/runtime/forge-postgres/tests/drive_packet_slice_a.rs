@@ -92,6 +92,9 @@ fn drive_packet_slice_a_commits_single_transaction_replays_cleanly_and_relays_ou
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();
+    cluster
+        .enroll_kernel_principals("mission-control", "homelab")
+        .unwrap();
     let cfg = work_config();
     let agent_pg = PgConfig {
         host: cluster.root.display().to_string(),
@@ -198,7 +201,10 @@ fn drive_packet_slice_a_commits_single_transaction_replays_cleanly_and_relays_ou
         assert_eq!(art_row.get::<_, String>(0), DRIVE_PACKET_MEDIA_TYPE);
         let raw_body: Vec<u8> = art_row.get(1);
         let decoded = DrivePacketManifest::from_json_bytes(&raw_body).unwrap();
-        assert_eq!(decoded.target_branch.as_deref(), Some("rc/drive-packet-slice-a"));
+        assert_eq!(
+            decoded.target_branch.as_deref(),
+            Some("rc/drive-packet-slice-a")
+        );
 
         let outbox_count: i64 = admin
             .query_one(

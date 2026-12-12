@@ -117,6 +117,9 @@ fn drive_packet_slice_b_claims_executes_pushes_main_and_relays_workspace_wake_on
         return;
     }
     let cluster = DisposablePostgresCluster::start().unwrap();
+    cluster
+        .enroll_kernel_principals("mission-control", "homelab")
+        .unwrap();
     let cfg = work_config();
     let agent_pg = PgConfig {
         host: cluster.root.display().to_string(),
