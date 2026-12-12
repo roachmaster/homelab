@@ -161,7 +161,11 @@ fn mission_control_overlays_only_use_sanctioned_dispatch_origins() {
         "unsanctioned dispatch origin(s) in mission-control overlays:\n  - {}",
         violations.join("\n  - ")
     );
-    for required_file in ["forge-branch-guardian.yaml", "forge-github-observer.yaml"] {
+    for required_file in [
+        "forge-branch-guardian.yaml",
+        "forge-event-relay.yaml",
+        "forge-github-observer.yaml",
+    ] {
         assert!(
             files_with_dispatch_origin.contains(required_file),
             "expected ratchet to inspect dispatchOrigin in {required_file}"
