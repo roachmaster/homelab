@@ -395,3 +395,89 @@ fn unchanged_precheck_tree_queues_the_pool_notice_with_the_ledger_update() {
     assert_eq!(*tx.commits.lock().unwrap(), [true]);
     assert!(tx.replies.lock().unwrap().is_empty());
 }
+
+#[test]
+fn committed_notice_claim_and_expired_recovery_use_the_same_dlq_route() {
+    use forge_work::branch_guardian::dlq::{
+        build_defect_notification, DefectAck, DefectConsumeOutcome, DefectConsumer,
+    };
+
+    struct RetainNotice;
+    impl IoClient for RetainNotice {
+        type Request = DefectAck;
+        type Response = ();
+        type Error = DlqError;
+        fn execute(&self, _: DefectAck) -> Result<(), DlqError> {
+            Ok(())
+        }
+    }
+
+    let tx = Arc::new(ScriptedTx::new());
+    let now_ms = 1_796_950_010_000;
+    let store = PgDefectDlqStore::with_transactions_and_clock(
+        "mission-control",
+        tx.clone(),
+        Arc::new(move || now_ms),
+    );
+    let defect = Uuid::from_u128(101);
+    let turn = Uuid::from_u128(100);
+    let notice = build_defect_notification(
+        defect,
+        DefectTier::Rc,
+        "agy",
+        &"b".repeat(40),
+        &"a".repeat(40),
+        "refs/heads/feature/agy",
+        "rc-smoke",
+        &"f".repeat(64),
+        3,
+    )
+    .unwrap();
+    let payload: Value = serde_json::from_slice(&notice.payload).unwrap();
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("subject", Type::TEXT, &notice.subject),
+        FixtureColumn::new("payload", Type::JSONB, &payload),
+    ])])));
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![fixture_defect_row(
+        defect, turn, "open", None, None, None, 0,
+    )])));
+    tx.push(Ok(StatementResult::Affected(1)));
+
+    let consumer =
+        DefectConsumer::new("agy", Some("homelab".into()), 300, &store, RetainNotice).unwrap();
+    let notice = store
+        .next_notice("homelab", "agy", &consumer.subscribed_subjects())
+        .unwrap()
+        .unwrap();
+    let DefectConsumeOutcome::Claimed {
+        task,
+        acknowledgment: Ok(()),
+    } = consumer.consume(&notice.subject, &notice.payload).unwrap()
+    else {
+        panic!("expected a claimed defect");
+    };
+    assert_eq!(task.defect_id, defect);
+    assert_eq!(task.target_branch, "refs/heads/feature/agy");
+
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![fixture_defect_row(
+        defect,
+        turn,
+        "claimed",
+        Some("agy"),
+        Some(task.lease_token),
+        Some(ms_to_utc(now_ms - 1).unwrap()),
+        0,
+    )])));
+    tx.push(Ok(StatementResult::Affected(1)));
+    let recovered = consumer.claim_next().unwrap().unwrap();
+    assert_eq!(recovered.defect_id, defect);
+    assert_ne!(recovered.lease_token, task.lease_token);
+    assert_eq!(recovered.lease_expires_at_unix_ms, now_ms + 300_000);
+    assert!(tx.replies.lock().unwrap().is_empty());
+    let sql = tx.sqls.lock().unwrap();
+    assert!(sql[1].contains("forge_kernel.outbox"));
+    assert!(sql[6].contains("lease_expires_at <= $5"));
+}

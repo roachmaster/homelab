@@ -47,10 +47,11 @@ pub fn load_coding_worker_token(
     env: &HashMap<String, String>,
     reserved: &[Option<&str>],
 ) -> Result<String, String> {
+    const ROUTES: &str = "defect.dlq.claim@1 and defect.dlq.settle@1";
     let reserved: Vec<&str> = reserved.iter().flatten().copied().collect();
     load_scoped_token(env, "coding-worker.token", &reserved)
-        .map_err(|error| format!("coding-worker.token: {error}"))?
-        .ok_or_else(|| "Missing required credential coding-worker.token".into())
+        .map_err(|error| format!("{ROUTES}: coding-worker.token: {error}"))?
+        .ok_or_else(|| format!("{ROUTES}: missing required credential coding-worker.token"))
 }
 
 /// Dispatch `defect.dlq.claim@1` and `defect.dlq.settle@1` strictly through the

@@ -332,6 +332,7 @@ impl ClaimedDefect {
         DefectRepairTask {
             defect_id: self.defect_id,
             lease_token: self.lease_token,
+            lease_expires_at_unix_ms: self.lease_expires_at_unix_ms,
             project_alias: self.project_alias,
             target_branch,
             source_branch: self.source_branch,

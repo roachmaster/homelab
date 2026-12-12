@@ -7,7 +7,8 @@ use crate::boot::memory::{
     decode_param, test_pg_config, FixtureRow, ScriptedError, ScriptedReply, ScriptedSessionProvider,
 };
 use crate::boot::publication_composition::{
-    external_delivery_worker_with, load_publication_config,
+    create_publication_worker_with, external_delivery_worker_with, load_publication_config,
+    supervisor, PublicationCompositionDeps,
 };
 use crate::boot::runner_composition::{
     create_usage_service_with, create_work_service_with, runner_pg_config,
@@ -578,6 +579,61 @@ fn publication_and_main_verification_composition_run_offline() {
 
     let sp = ScriptedSessionProvider::new();
     let pg = test_pg_config("boot-owner");
+    let mut native_cfg = pub_cfg.clone();
+    native_cfg.merge_enabled = true;
+    let queue = ScriptedSessionProvider::new();
+    queue.on_sql(
+        "agent_branch_reconcilable_reservations",
+        ScriptedReply::empty_row(),
+    );
+    for operation in [
+        "review_claim_for_branch_policy",
+        "merge_claim_v2",
+        "publication_claim_for_branch_policy",
+    ] {
+        queue.on_sql(
+            format!("SELECT forge_coding_reconciler_api.{operation}("),
+            ScriptedReply::OptionalRow(None),
+        );
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut native = create_publication_worker_with(
+        &native_cfg,
+        stop.clone(),
+        PublicationCompositionDeps {
+            sessions: queue.session_factory(&pg),
+            make_executor: Arc::new(|| Box::new(StubExecutor)),
+            make_supervisor: Arc::new(supervisor),
+            git_port: Arc::new(StubGitPort),
+        },
+    )
+    .unwrap();
+    assert!(!native.run_once().unwrap());
+    let statements = queue.recorded();
+    let claim_order: Vec<_> = statements
+        .iter()
+        .filter_map(|statement| {
+            [
+                "review_claim_for_branch_policy",
+                "merge_claim_v2",
+                "publication_claim_for_branch_policy",
+            ]
+            .into_iter()
+            .find(|operation| statement.sql.contains(&format!(".{operation}(")))
+        })
+        .collect();
+    assert_eq!(
+        claim_order,
+        [
+            "review_claim_for_branch_policy",
+            "merge_claim_v2",
+            "publication_claim_for_branch_policy",
+        ]
+    );
+    stop.store(true, Ordering::SeqCst);
+    assert!(!native.run_once().unwrap());
+    assert_eq!(queue.recorded().len(), statements.len());
+
     let workers = PgDeliveryWorkers::with_sessions(sp.session_factory(&pg));
     sp.on_sql(
         "SELECT to_regprocedure",

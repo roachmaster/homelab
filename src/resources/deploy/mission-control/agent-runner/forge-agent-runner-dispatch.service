@@ -21,7 +21,6 @@ LoadCredential=github-ingress.token:/etc/homelab-forge/agent-runner/github-ingre
 LoadCredential=github-ingress.hmac:/etc/homelab-forge/agent-runner/github-ingress.hmac
 LoadCredential=release-publish.token:/etc/homelab-forge/agent-runner/release-publish.token
 LoadCredential=service-stager.token:/etc/homelab-forge/agent-runner/service-stager.token
-LoadCredential=mac-node-artifact-fetch.token:/etc/homelab-forge/agent-runner/mac-node-artifact-fetch.token
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=true

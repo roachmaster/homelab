@@ -23,6 +23,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[path = "defect_notices.rs"]
+mod defect_notices;
+
 const DEFECT_COLUMNS: &str = "defect_id, owner_id, project_alias, guardian_turn_id, failed_tier, \
     required_order, healthy_anchor_oid, healthy_tree_sha, culprit_oid, author_agent, \
     source_branch, repro_target, failure_summary, failure_artifact_sha256, status, \

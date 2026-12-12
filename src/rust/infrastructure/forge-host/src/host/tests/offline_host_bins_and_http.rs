@@ -240,3 +240,60 @@ fn runner_http_serves_health_auth_failures_and_dispatch_over_loopback() {
     stop.store(true, Ordering::SeqCst);
     let _ = srv.join();
 }
+
+#[test]
+fn installed_publication_and_external_units_use_current_release_targets() {
+    let host = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    let work = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../runtime/forge-work/Cargo.toml"
+    ));
+    let publication = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../resources/deploy/mission-control/agent-runner/forge-publication-worker.service"
+    ));
+    let external = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../resources/deploy/mission-control/agent-runner/forge-external-delivery.service"
+    ));
+    let setup = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../resources/deploy/mission-control/agent-runner/setup-runner.sh"
+    ));
+
+    let builds_binary = |name| {
+        [host, work].iter().any(|manifest| {
+            manifest.split("[[bin]]").skip(1).any(|section| {
+                section.lines().find(|line| line.starts_with("name = "))
+                    == Some(format!("name = \"{name}\"").as_str())
+            })
+        })
+    };
+    for unit in [publication, external] {
+        let command = unit
+            .lines()
+            .find_map(|line| line.strip_prefix("ExecStart="))
+            .unwrap();
+        let executable = command.split_whitespace().next().unwrap();
+        let name = executable
+            .strip_prefix("/opt/homelab-forge/event-current/bin/")
+            .unwrap();
+        assert!(builds_binary(name), "{executable} is not a release target");
+        assert!(!unit.contains("jenkins.service"));
+    }
+    assert!(publication.contains("--publication-config ${FORGE_PUBLICATION_CONFIG}"));
+    assert!(external.contains("--config /home/lrocha/.config/forge/external-delivery.json"));
+    let binaries = setup
+        .split_once("for binary in ")
+        .unwrap()
+        .1
+        .split_once("; do")
+        .unwrap()
+        .0;
+    for name in binaries.split_whitespace().filter(|name| *name != "\\") {
+        assert!(builds_binary(name), "{name} is not a release target");
+    }
+    assert!(setup.contains("ensure_disjoint_token \"$secrets/coding-worker.token\""));
+    assert!(setup.contains("publication_unit=forge-publication-worker.service"));
+    assert!(setup.contains("systemctl enable --now \"$publication_unit\""));
+}

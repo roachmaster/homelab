@@ -6,6 +6,9 @@
 //! one process-owned SIGINT/SIGTERM handler feeding the factory
 //! stop flag, and runs the worker until stopped.
 
+#[path = "coding_defects.rs"]
+mod coding_defects;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -65,12 +68,21 @@ fn run() -> Result<(), String> {
     // Exactly one process-owned signal listener (the forge-agent
     // pattern): SIGINT/SIGTERM set the factory stop flag.
     let stop = factory.stop.clone();
-    if ctrlc::set_handler(move || stop.set()).is_err() {
+    let signal_stop = stop.clone();
+    if ctrlc::set_handler(move || signal_stop.set()).is_err() {
         return Err("cannot install process shutdown handler".to_string());
     }
 
     let mut worker = factory.create().map_err(|error| error.to_string())?;
+    let defects = coding_defects::DefectLoop::prepare(&factory.config)?;
+    let background = defects.map(|defects| defects.spawn(stop.clone()));
     worker.run_forever();
+    stop.set();
+    if let Some(background) = background {
+        background
+            .join()
+            .map_err(|_| "defect consumer stopped unexpectedly")?;
+    }
     Ok(())
 }
 

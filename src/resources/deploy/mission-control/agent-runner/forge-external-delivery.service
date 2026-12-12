@@ -1,5 +1,5 @@
 [Unit]
-Description=Forge leased Jenkins verification and guarded external source delivery
+Description=Forge leased CI verification and guarded external source delivery
 Requires=postgresql@16-main.service
 After=postgresql@16-main.service network-online.target
 Wants=network-online.target
@@ -7,7 +7,6 @@ Wants=network-online.target
 [Service]
 User=lrocha
 Group=lrocha
-SupplementaryGroups=jenkins
 ExecStart=/opt/homelab-forge/event-current/bin/forge-external-delivery --config /home/lrocha/.config/forge/external-delivery.json
 Restart=on-failure
 RestartSec=5

@@ -1,9 +1,12 @@
-//! Production composition for the standalone external delivery daemon and
-//! bounded git helpers over `forge-postgres`.
-//!
-//! The legacy host `forge-publication-worker` poll loop and Jenkins read
-//! observer composition were retired in Guardian Slice 6 in favor of
-//! `forge-branch-guardian` and `forge-ci-service`.
+//! External delivery composition and shared publication configuration and Git ports.
+
+#[path = "native_publication.rs"]
+mod native_publication;
+pub use native_publication::create_publication_worker;
+#[cfg(test)]
+pub(super) use native_publication::{
+    create_publication_worker_with, supervisor, PublicationCompositionDeps,
+};
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
