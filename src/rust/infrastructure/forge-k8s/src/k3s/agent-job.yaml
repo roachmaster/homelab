@@ -1,0 +1,76 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: "{job}"
+  namespace: cicd
+  labels:
+    app.kubernetes.io/name: "{job}"
+    forge.thedevex.com/workspace-agent: {agent}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 28800
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: "{job}"
+        forge.thedevex.com/workspace-agent: {agent}
+    spec:
+      restartPolicy: Never
+      tolerations:
+        - {key: node.kubernetes.io/disk-pressure, operator: Exists, effect: NoSchedule}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        runAsNonRoot: true
+      containers:
+        - name: writer
+          image: localhost/forge-base:latest
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: true
+            seccompProfile: {type: Unconfined}
+            appArmorProfile: {type: Unconfined}
+            capabilities: {add: ["SYS_ADMIN"]}
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -o pipefail
+              mkdir -p /workspace/tmp
+              STATUS=/workspace/{job}.status
+              echo "job started $(date -u)" > $STATUS
+              cd /workspace/homelab || exit 11
+              if git fetch origin; then echo FETCH_OK >> $STATUS; else echo FETCH_FAILED >> $STATUS; exit 10; fi
+              git fetch origin main:refs/remotes/origin/main || exit 14
+              {checkout}
+              git rev-parse HEAD >> $STATUS
+              cp /run/brief/brief.md /tmp/brief.md || exit 13
+              export HOME=/workspace/home
+              export CARGO_HOME={cargo_home}
+              export PATH=/workspace/bin:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin
+              rm -f /workspace/{job}.log
+              BRIEF=$(cat /tmp/brief.md)
+              for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+                echo "=== session $i $(date -u) ===" >> /workspace/{job}.log
+                timeout 1500 /workspace/bin/{agent} {argv} >> /workspace/{job}.log 2>&1
+                echo "session $i exit: $?" >> $STATUS
+                if grep -qE "^Verdict:" /workspace/homelab/{results} 2>/dev/null; then echo MARKER_DONE >> $STATUS; break; fi
+              done
+              git log --format="%h %s" origin/main..HEAD >> $STATUS 2>&1
+              git status --short >> $STATUS 2>&1
+              echo DONE >> $STATUS
+          env:
+            - {name: HOME, value: /workspace/home}
+            - {name: CARGO_HOME, value: {cargo_home}}
+          volumeMounts:
+            - {name: workspace, mountPath: /workspace}
+            - {name: brief, mountPath: /run/brief, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: workspace
+          persistentVolumeClaim: {claimName: forge-{agent}-proxy-smoke-workspace}
+        - name: brief
+          configMap: {name: {job}-brief}
+        - name: tmp
+          emptyDir: {}
