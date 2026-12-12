@@ -102,7 +102,7 @@ spec:
             - name: FORGE_RELEASE_PUBLISH_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "configure publisher.dispatchSecret" .Values.publisher.dispatchSecret | quote }}
+                  name: {{ default "forge-release-publish" .Values.publisher.dispatchSecret | quote }}
                   key: token
           volumeMounts:
             - {name: output, mountPath: /source/src/rust/target, subPath: target, readOnly: true}

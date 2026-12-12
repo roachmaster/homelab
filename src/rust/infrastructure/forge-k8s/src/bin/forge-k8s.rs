@@ -41,7 +41,9 @@ use forge_k8s::helm::postgres::POSTGRES_NAMESPACE;
 use forge_k8s::helm::tasks::{
     HelmStatusInput, HelmTemplateInput, HelmUninstallInput, HelmUpgradeInstallInput,
 };
-use forge_k8s::k3s::{schema_pipeline::SchemaAction, tasks::K3sInstallInput};
+use forge_k8s::k3s::{
+    agent_job, release_snapshot, schema_pipeline::SchemaAction, tasks::K3sInstallInput,
+};
 use forge_k8s::load_balancer;
 use forge_k8s::mcp_release::{TunnelInput, Verifiers};
 use forge_k8s::port::{
@@ -62,6 +64,8 @@ fn usage() -> &'static str {
     "Usage:
   forge-k8s describe
   forge-k8s validate-config <config.yaml>
+  forge-k8s agent-job launch --agent <agent> --job <name> --brief <path> --results <filename> [--ref main|branch] [--dry-run]
+  forge-k8s release-snapshot stage --commit <sha> --name <name>
   forge-k8s install --i-understand-host-install --version <tag> --installer-sha256 <hex> [--config <config.yaml>]
   forge-k8s status [--config <config.yaml>]
   forge-k8s runtime-release-stage [--role pg-proxy|ci|event-relay] [--main-action <uuid> (required for ci)] --artifact <path> --commit <main-sha> --sha256 <digest> --config <config.yaml>
@@ -113,13 +117,37 @@ fn load_config(fs: &dyn FsOps, path: Option<&str>) -> Result<K8sConfig, String> 
     K8sConfig::from_yaml_str(&raw).map_err(|e| e.to_string())
 }
 
+fn production_clients() -> FacadeConfig {
+    FacadeConfig::default()
+        .with_process(ProcessCoreMode::production(ProcessConfig::default()))
+        .with_fs(FsCoreMode::production(FsConfig::default()))
+}
+
+fn run_operator_command(cmd: &str, args: &[String]) -> Result<(), String> {
+    let clients = register_clients(production_clients()).map_err(|err| err.to_string())?;
+    let frozen = Registry::new()
+        .register(clients)
+        .map_err(|err| err.reason().to_string())?
+        .freeze()
+        .map_err(|err| err.reason().to_string())?;
+    let ((), factory) = frozen.into_factories();
+    let facade = factory.create().map_err(|err| err.to_string())?;
+    let process = facade.process().map_err(|err| err.to_string())?;
+    let process = ProcessService::new(Arc::clone(process.raw()));
+    if cmd == "agent-job" {
+        print!("{}", agent_job::run(args, &process)?);
+    } else {
+        let fs = facade.fs().map_err(|err| err.to_string())?;
+        let fs = FsService::new(Arc::clone(fs.raw()));
+        println!("{}", release_snapshot::run(args, &fs, &process)?.display());
+    }
+    Ok(())
+}
+
 fn build_state(
     config: K8sConfig,
 ) -> Result<K8sBridgeState<CliK3sClient, CliHelmClient, TcpHttpProbeClient>, String> {
-    let clients_cfg = FacadeConfig::default()
-        .with_process(ProcessCoreMode::production(ProcessConfig::default()))
-        .with_fs(FsCoreMode::production(FsConfig::default()));
-    let clients_group = register_clients(clients_cfg).map_err(|e| e.to_string())?;
+    let clients_group = register_clients(production_clients()).map_err(|e| e.to_string())?;
     let k8s_group = register_k8s(config.clone()).map_err(|e| e.to_string())?;
 
     let registry = Registry::new()
@@ -180,6 +208,15 @@ fn run() -> Result<ExitCode, String> {
     if cmd == "-h" || cmd == "--help" {
         println!("{}", usage());
         return Ok(ExitCode::SUCCESS);
+    }
+    if matches!(cmd, "agent-job" | "release-snapshot") {
+        return Ok(match run_operator_command(cmd, &args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("forge-k8s {cmd}: {err}");
+                ExitCode::from(2)
+            }
+        });
     }
     if cmd == "describe" {
         let catalog = K8sCommandCatalog;
