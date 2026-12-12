@@ -4,4 +4,5 @@ mod defect_dlq;
 mod dispatch;
 mod drive_packet;
 mod github_ingest;
+mod rc_smoke;
 mod release_staging;

@@ -38,6 +38,7 @@ const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 mod credentials;
 mod defect_dlq;
 mod github_ingest;
+mod rc_smoke;
 mod release_publish;
 mod release_staging;
 pub use credentials::{
@@ -48,6 +49,9 @@ use credentials::{constant_time_eq, load_scoped_token};
 pub use defect_dlq::{load_coding_worker_token, DefectDlqIngress, SharedDlqStore};
 pub use github_ingest::{
     load_github_ingress_credentials, load_github_observer_credentials, GitHubObserverIngress,
+};
+pub use rc_smoke::{
+    load_branch_guardian_token, CliRcSmokeJobLauncher, RcSmokeIngress, SharedRcSmokeRunner,
 };
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
 pub use release_staging::{
@@ -61,6 +65,7 @@ pub struct Services {
     pub artifact_fetch: Option<ReleaseArtifactFetchIngress>,
     pub github_observer: Option<GitHubObserverIngress>,
     pub defect_dlq: Option<DefectDlqIngress>,
+    pub rc_smoke: Option<RcSmokeIngress>,
     pub workspace: forge_postgres::PgConfig,
     pub work: Option<Arc<WorkApiService>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
@@ -639,6 +644,13 @@ fn handle_connection(
     {
         let (status, body, allow) =
             release_staging::dispatch_artifact_fetch(services, &request, &authorization);
+        respond_with_allow(&mut stream, status, &body, allow);
+        return;
+    }
+    if header_values(&request.headers, "Forge-Destination")
+        .contains(&forge_work::branch_guardian::suite_runner::RC_SMOKE_RUN_DESTINATION)
+    {
+        let (status, body, allow) = rc_smoke::dispatch_rc_smoke(services, &request, &authorization);
         respond_with_allow(&mut stream, status, &body, allow);
         return;
     }

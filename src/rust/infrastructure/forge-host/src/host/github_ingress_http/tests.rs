@@ -13,8 +13,8 @@ use forge_work::event_delivery::{
     GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RC_EVALUATE_SUBJECT, GUARDIAN_STREAM,
 };
 use forge_work::github_ingress::{
-    compute_hmac_sha256_header, GitHubIngestService, GitHubWebhookAdapter,
-    GITHUB_DELIVERY_HEADER, GITHUB_EVENT_HEADER, MAX_GITHUB_WEBHOOK_BYTES, SIGNATURE_HEADER,
+    compute_hmac_sha256_header, GitHubIngestService, GitHubWebhookAdapter, GITHUB_DELIVERY_HEADER,
+    GITHUB_EVENT_HEADER, MAX_GITHUB_WEBHOOK_BYTES, SIGNATURE_HEADER,
 };
 use forge_work::kernel::{
     KernelStoreRequest, KernelStoreResponse, MemoryKernelStore, VisibilityBoundary,
@@ -120,8 +120,7 @@ fn config_validates_strict_json_disjoint_files_and_hex_dispatch_token() {
         "replay_capacity": 512,
         "dispatch_timeout_secs": 10
     });
-    let parsed =
-        GitHubIngressHttpConfig::from_json_bytes(cfg_json.to_string().as_bytes()).unwrap();
+    let parsed = GitHubIngressHttpConfig::from_json_bytes(cfg_json.to_string().as_bytes()).unwrap();
     assert_eq!(parsed.dispatch_base_url, "http://127.0.0.1:18083");
     let loaded = parsed.load_webhook_config().unwrap();
     assert_eq!(loaded.dispatch_bearer_token, INGRESS_TOKEN);
@@ -135,9 +134,7 @@ fn config_validates_strict_json_disjoint_files_and_hex_dispatch_token() {
 
     let mut relative = cfg_json.clone();
     relative["webhook_hmac_file"] = json!("relative/secret");
-    assert!(
-        GitHubIngressHttpConfig::from_json_bytes(relative.to_string().as_bytes()).is_err()
-    );
+    assert!(GitHubIngressHttpConfig::from_json_bytes(relative.to_string().as_bytes()).is_err());
 
     std::fs::write(&wh_path, INGRESS_TOKEN).unwrap();
     assert!(parsed.load_webhook_config().is_err());
@@ -174,6 +171,7 @@ fn edge_http_server_handles_large_pushes_replays_deletions_pings_and_coalesces_w
         artifact_fetch: None,
         github_observer: Some(runner_ingress),
         defect_dlq: None,
+        rc_smoke: None,
         workspace,
         work: None,
         usage: None,
@@ -393,8 +391,7 @@ fn edge_http_server_handles_large_pushes_replays_deletions_pings_and_coalesces_w
     );
     assert_eq!(s_grok, 202);
 
-    let relay_session =
-        forge_work::kernel::KernelOutboxAdapter::new(store.clone()).relay_session();
+    let relay_session = forge_work::kernel::KernelOutboxAdapter::new(store.clone()).relay_session();
     let KernelStoreResponse::OutboxReserved(rows) = store
         .execute(KernelStoreRequest::ReserveOutbox {
             relay_session,

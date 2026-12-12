@@ -254,6 +254,7 @@ fn mac_worker_consumes_jetstream_claims_and_settles_over_http_and_emits_workspac
         artifact_fetch: None,
         github_observer: None,
         defect_dlq: None,
+        rc_smoke: None,
         drive_packets: Some(svc),
     });
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -400,7 +401,10 @@ fn checked_in_mac_drive_iac_templates_validate_and_enforce_loopback_tunnel_bound
         .expect("mac-drive-worker.example.json must exist");
     let parsed = MacDriveWorkerConfig::from_json_bytes(&cfg_bytes)
         .expect("mac-drive-worker.example.json must satisfy strict MacDriveWorkerConfig schema");
-    assert_eq!(parsed.dispatch_url, "http://127.0.0.1:18083/forge/v1/dispatch");
+    assert_eq!(
+        parsed.dispatch_url,
+        "http://127.0.0.1:18083/forge/v1/dispatch"
+    );
     assert_eq!(parsed.jetstream_url, "nats://127.0.0.1:14222");
 
     let ssh_conf = std::fs::read_to_string(examples.join("mac-drive-ssh.example.conf"))

@@ -190,6 +190,7 @@ fn front_door_enforces_restart_request_and_role_bound_bounded_artifact_fetch() {
         ),
         github_observer: None,
         defect_dlq: None,
+        rc_smoke: None,
         workspace: forge_postgres::PgConfig::new("mission-control"),
         work: None,
         usage: None,

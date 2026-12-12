@@ -99,6 +99,7 @@ fn defect_dlq_front_door_enforces_scope_and_dispatches_claim_and_settle_via_brid
         artifact_fetch: None,
         github_observer: None,
         defect_dlq: Some(ingress),
+        rc_smoke: None,
         workspace: forge_postgres::PgConfig::new("mission-control"),
         work: None,
         usage: None,
