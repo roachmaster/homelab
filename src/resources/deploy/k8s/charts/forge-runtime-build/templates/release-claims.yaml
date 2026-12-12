@@ -1,0 +1,15 @@
+{{- if eq .Values.role "release-publisher" }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: forge-release-web
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: forge-workspace-local
+  resources:
+    requests:
+      storage: 2Gi
+{{- end }}

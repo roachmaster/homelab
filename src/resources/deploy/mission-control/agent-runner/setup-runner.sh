@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Provision the runner from the operator-selected immutable native release.
+set +x
 set -euo pipefail
 umask 077
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -82,14 +83,29 @@ ensure_disjoint_token "$secrets/coding-worker.token" "$secrets/token" "$secrets/
 #    matching `/etc/homelab-forge/agent-runner/github-observer.{token,hmac}` loaded by forge-runner.
 # 2. Four distinct per-agent GitHub writer Secrets (`Secret/forge-<agent>-git-writer` in `cicd`)
 #    from operator-supplied SSH ed25519 deploy keypairs (fails closed if any are missing or duplicated).
+# 3. Publisher dispatch credential (`Secret/forge-release-publish` in `cicd`).
 if command -v k3s >/dev/null 2>&1; then
     k3s kubectl create secret generic forge-github-observer-credentials \
         --namespace cicd \
         --from-file="github-observer.token=$secrets/github-observer.token" \
         --from-file="github-observer.hmac=$secrets/github-observer.hmac" \
         --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+    # Bash strips trailing newlines. Keep the token out of the command line.
+    release_publish_token=$(<"$secrets/release-publish.token")
+    [[ -n $release_publish_token && $release_publish_token != *[[:space:]]* ]] ||
+        die 'Invalid release publisher credential.'
+    # Suppress raw diagnostics too. A failed apply can include the submitted data.
+    if ! {
+        printf '%s' "$release_publish_token" |
+            k3s kubectl create secret generic forge-release-publish \
+                --namespace cicd --from-file=token=/dev/stdin \
+                --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+    } 2>/dev/null; then
+        die 'Could not provision the release publisher Secret in namespace cicd.'
+    fi
+    unset release_publish_token
 else
-    die 'k3s is required to provision forge-github-observer-credentials in namespace cicd.'
+    die 'k3s is required to provision runner Secrets in namespace cicd.'
 fi
 "$directory/provision-git-writer-secrets.sh" \
     --source-dir "${FORGE_GIT_WRITERS_DIR:-/etc/homelab-forge/git-writers}" \
@@ -131,6 +147,9 @@ if [[ -f /etc/homelab-forge/coding-worker/publication.json ]]; then
 fi
 start=$(systemctl show -p ExecStart --value "$unit")
 [[ $start == "{ path=$selected/bin/forge-runner ;"* ]] || die 'A service override selects a different runner.'
+# Systemd and the runner load credentials at service startup. Refresh an active
+# runner even when a credential was rotated before invoking this script.
+systemctl try-reload-or-restart "$unit"
 systemctl enable --now "$unit"
 systemctl enable --now forge-agent-runner-dispatch-proxy.socket
 for ((attempt=0; attempt<40; attempt++)); do
