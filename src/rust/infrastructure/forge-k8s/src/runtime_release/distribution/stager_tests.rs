@@ -730,6 +730,160 @@ fn startup_recovery_restores_previous_after_first_rotation_interruption_and_clea
     );
 }
 
+fn dir_mode(path: &Path) -> u32 {
+    fs::symlink_metadata(path)
+        .unwrap_or_else(|e| panic!("stat {}: {e}", path.display()))
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+#[test]
+fn staged_owned_directories_carry_mode_2775_and_repair_legacy_0755_trees() {
+    let env = TempEnv::new("dir-mode-2775");
+    // Start with a 0755 owned root (no setgid, no group-write) matching pre-fix PVCs.
+    fs::set_permissions(&env.owned, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+    let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
+    let v3 = env.publish_release(3, 'c', b"\x7fELF-portal-v3");
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let source = GlobalPvcArtifactSource::new(fs.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs,
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: env.owned.clone(),
+        },
+    );
+    let emitter = OrderedEmitter::new(env.owned.clone());
+
+    // 1. Fresh stage creates owned root, versions/, versions/<v1>/, bin/, abi/, lib/, web/,
+    //    web/portal/, staged/, and .restart-requested/ with mode 0o2775 while leaving file modes unchanged.
+    stager.stage_release(&v1, &source, &emitter).unwrap();
+    let v1_dir = env.owned.join("versions").join(&v1.version);
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        env.owned.join("staged"),
+        env.owned.join(".restart-requested"),
+        v1_dir.clone(),
+        v1_dir.join("bin"),
+        v1_dir.join("abi"),
+        v1_dir.join("lib"),
+        v1_dir.join("web"),
+        v1_dir.join("web/portal"),
+    ] {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 on {}",
+            dir.display()
+        );
+    }
+    assert_eq!(dir_mode(&v1_dir.join("bin/forge-portal")), 0o755);
+    assert_eq!(dir_mode(&v1_dir.join("abi/abi.json")), 0o644);
+    assert_eq!(dir_mode(&v1_dir.join("lib/libfixture.so")), 0o644);
+    assert_eq!(dir_mode(&v1_dir.join("web/portal/manifest.json")), 0o644);
+
+    // 2. Simulate legacy 0755 trees staged by an older binary, then stage v2:
+    //    both the newly staged v2 tree AND the pre-existing v1/versions/owned dirs are repaired to 0o2775.
+    let legacy_dirs = [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v1_dir.clone(),
+        v1_dir.join("bin"),
+        v1_dir.join("abi"),
+        v1_dir.join("lib"),
+        v1_dir.join("web"),
+        v1_dir.join("web/portal"),
+    ];
+    for dir in &legacy_dirs {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    stager.stage_release(&v2, &source, &emitter).unwrap();
+    let v2_dir = env.owned.join("versions").join(&v2.version);
+    for dir in legacy_dirs.iter().cloned().chain([
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+        v2_dir.join("abi"),
+        v2_dir.join("lib"),
+        v2_dir.join("web"),
+        v2_dir.join("web/portal"),
+    ]) {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 repair after staging v2 on {}",
+            dir.display()
+        );
+    }
+
+    // 3. AlreadyActive replay path also repairs downgraded 0755 directories.
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+    ] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let replay = stager.stage_release(&v2, &source, &emitter).unwrap();
+    assert!(matches!(replay, StageOutcome::AlreadyActive { .. }));
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+    ] {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 repair on AlreadyActive replay for {}",
+            dir.display()
+        );
+    }
+
+    // 4. Existing-version_dir activation path (reusing an already-staged version dir) also repairs 0755 dirs.
+    stager.stage_release(&v3, &source, &emitter).unwrap();
+    let v3_dir = env.owned.join("versions").join(&v3.version);
+    fs::remove_file(env.owned.join("latest")).unwrap();
+    std::os::unix::fs::symlink(
+        Path::new("versions").join(&v2.version),
+        env.owned.join("latest"),
+    )
+    .unwrap();
+    fs::remove_file(env.owned.join(".restart-requested").join(&v3.version)).unwrap();
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v3_dir.clone(),
+        v3_dir.join("bin"),
+    ] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let reused = stager.stage_release(&v3, &source, &emitter).unwrap();
+    assert!(matches!(
+        reused,
+        StageOutcome::StagedAndRestartRequested { .. }
+    ));
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v3_dir.clone(),
+        v3_dir.join("bin"),
+    ] {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 repair on reused version_dir for {}",
+            dir.display()
+        );
+    }
+}
+
 fn encode_base64_for_test(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
