@@ -1,0 +1,13 @@
+# Implementation Manifest: Release Global PVCs, Service-Owned PVCs, and Orchestrator Restart Plan Packet
+
+- **Baseline (`origin/main`)**: `ee58a1399edcca5fe5e2625ec973c2f9cab648a4`
+- **Drive Folder**: `ide/homelab-release-pvc-and-orchestrator-plan` (`1ZIk9kqyEzfBAbtwE73B88xXb8sWLcs4x`)
+- **Patch File**: `forge-release-pvc-and-orchestrator-plan-on-ee58a139.patch` (14,015 bytes, SHA-256 `425d8c47bf43c29c249f60d634faf4866020ea8b91a03c545495bcc8de2bc849`)
+- **Pub/Sub Trigger Payload**: `drive-packet-notify.json` (`DrivePacketKind::Plan` for `forge_drive_packet_notify`)
+- **Included Repository Files**:
+  - `docs/proposals/forge-release-pvc-and-orchestrator.md`
+  - `docs/proposals/README.md`
+- **Apply Compatibility**:
+  - Verified clean (`git apply --check --whitespace=error`) standalone on `ee58a139`
+  - Verified clean (`git apply --check --whitespace=error`) stacked together with `forge-branch-guardian-and-defects-plan-on-ee58a139.patch` (zero context overlap)
+  - Verified clean (`git apply --check --whitespace=error`) stacked on Drive Packet Slices A+B
