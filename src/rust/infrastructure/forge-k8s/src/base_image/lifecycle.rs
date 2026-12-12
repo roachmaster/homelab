@@ -107,17 +107,37 @@ pub(crate) fn validate_image(base: &str, image: &str, workdir: &str) -> Result<(
     Ok(())
 }
 
+const PGDG_KEY_URL: &str = "https://www.postgresql.org/media/keys/ACCC4CF8.asc";
+const PGDG_KEY_SHA256: &str = "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76";
+
 pub(crate) fn containerfile(base: &str, image: &str, workdir: &str) -> Result<String, K8sError> {
     validate_image(base, image, workdir)?;
     // The rust image's default toolchain is the pinned one. wasm32 and rustfmt
-    // are added to that toolchain; apt adds the release publisher's host tools.
+    // are added to that toolchain; PGDG (key ACCC4CF8, fingerprint
+    // B97B 0AFC AA1A 47F0 44F2 44A0 7FCC 7D46 ACCC 4CF8) supplies
+    // postgresql-16 on Debian bookworm alongside the release publisher's host
+    // tools.
     Ok(format!(
         "\
 FROM {base}
 LABEL org.opencontainers.image.title=\"Forge base\"
+ARG DEBIAN_FRONTEND=noninteractive
+WORKDIR /tmp
+RUN [\"curl\", \"-fsSL\", \"-o\", \"pgdg-ACCC4CF8.asc\", \"{PGDG_KEY_URL}\"]
+RUN [\"perl\", \"-e\", \"open my $f, '>', shift @ARGV or die $!; print $f map {{ $_ . chr(10) }} @ARGV or die $!; close $f or die $!\", \"pgdg-ACCC4CF8.asc.sha256sum\", \"{PGDG_KEY_SHA256}  pgdg-ACCC4CF8.asc\"]
+RUN [\"sha256sum\", \"-c\", \"pgdg-ACCC4CF8.asc.sha256sum\"]
+RUN [\"install\", \"-d\", \"-m\", \"0755\", \"/usr/share/keyrings\"]
+RUN [\"gpg\", \"--batch\", \"--yes\", \"--dearmor\", \"--output\", \"/usr/share/keyrings/postgresql-archive-keyring.gpg\", \"pgdg-ACCC4CF8.asc\"]
+RUN [\"chmod\", \"0644\", \"/usr/share/keyrings/postgresql-archive-keyring.gpg\"]
+RUN [\"rm\", \"-f\", \"pgdg-ACCC4CF8.asc\", \"pgdg-ACCC4CF8.asc.sha256sum\"]
+RUN [\"perl\", \"-e\", \"open my $f, '>', shift @ARGV or die $!; print $f map {{ $_ . chr(10) }} @ARGV or die $!; close $f or die $!\", \"/etc/apt/sources.list.d/pgdg.sources\", \"Types: deb\", \"URIs: https://apt.postgresql.org/pub/repos/apt\", \"Suites: bookworm-pgdg\", \"Components: main\", \"Signed-By: /usr/share/keyrings/postgresql-archive-keyring.gpg\"]
+RUN [\"chmod\", \"0644\", \"/etc/apt/sources.list.d/pgdg.sources\"]
+RUN [\"install\", \"-d\", \"-m\", \"0755\", \"/etc/postgresql-common/createcluster.d\"]
+RUN [\"perl\", \"-e\", \"open my $f, '>', shift @ARGV or die $!; print $f map {{ $_ . chr(10) }} @ARGV or die $!; close $f or die $!\", \"/etc/postgresql-common/createcluster.d/no-main-cluster.conf\", \"create_main_cluster = false\"]
+RUN [\"chmod\", \"0644\", \"/etc/postgresql-common/createcluster.d/no-main-cluster.conf\"]
 WORKDIR {workdir}
 RUN [\"apt-get\", \"update\"]
-RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\", \"binutils\", \"bubblewrap\", \"nats-server\"]
+RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\", \"binutils\", \"bubblewrap\", \"nats-server\", \"postgresql-16\"]
 RUN [\"apt-get\", \"clean\"]
 RUN [\"rustup\", \"target\", \"add\", \"wasm32-unknown-unknown\"]
 RUN [\"rustup\", \"component\", \"add\", \"rustfmt\"]
@@ -451,8 +471,21 @@ mod tests {
         let rendered = String::from_utf8(bytes).unwrap();
         assert!(rendered.starts_with(&format!("FROM {}\n", image.from)));
         assert!(rendered.contains("WORKDIR /workspace\n"));
+        assert!(rendered.contains(&format!(
+            "RUN [\"curl\", \"-fsSL\", \"-o\", \"pgdg-ACCC4CF8.asc\", \"{PGDG_KEY_URL}\"]"
+        )));
+        assert!(rendered.contains(&format!("{PGDG_KEY_SHA256}  pgdg-ACCC4CF8.asc")));
+        assert!(rendered.contains("RUN [\"sha256sum\", \"-c\", \"pgdg-ACCC4CF8.asc.sha256sum\"]"));
         assert!(rendered.contains(
-            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\", \"binutils\", \"bubblewrap\", \"nats-server\"]"
+            "RUN [\"gpg\", \"--batch\", \"--yes\", \"--dearmor\", \"--output\", \"/usr/share/keyrings/postgresql-archive-keyring.gpg\", \"pgdg-ACCC4CF8.asc\"]"
+        ));
+        assert!(rendered.contains(
+            "\"/etc/apt/sources.list.d/pgdg.sources\", \"Types: deb\", \"URIs: https://apt.postgresql.org/pub/repos/apt\", \"Suites: bookworm-pgdg\", \"Components: main\", \"Signed-By: /usr/share/keyrings/postgresql-archive-keyring.gpg\""
+        ));
+        assert!(rendered.contains("create_main_cluster = false"));
+        assert!(!rendered.contains("trusted=yes"));
+        assert!(rendered.contains(
+            "RUN [\"apt-get\", \"install\", \"-y\", \"--no-install-recommends\", \"nodejs\", \"nftables\", \"binutils\", \"bubblewrap\", \"nats-server\", \"postgresql-16\"]"
         ));
         assert!(
             rendered.contains("RUN [\"rustup\", \"target\", \"add\", \"wasm32-unknown-unknown\"]")
@@ -471,6 +504,7 @@ mod tests {
             "\"nm\", \"--version\"",
             "\"bwrap\", \"--version\"",
             "\"nats-server\", \"--version\"",
+            "\"/usr/lib/postgresql/16/bin/initdb\", \"--version\"",
         ] {
             assert!(
                 declaration.contains(probe),
@@ -478,13 +512,23 @@ mod tests {
             );
         }
         assert!(rendered.contains(
-            "RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]"
+            "\
+WORKDIR /tmp
+RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz\"]
+RUN [\"curl\", \"-fsSL\", \"-o\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\", \"https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]
+RUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]
+RUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]
+RUN [\"rm\", \"-f\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]
+WORKDIR /workspace
+"
         ));
-        assert!(rendered
-            .contains("RUN [\"sha256sum\", \"-c\", \"helm-v4.3.2-linux-amd64.tar.gz.sha256sum\"]"));
-        assert!(rendered.contains(
-            "RUN [\"tar\", \"-xzf\", \"helm-v4.3.2-linux-amd64.tar.gz\", \"-C\", \"/usr/local/bin\", \"--strip-components=1\", \"linux-amd64/helm\"]"
-        ));
+        for line in rendered.lines() {
+            if let Some(exec_json) = line.strip_prefix("RUN ") {
+                let argv: Vec<String> = serde_json::from_str(exec_json)
+                    .unwrap_or_else(|err| panic!("RUN line must be JSON exec form: {line}: {err}"));
+                assert!(!argv.is_empty());
+            }
+        }
         assert!(!rendered.contains("RUN apt"));
         assert!(validate_image(&image.from, &image.name, "/workspace\nRUN id").is_err());
         assert!(validate_image("docker.io/library/rust", &image.name, "/workspace").is_err());
