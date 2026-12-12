@@ -49,6 +49,7 @@ pub(super) fn evaluate_publication(pass: bool) -> Decision {
         source_branch: Some("refs/heads/feature/codex".to_owned()),
         defect_anchor: None,
         qualified: None,
+        open_defect: None,
     };
     let failure = GateFailure {
         repro_target: "embedded-saga".into(),
