@@ -167,6 +167,8 @@ fn production_handoff_records_receipt_admits_publish_and_settles_through_install
             source_lease: prep_lease,
             verification_digest: verification_digest.clone(),
             verified_by: "forge-ci-verifier".into(),
+            candidate_commit: candidate_oid.clone(),
+            candidate_tree: tree_sha.clone(),
         })
         .unwrap_err();
     assert!(early.contains("missing bundle-ready"), "{early}");
@@ -196,12 +198,42 @@ fn production_handoff_records_receipt_admits_publish_and_settles_through_install
     assert!(db.verification_input(prep_lease).is_some());
     assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
 
-    // 4. Production handoff records receipt, promotes lease to Publish, and admits Publish order.
+    // 4. Candidate mismatch fails closed with zero Publish orders admitted; then matching
+    //    production handoff records receipt, promotes lease to Publish, and admits Publish order.
+    let wrong_commit = handoff
+        .run(BundleVerificationCompletion {
+            source_lease: prep_lease,
+            verification_digest: verification_digest.clone(),
+            verified_by: "forge-ci-verifier".into(),
+            candidate_commit: "9".repeat(40),
+            candidate_tree: tree_sha.clone(),
+        })
+        .unwrap_err();
+    assert!(
+        wrong_commit.contains("candidate mismatch"),
+        "{wrong_commit}"
+    );
+    assert_eq!(db.orders().len(), 1);
+
+    let wrong_tree = handoff
+        .run(BundleVerificationCompletion {
+            source_lease: prep_lease,
+            verification_digest: verification_digest.clone(),
+            verified_by: "forge-ci-verifier".into(),
+            candidate_commit: candidate_oid.clone(),
+            candidate_tree: "8".repeat(40),
+        })
+        .unwrap_err();
+    assert!(wrong_tree.contains("candidate mismatch"), "{wrong_tree}");
+    assert_eq!(db.orders().len(), 1);
+
     let outcome = handoff
         .run(BundleVerificationCompletion {
             source_lease: prep_lease,
             verification_digest: verification_digest.clone(),
             verified_by: "forge-ci-verifier".into(),
+            candidate_commit: candidate_oid.clone(),
+            candidate_tree: tree_sha.clone(),
         })
         .unwrap();
     let PublishOrderObservation::Pending { grant } = &outcome.observation else {
@@ -403,6 +435,32 @@ fn installed_proxy_automatically_triggers_handoff_from_verifier_receipt_without_
     let failed_receipt = serde_json::to_vec(&failed_receipt_val).unwrap();
     std::fs::write(&receipt_path, &failed_receipt).unwrap();
     assert_eq!(proxy.run(()).unwrap(), Turn::Sync(SyncOutcome::Pending));
+    assert_eq!(db.orders().len(), 1);
+
+    // 4b. Well-formed v4 pass receipts naming a DIFFERENT candidate_commit or candidate_tree
+    //     fail closed at the M0089 SQL boundary with zero Publish orders admitted.
+    let mut wrong_commit_val = pass_receipt_val.clone();
+    wrong_commit_val["candidate_commit"] = json!("9".repeat(40));
+    std::fs::write(
+        &receipt_path,
+        serde_json::to_vec(&wrong_commit_val).unwrap(),
+    )
+    .unwrap();
+    let wrong_commit_err = proxy.run(()).unwrap_err();
+    assert!(
+        wrong_commit_err.to_string().contains("candidate mismatch"),
+        "{wrong_commit_err}"
+    );
+    assert_eq!(db.orders().len(), 1);
+
+    let mut wrong_tree_val = pass_receipt_val.clone();
+    wrong_tree_val["candidate_tree"] = json!("8".repeat(40));
+    std::fs::write(&receipt_path, serde_json::to_vec(&wrong_tree_val).unwrap()).unwrap();
+    let wrong_tree_err = proxy.run(()).unwrap_err();
+    assert!(
+        wrong_tree_err.to_string().contains("candidate mismatch"),
+        "{wrong_tree_err}"
+    );
     assert_eq!(db.orders().len(), 1);
 
     // 5. Genuine verifier-produced pass receipt causes normal `proxy.run(())` turn to

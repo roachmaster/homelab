@@ -46,6 +46,8 @@ fn complete_verification(args: &[std::ffi::OsString]) -> Result<(), String> {
     let mut source_lease: Option<String> = None;
     let mut verification_digest: Option<String> = None;
     let mut verified_by: Option<String> = None;
+    let mut candidate_commit: Option<String> = None;
+    let mut candidate_tree: Option<String> = None;
     let mut idx = 1;
     while idx < args.len() {
         let flag = args[idx]
@@ -59,6 +61,8 @@ fn complete_verification(args: &[std::ffi::OsString]) -> Result<(), String> {
             "--source-lease" => source_lease = Some(val.to_owned()),
             "--verification-digest" => verification_digest = Some(val.to_owned()),
             "--verified-by" => verified_by = Some(val.to_owned()),
+            "--candidate-commit" => candidate_commit = Some(val.to_owned()),
+            "--candidate-tree" => candidate_tree = Some(val.to_owned()),
             _ => return Err("unsupported verification completion flag".into()),
         }
         idx += 2;
@@ -67,6 +71,8 @@ fn complete_verification(args: &[std::ffi::OsString]) -> Result<(), String> {
         source_lease.as_deref().ok_or("missing --source-lease")?,
         verification_digest.ok_or("missing --verification-digest")?,
         verified_by.ok_or("missing --verified-by")?,
+        candidate_commit.ok_or("missing --candidate-commit")?,
+        candidate_tree.ok_or("missing --candidate-tree")?,
     )?;
     let (_, assignment) = configured_assignment()?;
     let holder = assignment.coordinator_id()?;

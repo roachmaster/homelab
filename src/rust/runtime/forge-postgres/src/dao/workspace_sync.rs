@@ -51,17 +51,20 @@ impl PgWorkspaceStore {
     }
 
     /// Record an independently verified publication receipt derived from a
-    /// stopped, bundle-ready `workspace_verification_inputs` row (M88).
+    /// stopped, bundle-ready `workspace_verification_inputs` row and bound to
+    /// the verified `(candidate_commit, candidate_tree)` (M89).
     pub fn record_verified_publish_receipt(
         &self,
         source_lease: Uuid,
         verification_digest: &str,
         verified_by: &str,
+        candidate_commit: &str,
+        candidate_tree: &str,
     ) -> Result<Uuid, String> {
         let scope = &self.assignment.scope;
         execute_transaction(self.transactions.as_ref(), TransactionMode::Default, |tx| {
             tx.call_scalar::<Uuid>(
-                "SELECT forge_agent.record_verified_publish_receipt($1,$2,$3,$4,$5,$6)",
+                "SELECT forge_agent.record_verified_publish_receipt($1,$2,$3,$4,$5,$6,$7,$8)",
                 &[
                     &scope.owner,
                     &scope.project,
@@ -69,6 +72,8 @@ impl PgWorkspaceStore {
                     &source_lease,
                     &verification_digest,
                     &verified_by,
+                    &candidate_commit,
+                    &candidate_tree,
                 ],
             )?
             .ok_or_else(|| protocol("missing verified publish receipt id"))
@@ -262,12 +267,16 @@ impl RepairStore for PgWorkspaceStore {
         source_lease: Uuid,
         verification_digest: &str,
         verified_by: &str,
+        candidate_commit: &str,
+        candidate_tree: &str,
     ) -> Result<Uuid, String> {
         PgWorkspaceStore::record_verified_publish_receipt(
             self,
             source_lease,
             verification_digest,
             verified_by,
+            candidate_commit,
+            candidate_tree,
         )
     }
 
@@ -302,12 +311,16 @@ impl PublishStore for PgWorkspaceStore {
         source_lease: Uuid,
         verification_digest: &str,
         verified_by: &str,
+        candidate_commit: &str,
+        candidate_tree: &str,
     ) -> Result<Uuid, String> {
         PgWorkspaceStore::record_verified_publish_receipt(
             self,
             source_lease,
             verification_digest,
             verified_by,
+            candidate_commit,
+            candidate_tree,
         )
     }
 

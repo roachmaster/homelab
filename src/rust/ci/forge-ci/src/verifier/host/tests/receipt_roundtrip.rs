@@ -87,6 +87,14 @@ fn production_verifier_emitted_branch_receipt_round_trips_into_workspace_receipt
         completion.verified_by,
         "forge-ci-verifier:forge-sdlc-jenkins-v4"
     );
+    assert_eq!(
+        completion.candidate_commit,
+        emitted["candidate_commit"].as_str().unwrap()
+    );
+    assert_eq!(
+        completion.candidate_tree,
+        emitted["candidate_tree"].as_str().unwrap()
+    );
 
     // 4. Cross-agent assignment fails closed against the exact same verifier-written receipt.
     let mut agy_assignment = assignment;

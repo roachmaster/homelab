@@ -5,11 +5,9 @@
 //! verifier identity. Symlinks, oversized files, non-v4 receipts, non-canonical or
 //! cross-agent `branch_scope`, invalid `candidate_commit`/`candidate_tree`, stale-main
 //! receipts, incomplete phase evidence, unconfirmed cleanup, and non-passing runs fail closed.
-//!
-//! Note: binding `candidate_commit`/`candidate_tree` against `workspace_verification_inputs.checkout`
-//! in PostgreSQL requires an additive SQL migration beyond M0088 (M0088's 6-arg
-//! `forge_agent.record_verified_publish_receipt` neither accepts nor returns those fields and
-//! `forge_agent` has no direct `SELECT` privilege on `workspace_verification_inputs`).
+//! Extracted `(candidate_commit, candidate_tree)` are carried into PostgreSQL M0089's
+//! 8-argument `forge_agent.record_verified_publish_receipt`, which binds them against the
+//! stopped `bundle_ready` row in `forge_agent.workspace_verification_inputs`.
 
 use super::coordinator::revision;
 use super::{Assignment, BundleVerificationCompletion};
@@ -168,13 +166,17 @@ fn parse_verifier_receipt(
             "verification receipt expected_main does not match fenced main revision".into(),
         );
     }
-    for field in ["candidate_commit", "candidate_tree"] {
-        let Some(oid) = obj.get(field).and_then(Value::as_str) else {
-            return Err(format!("verification receipt missing {field}"));
-        };
-        if !revision(oid) {
-            return Err(format!("verification receipt has invalid {field}"));
-        }
+    let Some(candidate_commit) = obj.get("candidate_commit").and_then(Value::as_str) else {
+        return Err("verification receipt missing candidate_commit".into());
+    };
+    if !revision(candidate_commit) {
+        return Err("verification receipt has invalid candidate_commit".into());
+    }
+    let Some(candidate_tree) = obj.get("candidate_tree").and_then(Value::as_str) else {
+        return Err("verification receipt missing candidate_tree".into());
+    };
+    if !revision(candidate_tree) {
+        return Err("verification receipt has invalid candidate_tree".into());
     }
 
     let Some(status) = obj.get("status").and_then(Value::as_str) else {
@@ -220,6 +222,8 @@ fn parse_verifier_receipt(
         source_lease: request.source_lease,
         verification_digest,
         verified_by,
+        candidate_commit: candidate_commit.to_owned(),
+        candidate_tree: candidate_tree.to_owned(),
     };
     completion.validate()?;
     Ok(Some(completion))
@@ -376,6 +380,8 @@ mod tests {
             completion.verified_by,
             "forge-ci-verifier:forge-sdlc-jenkins-v4"
         );
+        assert_eq!(completion.candidate_commit, "3".repeat(40));
+        assert_eq!(completion.candidate_tree, "4".repeat(40));
     }
 
     #[test]
