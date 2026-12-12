@@ -625,7 +625,7 @@ fn steps() -> Steps<World> {
                     &spy,
                     &fs,
                     PathBuf::from("/tmp/forge-bdd-never-touched"),
-                    "https://github.com/roachmaster/homelab.git".into(),
+                    "git@github.com:roachmaster/homelab.git".into(),
                     agy_assignment(),
                 )
                 .map_err(|e| format!("{e:?}"))?;

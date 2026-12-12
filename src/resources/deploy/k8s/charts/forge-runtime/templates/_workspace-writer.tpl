@@ -91,7 +91,14 @@ volumes:
   - {name: workspace, persistentVolumeClaim: {claimName: {{ printf "forge-%s-proxy-smoke-workspace" $agent | quote }}}}
   - {name: distribution, persistentVolumeClaim: {claimName: {{ .distribution | quote }}, readOnly: true}}
   - {name: projected, configMap: {name: {{ printf "forge-%s-writer-grant" $agent | quote }}}}
-  - {name: git-writer, secret: {secretName: {{ printf "forge-%s-git-writer" $agent | quote }}, items: [{key: netrc, path: .netrc}], defaultMode: 0444}}
+  - name: git-writer
+    secret:
+      secretName: {{ printf "forge-%s-git-writer" $agent | quote }}
+      defaultMode: 0444
+      items:
+        - {key: id_ed25519, path: .ssh/id_ed25519, mode: 0400}
+        - {key: known_hosts, path: .ssh/known_hosts, mode: 0444}
+        - {key: config, path: .ssh/config, mode: 0444}
   - {name: grant, emptyDir: {sizeLimit: 2Mi}}
   - {name: tools, emptyDir: {sizeLimit: 64Mi}}
   - {name: tmp, emptyDir: {sizeLimit: 64Mi}}

@@ -531,11 +531,22 @@ fn cross_agent_and_upper_branch_publish_attempts_fail_locally_before_any_network
     let assignment = BareRemoteFixture::agy_assignment();
     let spy = CountingGitSpy::new();
     let fs = real_fs();
+    assert!(
+        WorkspaceCheckout::new(
+            &spy,
+            &fs,
+            PathBuf::from("/tmp/forge-cross-agent-never-touched"),
+            "https://github.com/roachmaster/homelab.git".into(),
+            assignment.clone(),
+        )
+        .is_err(),
+        "HTTPS remote must be rejected once writer path is pinned to SSH"
+    );
     let checkout = WorkspaceCheckout::new(
         &spy,
         &fs,
         PathBuf::from("/tmp/forge-cross-agent-never-touched"),
-        "https://github.com/roachmaster/homelab.git".into(),
+        "git@github.com:roachmaster/homelab.git".into(),
         assignment.clone(),
     )
     .unwrap();

@@ -85,7 +85,7 @@ impl<'a> WorkspaceCheckout<'a> {
             || remote.is_empty()
             || remote.contains(char::is_control)
             || (!Path::new(&remote).is_absolute()
-                && remote != "https://github.com/roachmaster/homelab.git")
+                && remote != "git@github.com:roachmaster/homelab.git")
         {
             return Err(bad("invalid workspace or project remote"));
         }

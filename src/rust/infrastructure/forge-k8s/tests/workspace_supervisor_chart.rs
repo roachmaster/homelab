@@ -165,12 +165,17 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
         .unwrap();
     let k8s_root = root.join("src/resources/deploy/k8s");
 
-    // 1. Writer template mounts per-agent forge-<agent>-git-writer read-only on /home/forge only.
+    // 1. Writer template mounts per-agent forge-<agent>-git-writer read-only on /home/forge only
+    //    with the three SSH deploy-key items (id_ed25519 0400, known_hosts 0444, config 0444) and no netrc.
     let writer_tpl =
         fs::read_to_string(k8s_root.join("charts/forge-runtime/templates/_workspace-writer.tpl"))
             .unwrap();
     assert!(writer_tpl.contains("forge-%s-git-writer"));
     assert!(writer_tpl.contains("name: git-writer, mountPath: /home/forge, readOnly: true"));
+    assert!(writer_tpl.contains("key: id_ed25519, path: .ssh/id_ed25519, mode: 0400"));
+    assert!(writer_tpl.contains("key: known_hosts, path: .ssh/known_hosts, mode: 0444"));
+    assert!(writer_tpl.contains("key: config, path: .ssh/config, mode: 0444"));
+    assert!(!writer_tpl.contains("netrc"));
     assert!(!writer_tpl.contains("forge-workspace-git-writer"));
     assert!(!writer_tpl.contains("forge-workspace-git-reader"));
 
@@ -217,6 +222,7 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
                 && !raw.contains("-git-writer")
                 && !raw.contains("forge-workspace-git-reader")
                 && !raw.contains(".netrc")
+                && !raw.contains("id_ed25519")
                 && !raw.contains("140.82.112.0"),
             "{rel} must not mount Git credentials or GitHub egress"
         );
@@ -250,6 +256,10 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
     assert!(
         !out.manifest_yaml.contains("forge-workspace-git-writer"),
         "rendered manifest must never reference a shared git-writer Secret"
+    );
+    assert!(
+        !out.manifest_yaml.contains("netrc"),
+        "rendered workspace supervisor manifest must not retain netrc references"
     );
     let docs: Vec<Value> = parse_rendered_documents(&out.manifest_yaml)
         .unwrap()
@@ -342,9 +352,20 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             vec![own_secret.clone()],
             "{name} writer template must reference strictly its own per-agent Secret"
         );
-        assert!(volumes
+        let git_writer_vol = volumes
             .iter()
-            .any(|v| v["name"] == "git-writer" && v["secret"]["secretName"] == own_secret));
+            .find(|v| v["name"] == "git-writer" && v["secret"]["secretName"] == own_secret)
+            .unwrap_or_else(|| panic!("{name} writer template missing git-writer secret volume"));
+        assert_eq!(git_writer_vol["secret"]["defaultMode"], 0o444);
+        assert_eq!(
+            git_writer_vol["secret"]["items"],
+            json!([
+                {"key": "id_ed25519", "path": ".ssh/id_ed25519", "mode": 0o400},
+                {"key": "known_hosts", "path": ".ssh/known_hosts", "mode": 0o444},
+                {"key": "config", "path": ".ssh/config", "mode": 0o444},
+            ]),
+            "{name} git-writer secret volume must mount the three SSH deploy-key items at exact modes"
+        );
         assert!(spec["containers"][0]["volumeMounts"]
             .as_array()
             .unwrap()
@@ -482,7 +503,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             "spec": {
                 "containers": [{
                     "name": "rogue",
-                    "env": [{"name": "NETRC", "valueFrom": {"secretKeyRef": {"name": victim_secret, "key": "netrc"}}}]
+                    "env": [{"name": "SSH_KEY", "valueFrom": {"secretKeyRef": {"name": victim_secret, "key": "id_ed25519"}}}]
                 }]
             }
         });
@@ -613,6 +634,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         assert!(!cov_out.manifest_yaml.contains("-git-writer"));
         assert!(!cov_out.manifest_yaml.contains("forge-workspace-git-reader"));
         assert!(!cov_out.manifest_yaml.contains(".netrc"));
+        assert!(!cov_out.manifest_yaml.contains("id_ed25519"));
         assert!(!cov_out.manifest_yaml.contains("140.82.112.0"));
     }
 
