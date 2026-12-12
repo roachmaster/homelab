@@ -188,6 +188,39 @@ spec:
                 - {name: {{ printf "workspace-%s" $agent }}, mountPath: /workspace/coverage, subPath: coverage}
             {{- end }}
           containers:
+            {{- range $agent := $agents }}
+            - name: {{ printf "reap-%s-tmp" $agent }}
+              image: {{ $image | quote }}
+              imagePullPolicy: Never
+              command: ["/usr/bin/node", "-e"]
+              args:
+                - |
+{{ $.Files.Get "files/reap-job-targets.cjs" | indent 18 }}
+                - /workspace/tmp
+                - {{ $grace | quote }}
+                - {{ $modeFlag | quote }}
+              env:
+                - {name: FORGE_ROLE, value: cargo-target-gc}
+                - {name: FORGE_AGENT, value: {{ $agent | quote }}}
+              resources:
+                requests: {cpu: 25m, memory: 32Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              {{- if eq $agent "muse" }}
+              securityContext:
+                runAsNonRoot: false
+                runAsUser: 0
+                runAsGroup: 0
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+                  add: [DAC_OVERRIDE, FOWNER]
+              {{- else }}
+              securityContext: *nonrootRestricted
+              {{- end }}
+              volumeMounts:
+                - {name: {{ printf "workspace-%s" $agent }}, mountPath: /workspace/tmp, subPath: tmp}
+            {{- end }}
             - name: complete
               image: {{ $image | quote }}
               imagePullPolicy: Never
