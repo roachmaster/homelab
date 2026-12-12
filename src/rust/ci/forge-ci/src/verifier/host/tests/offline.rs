@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 #[derive(Default)]
-struct ScriptedHostProcess {
+pub(super) struct ScriptedHostProcess {
     fail_phase_index: Option<usize>,
     dirty_tree: bool,
     tree_mismatch: bool,
@@ -229,12 +229,12 @@ impl IoClient for ScriptedHostProcess {
     }
 }
 
-struct TestSandbox {
+pub(super) struct TestSandbox {
     _guard: PathBuf,
-    root: PathBuf,
-    action: String,
-    env: MemoryHostEnv,
-    config: Config,
+    pub(super) root: PathBuf,
+    pub(super) action: String,
+    pub(super) env: MemoryHostEnv,
+    pub(super) config: Config,
 }
 
 impl Drop for TestSandbox {
@@ -244,6 +244,10 @@ impl Drop for TestSandbox {
 }
 
 fn setup_sandbox() -> TestSandbox {
+    setup_sandbox_for_scope("branch/feature-agy")
+}
+
+pub(super) fn setup_sandbox_for_scope(scope: &str) -> TestSandbox {
     let base = fs::canonicalize(std::env::temp_dir()).expect("canonicalize temp_dir");
     let raw_root = base.join(format!("fci-host-test-{}", Uuid::new_v4()));
     fs::create_dir_all(&raw_root).unwrap();
@@ -307,7 +311,6 @@ fn setup_sandbox() -> TestSandbox {
     fs::create_dir_all(&request_dir).unwrap();
     let bundle_bytes = b"fake-git-bundle-bytes";
     fs::write(request_dir.join("candidate.bundle"), bundle_bytes).unwrap();
-    let scope = "branch/feature-agy";
     let request_json = canonical(&json!({
         "version": 4,
         "action_id": action,

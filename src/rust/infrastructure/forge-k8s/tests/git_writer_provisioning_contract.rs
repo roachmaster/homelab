@@ -290,7 +290,71 @@ fn provision_git_writer_secrets_enforces_four_distinct_operator_credentials() {
         );
     }
 
-    // 7. Passes on four distinct 0600 operator-supplied credentials without leaking secrets.
+    // 7. Fails closed on quoted/unquoted duplicate pair (Codex residual: curl strips
+    //    double quotes around `"secret"` and sends the same Basic credentials as `secret`)
+    //    as well as any non-bare token (standalone quotes, backslashes, inline `#`, CRLF).
+    for (label, codex_pw, agy_netrc, secret_needle) in [
+        (
+            "quoted-unquoted-duplicate-pair",
+            "fixture_quoted_dup_66666666",
+            "machine github.com\n  login forge-agy-bot\n  password \"fixture_quoted_dup_66666666\"\n",
+            "fixture_quoted_dup_66666666",
+        ),
+        (
+            "standalone-quoted-password",
+            "fixture_codex_bare_11111111",
+            "machine github.com\n  login forge-agy-bot\n  password \"fixture_unique_quoted_22222222\"\n",
+            "fixture_unique_quoted_22222222",
+        ),
+        (
+            "backslash-in-password",
+            "fixture_codex_bare_11111111",
+            "machine github.com\n  login forge-agy-bot\n  password fixture_back\\slash_33333333\n",
+            "fixture_back",
+        ),
+        (
+            "inline-hash-comment",
+            "fixture_codex_bare_11111111",
+            "machine github.com login forge-agy-bot password fixture_inline_hash_44444444 #comment\n",
+            "fixture_inline_hash_44444444",
+        ),
+        (
+            "crlf-duplicate-pair",
+            "fixture_crlf_dup_55555555",
+            "machine github.com\r\nlogin forge-agy-bot\r\npassword fixture_crlf_dup_55555555\r\n",
+            "fixture_crlf_dup_55555555",
+        ),
+    ] {
+        let dir = TempDir::new(label);
+        dir.write_netrc(
+            "codex",
+            &format!("machine github.com\nlogin forge-codex-bot\npassword {codex_pw}\n"),
+            0o600,
+        );
+        dir.write_netrc(
+            "grok",
+            "machine github.com\nlogin forge-grok-bot\npassword fixture_grok_tok_44444444\n",
+            0o600,
+        );
+        dir.write_netrc("agy", agy_netrc, 0o600);
+        dir.write_netrc(
+            "muse",
+            "machine github.com\nlogin forge-muse-bot\npassword fixture_muse_tok_55555555\n",
+            0o600,
+        );
+        let (code, stdout, stderr) = run_dry_run(&script, &dir.0);
+        assert_ne!(code, 0, "{label} must fail closed");
+        assert!(
+            stderr.contains("must use unambiguous bare tokens"),
+            "{label} unexpected stderr: {stderr}"
+        );
+        assert!(
+            !stdout.contains(secret_needle) && !stderr.contains(secret_needle),
+            "{label} must never leak credential tokens"
+        );
+    }
+
+    // 8. Passes on four distinct 0600 operator-supplied credentials without leaking secrets.
     let valid = TempDir::new("valid");
     let tokens = [
         ("codex", "fixture_tok_codex_aaaa1111"),

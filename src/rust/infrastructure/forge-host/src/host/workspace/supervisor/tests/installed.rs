@@ -445,27 +445,65 @@ fn installed_workspace_control_and_supervisor_complete_publish_handoff_on_verifi
     trigger_turn(true);
     assert_eq!(db.orders().len(), 1);
 
-    // 3. Verifier writes passing v4 receipt into mounted results_dir -> next coordinator
-    //    turn automatically runs WorkspacePublishHandoffTask and admits the Publish order.
-    let verifier_receipt = serde_json::to_vec(&json!({
+    // 3. A receipt carrying a raw Git branch name (`feature/grok`) is rejected by the
+    //    canonical scope check with zero Publish orders admitted. Then a genuine v4
+    //    verifier-contract receipt (`branch/<canonical-slug>`, full native phase evidence)
+    //    written into mounted results_dir automatically drives WorkspacePublishHandoffTask
+    //    and admits the Publish order on the next coordinator turn.
+    use forge_ci_common::native_policy::{
+        native_coverage, native_gate_contract, native_phases_for_scope, native_stage_evidence,
+        NATIVE_PROFILE,
+    };
+    use forge_work::worker::agent_branch::branch_scope_for_branch;
+
+    let canonical_scope = branch_scope_for_branch(&assignment.branch).unwrap();
+    assert!(canonical_scope.starts_with("branch/feature-grok-"));
+    let phases = native_phases_for_scope(&canonical_scope).unwrap();
+    let checks: Vec<Value> = phases
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
+        .collect();
+    let evidence = native_stage_evidence(&canonical_scope, &json!(checks), None).unwrap();
+    let mut verifier_receipt_val = json!({
         "version": 4,
         "action_id": prep_lease.to_string(),
-        "branch_scope": "feature/grok",
+        "workflow_id": JOB,
+        "candidate_commit": candidate,
+        "candidate_tree": tree,
         "expected_main": main,
-        "verification_profile": "forge-sdlc-jenkins-v4",
+        "gate_manifest_sha256": native_gate_contract(&canonical_scope).unwrap(),
+        "verification_profile": NATIVE_PROFILE,
+        "correlation_id": POD,
+        "branch_scope": canonical_scope,
+        "request_sha256": "1".repeat(64),
+        "checks": checks,
+        "stages": [{"name": "cleanup", "status": "passed"}],
         "status": "passed",
         "failure": null,
         "cleanup_confirmed": true,
-        "request_sha256": "1".repeat(64),
         "log_sha256": "2".repeat(64),
-    }))
-    .unwrap();
-    let expected_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
+        "elapsed_ms": 1,
+        "coverage": native_coverage(&canonical_scope).unwrap(),
+    });
+    for (k, v) in evidence.as_object().unwrap() {
+        verifier_receipt_val[k] = v.clone();
+    }
+
+    let mut raw_branch_receipt = verifier_receipt_val.clone();
+    raw_branch_receipt["branch_scope"] = json!("feature/grok");
+    let receipt_path = results_dir.join(format!("{prep_lease}.json"));
     std::fs::write(
-        results_dir.join(format!("{prep_lease}.json")),
-        &verifier_receipt,
+        &receipt_path,
+        serde_json::to_vec(&raw_branch_receipt).unwrap(),
     )
     .unwrap();
+    trigger_turn(false);
+    assert_eq!(db.orders().len(), 1);
+
+    let verifier_receipt = serde_json::to_vec(&verifier_receipt_val).unwrap();
+    let expected_digest = format!("{:x}", Sha256::digest(&verifier_receipt));
+    std::fs::write(&receipt_path, &verifier_receipt).unwrap();
     trigger_turn(true);
     assert_eq!(db.orders().len(), 2);
 
