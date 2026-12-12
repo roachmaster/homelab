@@ -167,12 +167,13 @@ impl DeliveryFixture {
         .unwrap();
         let commands = Commands::default();
         let ci = MemoryCiVerifier::new();
-        let port = TrustedDeliveryPort::new(
+        let mut port = TrustedDeliveryPort::new(
             config,
             Box::new(ci.clone()),
             Box::new(commands.clone()),
             None,
         );
+        port.set_main_defect_check(|_, _| Ok(false));
         Self {
             root,
             port,

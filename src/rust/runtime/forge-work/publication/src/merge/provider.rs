@@ -22,6 +22,7 @@ pub struct GitHubExactTreeMergeProvider {
     pub git: GitRepositoryProvider,
     pub candidates: ReviewedCandidateProvider,
     pub hosted: Box<dyn HostedChecksPort>,
+    pub require_clear_main: Option<Box<dyn Fn(&Value) -> Result<(), PublicationError> + Send>>,
     pub now: Box<dyn Fn() -> String + Send>,
 }
 
@@ -168,6 +169,9 @@ impl GitHubExactTreeMergeProvider {
 
 impl MergeProviderPort for GitHubExactTreeMergeProvider {
     fn prepare(&mut self, job: &Value) -> Result<Value, ProviderError> {
+        if let Some(check) = &self.require_clear_main {
+            check(job)?;
+        }
         // Read and freeze the exact approved source; no remote
         // mutation.
         self.pr(job)?;
@@ -355,6 +359,9 @@ impl MergeProviderPort for GitHubExactTreeMergeProvider {
             intent["merge_commit"].as_str().unwrap_or_default(),
             |method, path, payload| {
                 require_lease()?;
+                if let Some(check) = &self.require_clear_main {
+                    check(job)?;
+                }
                 self.client.api(method, path, payload)
             },
         )?;

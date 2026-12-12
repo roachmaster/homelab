@@ -240,6 +240,7 @@ impl Fixture {
             git: git(),
             candidates,
             hosted: Box::new(Checks(hosted.clone())),
+            require_clear_main: None,
             now: Box::new(|| DATE.to_string()),
         };
         Self {
@@ -615,4 +616,24 @@ fn absent_planned_commit_after_main_advances_is_an_observed_non_merge() {
     f.object(intent["merge_commit"].as_str().unwrap(), Value::Null);
     assert!(!f.provider.reconcile(&f.job, &intent).unwrap());
     f.complete();
+}
+
+#[test]
+fn order_three_quarantine_holds_native_main_before_ref_update() {
+    let mut fixture = Fixture::new();
+    let intent = fixture.prepare();
+    fixture.before_write(BASE);
+    fixture.merge_commit_response(&intent, json!([{"sha":BASE},{"sha":HEAD}]));
+    fixture.provider.require_clear_main = Some(Box::new(|job| {
+        assert_eq!(job["project_alias"], "homelab");
+        Err(PublicationError::new("main_quarantined"))
+    }));
+    check(
+        fixture
+            .provider
+            .apply(&fixture.job, &intent, &allow)
+            .unwrap_err(),
+        "main_quarantined",
+    );
+    fixture.complete();
 }

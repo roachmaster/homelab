@@ -226,8 +226,14 @@ impl MergeWorker {
         })();
         if let Err(error) = outcome {
             // A failed read or checkpoint cannot establish whether a prior write landed.
-            let can_recover = job["observation_only"].as_bool() != Some(true)
-                || error_code(&error, "") == "merge_main_requires_reverification";
+            let code = error_code(&error, "");
+            let quarantine_hold = matches!(
+                code.as_str(),
+                "main_quarantined" | "main_quarantine_unavailable"
+            );
+            let can_recover = !quarantine_hold
+                && (job["observation_only"].as_bool() != Some(true)
+                    || code == "merge_main_requires_reverification");
             if can_recover && !lost.load(Ordering::SeqCst) {
                 self.recover_failure(job, intent.as_ref(), mutable, &error, require_lease);
             }

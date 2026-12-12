@@ -46,6 +46,8 @@ pub(super) fn parse_json(raw: &[u8]) -> DeliveryResult<Value> {
         .map_err(|_| DeliveryError::value("Invalid JSON observation".to_string()))
 }
 
+type MainDefectCheck = dyn Fn(&str, Option<&str>) -> DeliveryResult<bool> + Send + Sync;
+
 /// The trusted port: owns Git, the `forge-ci-service` verification port, and
 /// the (optional) content identity provider. Models never receive these
 /// credentials.
@@ -65,6 +67,7 @@ pub struct TrustedDeliveryPort {
             + Sync,
     >,
     spool_group: fn(&str) -> Option<u32>,
+    main_defect_check: Option<Box<MainDefectCheck>>,
     pass_files: Box<
         dyn IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError> + Send + Sync,
     >,
@@ -119,8 +122,16 @@ impl TrustedDeliveryPort {
             env,
             owner: effective_uid(),
             spool_group: group_id,
+            main_defect_check: None,
             pass_files: Box::new(ProtectedPassProofFiles),
         }
+    }
+
+    pub fn set_main_defect_check(
+        &mut self,
+        check: impl Fn(&str, Option<&str>) -> DeliveryResult<bool> + Send + Sync + 'static,
+    ) {
+        self.main_defect_check = Some(Box::new(check));
     }
 
     pub(crate) fn read_stage_proof(&self, read: PassProofRead) -> Result<Vec<u8>, WorkError> {

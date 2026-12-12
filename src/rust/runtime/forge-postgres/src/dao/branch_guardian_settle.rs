@@ -42,6 +42,7 @@ impl PgGuardianStore {
         let tier = tier.ok_or(GuardianError::Contract)?;
         let tier_str = tier.as_str();
 
+        let mut precheck_receipt = None;
         let (stage_name, status_name, next_overview) = match decision {
             Decision::Echo => {
                 Self::clear_active_turn_tx(tx, owner_id, project_alias, tier_str, turn.id)?;
@@ -102,20 +103,31 @@ impl PgGuardianStore {
                 )
             }
             Decision::Quarantined { restored, failure } => {
+                let precheck_notice = notifications
+                    .iter()
+                    .find(|notice| notice.stream == "FORGE_DEFECTS");
                 let is_precheck = tier_str == "main"
+                    && precheck_notice.is_some()
                     && turn.open_defect.as_ref().is_some_and(|d| {
                         d.required_order.rank() > VerificationOrder::MainEmbeddedE2e.rank()
                     });
                 if is_precheck {
                     Self::clear_active_turn_tx(tx, owner_id, project_alias, tier_str, turn.id)?;
                     if let Some(open) = &turn.open_defect {
-                        PgDefectDlqStore::record_precheck_failure_in_tx(
-                            tx,
-                            owner_id,
-                            open.defect_id,
-                            None,
+                        let payload: Value = serde_json::from_slice(
+                            &precheck_notice.ok_or(GuardianError::Contract)?.payload,
                         )
-                        .map_err(|_| GuardianError::Port)?;
+                        .map_err(|_| GuardianError::Contract)?;
+                        precheck_receipt = Some(
+                            PgDefectDlqStore::record_precheck_failure_in_tx(
+                                tx,
+                                owner_id,
+                                open.defect_id,
+                                payload["candidate_tree_sha"].as_str(),
+                            )
+                            .map_err(|_| GuardianError::Port)?
+                            .1,
+                        );
                     }
                 } else {
                     Self::advance_anchor_tx(
@@ -281,12 +293,27 @@ impl PgGuardianStore {
         .map_err(|_| GuardianError::Port)?;
 
         for notice in notifications {
-            let payload: Value =
+            let mut payload: Value =
                 serde_json::from_slice(&notice.payload).map_err(|_| GuardianError::Contract)?;
             if !payload.is_object() {
                 return Err(GuardianError::Contract);
             }
             let stream = notice.stream;
+            let mut subject = notice.subject.as_str();
+            if let Some(receipt) = precheck_receipt
+                .as_ref()
+                .filter(|_| stream == "FORGE_DEFECTS")
+            {
+                subject = &receipt
+                    .notification
+                    .as_ref()
+                    .ok_or(GuardianError::Contract)?
+                    .subject;
+                payload["repair_attempts"] = json!(receipt.repair_attempts);
+                payload["attempt_remaining"] =
+                    json!(receipt.max_attempts.saturating_sub(receipt.repair_attempts));
+                payload["status"] = json!(receipt.status.as_str());
+            }
             tx.execute_count(
                 "INSERT INTO forge_kernel.outbox ( \
                      owner_id, correlation_id, sub_event_id, stream_name, subject, payload \
@@ -296,7 +323,7 @@ impl PgGuardianStore {
                     &turn.id,
                     &sub_event_id,
                     &stream,
-                    &notice.subject,
+                    &subject,
                     &payload,
                 ],
             )

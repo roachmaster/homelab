@@ -15,7 +15,7 @@ for dir in /opt/homelab-forge /opt/homelab-forge/releases "$release" "$release/b
     [[ ! -L $dir && -d $dir && $(stat -c %u "$dir") == 0 ]] || die "Untrusted release directory $dir"
     (( (8#$(stat -c %a "$dir") & 022) == 0 )) || die "Writable release directory $dir"
 done
-for binary in forge-runner forge-coding-worker forge-publication-worker forge-portal-release-actor \
+for binary in forge-runner forge-coding-worker forge-portal-release-actor \
               forge-external-delivery forge-report-progress forge-build-info forge-attempt-checks; do
     file="$release/bin/$binary"
     [[ ! -L $file && -f $file && -x $file && $(stat -c '%u:%g:%h' "$file") == 0:0:1 ]] ||
@@ -75,7 +75,7 @@ ensure_disjoint_token "$secrets/github-ingress.token" "$secrets/token" "$secrets
 ensure_disjoint_token "$secrets/github-ingress.hmac" "$secrets/github-ingress.token" "$secrets/github-observer.hmac"
 ensure_disjoint_token "$secrets/release-publish.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac"
 ensure_disjoint_token "$secrets/service-stager.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/release-publish.token"
-ensure_disjoint_token "$secrets/mac-node-artifact-fetch.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/release-publish.token" "$secrets/service-stager.token"
+ensure_disjoint_token "$secrets/coding-worker.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-ingress.token" "$secrets/release-publish.token" "$secrets/service-stager.token" "$secrets/branch-guardian.token"
 
 # Provision Kubernetes Secrets from this sole host owner:
 # 1. Paired observer credentials (`Secret/forge-github-observer-credentials` in `cicd`)
@@ -121,7 +121,14 @@ dropin_dir="/etc/systemd/system/$unit.d"
 if [[ -d "$dropin_dir" ]] && [[ -n "$(ls -A "$dropin_dir")" ]]; then
     mv "$dropin_dir" "/etc/systemd/system/$unit.d.legacy-$(date -u +%Y%m%dT%H%M%SZ)"
 fi
+# Install the native queue unit from the selected release. The coordinated
+# rollout still owns restarts of any already running workers.
+publication_unit=forge-publication-worker.service
+install -m 0644 -o root -g root "$directory/$publication_unit" "/etc/systemd/system/$publication_unit"
 systemctl daemon-reload
+if [[ -f /etc/homelab-forge/coding-worker/publication.json ]]; then
+    systemctl enable --now "$publication_unit"
+fi
 start=$(systemctl show -p ExecStart --value "$unit")
 [[ $start == "{ path=$selected/bin/forge-runner ;"* ]] || die 'A service override selects a different runner.'
 systemctl enable --now "$unit"

@@ -319,7 +319,7 @@ fn run_passing_repair_and_full_promotion(w: &mut Slice6World) -> Result<(), Stri
     };
     let promoted_main = Revision {
         oid: sha40('e'),
-        tree: sha40('5'),
+        tree: good_feature.tree.clone(),
     };
 
     // Author re-claims after precheck re-opened the defect and pushes a passing Order-3 fix.
@@ -588,13 +588,15 @@ fn branch_guardian_slice6_lifecycle() {
             |w, _| {
                 let defect_id = Uuid::from_u128(701);
                 let store = MemoryDlqStore::new("mission-control", 1_796_950_000_000);
-                store.insert(seed_rc_defect_record(
+                let mut defect = seed_rc_defect_record(
                     defect_id,
                     Uuid::from_u128(700),
                     sha40('b'),
                     "agy",
                     2,
-                ));
+                );
+                defect.repair_attempts = 1;
+                store.insert(defect);
                 w.defect_id = Some(defect_id);
                 w.store = Some(store);
                 Ok(())
@@ -617,7 +619,7 @@ fn branch_guardian_slice6_lifecycle() {
                     "refs/heads/feature/agy",
                     "rc-smoke",
                     &sha64('f'),
-                    2,
+                    1,
                 )
                 .map_err(|e| e.to_string())?;
                 let DefectConsumeOutcome::Claimed { task, .. } = agy

@@ -57,6 +57,103 @@ fn main() {
     .unwrap_or_else(|error| fail(&error))
     .map(Arc::new);
 
+    let release_publish_token = load_release_publish_token(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let github_observer_creds = load_github_observer_credentials(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let github_obs_tok = github_observer_creds
+        .as_ref()
+        .map(|(obs_tok, _)| obs_tok.clone());
+    let github_ingress_creds = load_github_ingress_credentials(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let github_ing_tok = github_ingress_creds
+        .as_ref()
+        .map(|(ing_tok, _)| ing_tok.clone());
+    let service_stager_token = load_service_stager_token(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let coding_worker_token = load_coding_worker_token(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
+            service_stager_token.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let branch_guardian_token = load_branch_guardian_token(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
+            service_stager_token.as_deref(),
+            Some(coding_worker_token.as_str()),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
+    let artifact_fetch_tokens = load_artifact_fetch_role_tokens(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
+            service_stager_token.as_deref(),
+            Some(coding_worker_token.as_str()),
+            branch_guardian_token.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
     // Work + Drive packet services (config load) + workflow thread start.
     let mut work_service = None;
     let mut drive_packet_service: Option<Arc<dyn DrivePacketDispatchPort>> = None;
@@ -111,88 +208,7 @@ fn main() {
         None => None,
     };
 
-    let stop = Arc::new(AtomicBool::new(false));
-    {
-        let stop = Arc::clone(&stop);
-        if ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst)).is_err() {
-            fail("failed to install the stop handler");
-        }
-    }
-
-    // Acquire the listener before any background claimant can start.
-    let listener = match TcpListener::bind(("127.0.0.1", port)) {
-        Ok(listener) => listener,
-        Err(error) => fail(&format!("unable to bind 127.0.0.1:{port}: {error}")),
-    };
-
-    // Background services: start the workflow coordinator thread, then report ready.
     let workspace = runner_pg_config("mission-control").unwrap_or_else(|e| fail(&e));
-    let release_publish_token = load_release_publish_token(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
-    let github_observer_creds = load_github_observer_credentials(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-            release_publish_token.as_deref(),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
-    let github_obs_tok = github_observer_creds
-        .as_ref()
-        .map(|(obs_tok, _)| obs_tok.clone());
-    let github_ingress_creds = load_github_ingress_credentials(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-            release_publish_token.as_deref(),
-            github_obs_tok.as_deref(),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
-    let github_ing_tok = github_ingress_creds
-        .as_ref()
-        .map(|(ing_tok, _)| ing_tok.clone());
-    let service_stager_token = load_service_stager_token(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-            release_publish_token.as_deref(),
-            github_obs_tok.as_deref(),
-            github_ing_tok.as_deref(),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
-    let artifact_fetch_tokens = load_artifact_fetch_role_tokens(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-            release_publish_token.as_deref(),
-            github_obs_tok.as_deref(),
-            github_ing_tok.as_deref(),
-            service_stager_token.as_deref(),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
     let mut github_callers = Vec::new();
     if let Some(obs) = github_observer_creds {
         github_callers.push(obs);
@@ -215,35 +231,6 @@ fn main() {
             .unwrap_or_else(|error| fail(&error)),
         )
     };
-    let coding_worker_token = load_coding_worker_token(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-            release_publish_token.as_deref(),
-            github_obs_tok.as_deref(),
-            github_ing_tok.as_deref(),
-            service_stager_token.as_deref(),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
-    let branch_guardian_token = load_branch_guardian_token(
-        &environ,
-        &[
-            Some(token.as_str()),
-            task_submit_token.as_deref().map(String::as_str),
-            control_token.as_deref().map(String::as_str),
-            drive_packet_token.as_deref().map(String::as_str),
-            release_publish_token.as_deref(),
-            github_obs_tok.as_deref(),
-            github_ing_tok.as_deref(),
-            service_stager_token.as_deref(),
-            coding_worker_token.as_deref(),
-        ],
-    )
-    .unwrap_or_else(|error| fail(&error));
     let service_stager = service_stager_token
         .map(|credential| ServiceStagerIngress::for_postgres(workspace.clone(), credential));
     let global_release_root = environ
@@ -266,8 +253,10 @@ fn main() {
             .unwrap_or_else(|error| fail(&error)),
         )
     };
-    let defect_dlq = coding_worker_token
-        .map(|credential| DefectDlqIngress::for_postgres(workspace.clone(), credential));
+    let defect_dlq = Some(DefectDlqIngress::for_postgres(
+        workspace.clone(),
+        coding_worker_token,
+    ));
     let rc_smoke = branch_guardian_token.map(|credential| {
         let chart_dir = environ
             .get("FORGE_RC_SMOKE_CHART_DIR")
@@ -287,6 +276,20 @@ fn main() {
     });
     let release_publisher = release_publish_token
         .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = Arc::clone(&stop);
+        if ctrlc::set_handler(move || stop.store(true, Ordering::SeqCst)).is_err() {
+            fail("failed to install the stop handler");
+        }
+    }
+
+    // Acquire the listener before any background claimant can start.
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(listener) => listener,
+        Err(error) => fail(&format!("unable to bind 127.0.0.1:{port}: {error}")),
+    };
+
     let ready = Arc::new(AtomicBool::new(true));
     let mut background: Vec<std::thread::JoinHandle<()>> = Vec::new();
     if !api_only {

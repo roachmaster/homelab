@@ -19,6 +19,7 @@ use uuid::Uuid;
 pub struct DefectRepairTask {
     pub defect_id: Uuid,
     pub lease_token: Uuid,
+    pub lease_expires_at_unix_ms: i64,
     pub project_alias: String,
     pub target_branch: String,
     pub source_branch: String,

@@ -1,5 +1,5 @@
 [Unit]
-Description=Forge approved implementation verification and PR publisher
+Description=Forge native review, publication and Main merge worker
 Requires=postgresql@16-main.service
 After=postgresql@16-main.service network-online.target
 Wants=network-online.target
@@ -7,7 +7,7 @@ Wants=network-online.target
 [Service]
 User=lrocha
 Group=lrocha
-ExecStart=/opt/homelab-forge/event-current/bin/forge-publication-worker
+ExecStart=/opt/homelab-forge/event-current/bin/forge-external-delivery --publication-config ${FORGE_PUBLICATION_CONFIG}
 Environment=FORGE_PUBLICATION_CONFIG=/etc/homelab-forge/coding-worker/publication.json
 Restart=on-failure
 RestartSec=5
@@ -18,7 +18,7 @@ UMask=0077
 ProtectSystem=strict
 ProtectHome=read-only
 ProtectControlGroups=true
-ReadWritePaths=/mnt/data/homelab-coding-worker
+ReadWritePaths=/mnt/data/homelab-coding-worker /mnt/data/homelab-coding-workspaces
 # Trusted merge completion imports verified objects and advances only its private
 # refs/forge/verified-main source pointer. Extend this narrow Git-admin grant for
 # each configured autonomous project; canonical source/worktrees stay read-only.

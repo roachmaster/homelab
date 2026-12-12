@@ -201,7 +201,9 @@ fn worker(
     };
     let config = fixture.port.config.clone();
     let ci = Box::new(fixture.ci.clone());
-    let delivery = TrustedDeliveryPort::new(config, ci, Box::new(fixture.commands.clone()), None);
+    let mut delivery =
+        TrustedDeliveryPort::new(config, ci, Box::new(fixture.commands.clone()), None);
+    delivery.set_main_defect_check(|_, _| Ok(false));
     (
         ExternalDeliveryWorker {
             dao: Rc::new(RefCell::new(Box::new(store))),
@@ -512,6 +514,42 @@ fn inconclusive_ancestry_keeps_the_merge_pending_without_releasing_or_writing() 
         assert_eq!(state.checkpoints[0]["status"], "pending");
         fixture.assert_finished();
     }
+}
+
+#[test]
+fn open_order_three_defect_holds_external_main_merge_before_any_push() {
+    let fixture = DeliveryFixture::new();
+    fixture.main(BASE);
+    let mut request = scoped_request(valid_merge());
+    request["verification"]["branch_scope"] =
+        json!(crate::worker::agent_branch::branch_scope_for_branch(BRANCH).unwrap());
+    let (mut worker, state) = worker(
+        &fixture,
+        "merge",
+        request,
+        State {
+            valid_owner: true,
+            ..State::default()
+        },
+    );
+    worker.delivery.set_main_defect_check(|project, branch| {
+        assert_eq!(project, "homelab");
+        assert_eq!(branch, Some("refs/heads/feature/codex"));
+        Ok(true)
+    });
+
+    assert!(worker.run_once().unwrap());
+    let state = state.borrow();
+    assert_eq!(state.checkpoints[0]["status"], "pending");
+    assert!(state.checkpoints[0]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("Order-3"));
+    assert_eq!(
+        state.effects,
+        [BranchEffect::Acquire, BranchEffect::CheckOwner]
+    );
+    fixture.assert_finished();
 }
 
 #[test]

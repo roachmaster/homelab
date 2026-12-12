@@ -374,6 +374,15 @@ fn branch_guardian_main_quarantine_precheck_escalates_spent_budget_to_unclaimed_
 
 #[test]
 fn branch_guardian_main_quarantine_precheck_pass_proceeds_to_stage_verify_and_promote() {
+    verify_main_quarantine_precheck_binding(false);
+}
+
+#[test]
+fn branch_guardian_refuses_a_staged_tree_without_its_own_precheck() {
+    verify_main_quarantine_precheck_binding(true);
+}
+
+fn verify_main_quarantine_precheck_binding(change_tree: bool) {
     use std::cell::RefCell;
 
     let defect_id = uuid::Uuid::from_u128(65);
@@ -387,7 +396,7 @@ fn branch_guardian_main_quarantine_precheck_pass_proceeds_to_stage_verify_and_pr
     };
     let staged_main = Revision {
         oid: "c".repeat(40),
-        tree: "3".repeat(40),
+        tree: if change_tree { "3" } else { "2" }.repeat(40),
     };
     let event = BranchPublished {
         repository: "forge/homelab".into(),
@@ -411,6 +420,13 @@ fn branch_guardian_main_quarantine_precheck_pass_proceeds_to_stage_verify_and_pr
             repro_target: "rc-smoke".into(),
         }),
     };
+    let expected_decision = if change_tree {
+        Decision::Refused {
+            reason: RefusalReason::ReceiptMismatch,
+        }
+    } else {
+        Decision::Promoted(staged_main.clone())
+    };
     let effects = RefCell::new(Vec::new());
     let store = Double::new(|request| match request {
         StoreRequest::Claim { .. } => {
@@ -424,9 +440,13 @@ fn branch_guardian_main_quarantine_precheck_pass_proceeds_to_stage_verify_and_pr
             ..
         } => {
             assert_eq!(settled_turn.open_defect, turn.open_defect);
-            assert_eq!(decision, Decision::Promoted(staged_main.clone()));
-            assert_eq!(notifications.len(), 1);
-            assert_eq!(notifications[0].stream, "FORGE_WORKSPACES");
+            assert_eq!(decision, expected_decision);
+            if change_tree {
+                assert!(notifications.is_empty());
+            } else {
+                assert_eq!(notifications.len(), 1);
+                assert_eq!(notifications[0].stream, "FORGE_WORKSPACES");
+            }
             effects.borrow_mut().push("settle");
             Ok(StoreResponse::Settled)
         }
@@ -485,7 +505,14 @@ fn branch_guardian_main_quarantine_precheck_pass_proceeds_to_stage_verify_and_pr
         &store,
     );
     let decision = guardian.evaluate(event).unwrap();
-    assert_eq!(decision, Decision::Promoted(staged_main));
+    assert_eq!(decision, expected_decision);
+    if change_tree {
+        assert_eq!(
+            *effects.borrow(),
+            ["claim", "inspect", "precheck-order3", "stage", "settle"]
+        );
+        return;
+    }
     assert_eq!(
         *effects.borrow(),
         [
@@ -579,7 +606,7 @@ fn defect_consumer_claims_on_agent_branch_and_escalates_spent_budget_to_unclaime
         assigned_agent: None,
         lease_token: None,
         lease_expires_at_unix_ms: None,
-        repair_attempts: 0,
+        repair_attempts: 1,
         max_attempts: 2,
         no_progress_streak: 0,
         last_attempt_tree_sha: None,
@@ -596,7 +623,7 @@ fn defect_consumer_claims_on_agent_branch_and_escalates_spent_budget_to_unclaime
         "refs/heads/feature/agy",
         "rc-smoke",
         &"f".repeat(64),
-        2,
+        1,
     )
     .unwrap();
 
