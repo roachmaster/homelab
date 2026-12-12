@@ -14,6 +14,8 @@ use forge_clients::process::{
     StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
 };
 use forge_core::io_client::IoClient;
+use std::io::{self, Write};
+use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -62,16 +64,28 @@ pub fn pg16_available_with(
     !disabled && !is_root && has_initdb
 }
 
-/// The Python module's PG16_AVAILABLE gate (fail-closed when required).
+/// Report an optional skip to stderr, or panic if the fixture is required.
+#[track_caller]
 pub fn pg16_available() -> bool {
     let required = std::env::var("FORGE_REQUIRE_DISPOSABLE_POSTGRES").ok();
     let disabled = std::env::var("FORGE_DISABLE_DISPOSABLE_POSTGRES").ok();
-    pg16_available_with(
+    let available = pg16_available_with(
         Path::new(POSTGRES_BIN),
         required.as_deref(),
         disabled.as_deref(),
         nix::unistd::geteuid().as_raw() == 0,
-    )
+    );
+    if !available {
+        let thread = std::thread::current();
+        // Write directly to stderr so libtest shows optional skips even on success.
+        let notice = format!(
+            "\nSKIP {} ({}): disposable PostgreSQL 16 is unavailable\n",
+            thread.name().unwrap_or("PostgreSQL fixture"),
+            Location::caller(),
+        );
+        let _ = io::stderr().lock().write_all(notice.as_bytes());
+    }
+    available
 }
 
 fn outside_repo_tempdir() -> Result<PathBuf, String> {

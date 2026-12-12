@@ -51,7 +51,7 @@ selected_rows = if [ -n "$$SET" ]; then \
 	elif [ -n "$$FEATURES" ]; then $(forge_repo) workspace-features "$$FORGE_RUST_ROOT" "$$FEATURES"; \
 	else $(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"; fi
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate reap-targets reap-targets-dry-run lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate reap-targets reap-targets-dry-run lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps check-feature-matrix ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -201,8 +201,21 @@ reap-targets:
 reap-targets-dry-run:
 	@$(forge_repo) reap-cargo-targets --scan-root "$$FORGE_RUST_ROOT" --canonical-target "$$CARGO_TARGET_DIR" --max-bytes "$$CARGO_TARGET_MAX_BYTES" --low-water-bytes "$$CARGO_TARGET_LOW_WATER_BYTES" --dry-run
 # The installed native verifier invokes check-deps directly on protected runs.
-check-deps: check-workspaces check-cargo-locks
+check-deps: check-workspaces check-cargo-locks check-feature-matrix
 	@$(forge_repo) check-deps "$$FORGE_RUST_ROOT"
+check-feature-matrix:
+	@set -eu; \
+	for package in forge-work forge-postgres forge-host forge-k8s; do \
+		manifest=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" "$$package"); \
+		metadata=$$(cargo metadata --manifest-path "$$manifest" --offline --locked --no-deps --format-version 1); \
+		features=$$(printf '%s' "$$metadata" | node -e 'const {packages} = JSON.parse(require("node:fs").readFileSync(0, "utf8")); console.log(Object.keys(packages.find(pkg => pkg.name === process.argv[1]).features).sort().join(" "));' "$$package"); \
+		printf '%s\n' "Checking $$package with no default features"; \
+		cargo check --manifest-path "$$manifest" --offline --locked -p "$$package" --no-default-features; \
+		for feature in $$features; do \
+			printf '%s\n' "Checking $$package with only $$feature"; \
+			cargo check --manifest-path "$$manifest" --offline --locked -p "$$package" --no-default-features --features "$$feature"; \
+		done; \
+	done
 check-file-lines:
 	@$(forge_repo) rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
 check-process-exec:
