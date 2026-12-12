@@ -81,7 +81,7 @@ ensure_disjoint_token "$secrets/mac-node-artifact-fetch.token" "$secrets/token" 
 # 1. Paired observer credentials (`Secret/forge-github-observer-credentials` in `cicd`)
 #    matching `/etc/homelab-forge/agent-runner/github-observer.{token,hmac}` loaded by forge-runner.
 # 2. Four distinct per-agent GitHub writer Secrets (`Secret/forge-<agent>-git-writer` in `cicd`)
-#    from operator-supplied `.netrc` files (fails closed if any are missing or duplicated).
+#    from operator-supplied SSH ed25519 deploy keypairs (fails closed if any are missing or duplicated).
 if command -v k3s >/dev/null 2>&1; then
     k3s kubectl create secret generic forge-github-observer-credentials \
         --namespace cicd \

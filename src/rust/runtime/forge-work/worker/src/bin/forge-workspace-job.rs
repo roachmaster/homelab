@@ -133,7 +133,7 @@ fn run() -> Result<WriterMessage, String> {
         fs,
         evidence: Path::new("/run/forge-reports"),
         checkout: Path::new("/workspace/homelab"),
-        remote: "https://github.com/roachmaster/homelab.git",
+        remote: "git@github.com:roachmaster/homelab.git",
         action: &action,
     };
     if action == "publish" {
