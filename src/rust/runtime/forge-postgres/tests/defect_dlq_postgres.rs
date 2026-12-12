@@ -21,7 +21,7 @@ use std::sync::{
 use uuid::Uuid;
 
 async fn seed_rc_defect(
-    client: &tokio_postgres::Client,
+    client: &mut tokio_postgres::Client,
     owner: &str,
     project: &str,
     author: &str,
@@ -44,7 +44,8 @@ async fn seed_rc_defect(
         ))
         .await
         .unwrap();
-    client
+    let tx = client.transaction().await.unwrap();
+    tx
         .execute(
             "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
              VALUES ($1, 'text/plain', $2, $3) ON CONFLICT DO NOTHING",
@@ -52,7 +53,7 @@ async fn seed_rc_defect(
         )
         .await
         .unwrap();
-    client
+    tx
         .execute(
             "INSERT INTO forge_kernel.orchestrations \
              (correlation_id, owner_id, project_alias, lifecycle_kind, visibility_boundary, \
@@ -64,7 +65,7 @@ async fn seed_rc_defect(
         .unwrap();
     let sub_id = Uuid::new_v4();
     let idem = format!("seed:{turn_id}");
-    client
+    tx
         .execute(
             "INSERT INTO forge_kernel.sub_events \
              (correlation_id, seq, sub_event_id, node_role, node_kind, node_name, actor_id, \
@@ -75,7 +76,7 @@ async fn seed_rc_defect(
         )
         .await
         .unwrap();
-    client
+    tx
         .execute(
             "INSERT INTO forge_kernel.branch_defects \
              (defect_id, owner_id, project_alias, guardian_turn_id, failed_tier, required_order, \
@@ -99,6 +100,7 @@ async fn seed_rc_defect(
         )
         .await
         .unwrap();
+    tx.commit().await.unwrap();
     (turn_id, defect_id)
 }
 
@@ -119,9 +121,9 @@ fn defect_dlq_claim_lease_expiry_and_settle_against_real_0087_ledger() {
         ..PgConfig::new("mission-control")
     };
     let (turn_id, defect_id) = rt.block_on(async {
-        let client = cluster.connect("forge_coding_worker").await.unwrap();
+        let mut client = cluster.connect("forge_coding_worker").await.unwrap();
         seed_rc_defect(
-            &client,
+            &mut client,
             "mission-control",
             "homelab",
             "agy",
