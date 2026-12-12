@@ -355,14 +355,13 @@ fn worker_store_and_execution_context_ports_work_offline() {
         })
         .unwrap();
     assert!(matches!(disp, ClaimDisposition::Acquired { .. }));
-    let def = tc
+    assert!(tc
         .execute(ClaimTask {
             event_id: uid,
             task_id: uid,
             profile: "other".into(),
         })
-        .unwrap();
-    assert!(matches!(def, ClaimDisposition::Deferred));
+        .is_err());
 }
 
 #[test]

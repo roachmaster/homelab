@@ -39,9 +39,10 @@ fn installed_peer_collector_binds_all_manifests_and_counts_shared_lines_once() {
     );
     sb.config.policy_path.set_file_name("peer-policy.json");
     let installed = sb.env.resolve_opt_path(&sb.config.policy_path).unwrap();
-    fs::write(
-        installed,
-        canonical(&native_policy::peer_policy_descriptor()),
+    write_file_mode(
+        &installed,
+        &canonical(&native_policy::peer_policy_descriptor()),
+        0o644,
     )
     .unwrap();
     sb.config.child_path().unwrap();
@@ -51,21 +52,27 @@ fn installed_peer_collector_binds_all_manifests_and_counts_shared_lines_once() {
     .unwrap();
     let active = sb.root.join("peer-measurement");
     let source = active.join("source");
-    fs::create_dir_all(source.join("src/rust")).unwrap();
+    create_dir_all_mode(&source.join("src/rust"), 0o755).unwrap();
     let mut paths = vec![PEER_INDEX.into(), "src/rust/kernel/shared.rs".into()];
-    fs::write(source.join(PEER_INDEX), INDEX_BYTES).unwrap();
+    write_file_mode(&source.join(PEER_INDEX), INDEX_BYTES, 0o644).unwrap();
     for name in PEER_WORKSPACES {
         let dir = format!("src/rust/{name}");
-        fs::create_dir_all(source.join(&dir)).unwrap();
+        create_dir_all_mode(&source.join(&dir), 0o755).unwrap();
         for file in ["Cargo.toml", "Cargo.lock"] {
             let path = format!("{dir}/{file}");
-            fs::write(source.join(&path), format!("{name}/{file}")).unwrap();
+            write_file_mode(
+                &source.join(&path),
+                format!("{name}/{file}").as_bytes(),
+                0o644,
+            )
+            .unwrap();
             paths.push(path);
         }
     }
-    fs::write(
-        source.join(&paths[1]),
-        "pub fn shared() {}\npub fn consumer_only() {}\n",
+    write_file_mode(
+        &source.join(&paths[1]),
+        b"pub fn shared() {}\npub fn consumer_only() {}\n",
+        0o644,
     )
     .unwrap();
     let layout = SealedSource {

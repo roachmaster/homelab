@@ -48,11 +48,27 @@ fn api(sessions: &ScriptedSessionProvider) -> WorkerApi {
     WorkerApi::new(f.create().unwrap())
 }
 
+fn create_dir_all_mode(path: &Path, mode: u32) {
+    let mut missing = Vec::new();
+    let mut current = path;
+    while !current.exists() {
+        missing.push(current.to_path_buf());
+        match current.parent() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    std::fs::create_dir_all(path).unwrap();
+    for dir in missing.into_iter().rev() {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
 struct TempDir(PathBuf);
 impl TempDir {
     fn new(prefix: &str) -> Self {
         let p = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&p).unwrap();
+        create_dir_all_mode(&p, 0o700);
         Self(p)
     }
 }
@@ -132,7 +148,7 @@ fn base_lease(uid: Uuid, aid: Uuid, dir: &Path) -> (Lease, WorkspaceLease) {
     };
     let repo = dir.join("repo");
     let git_dir = repo.join(".git");
-    std::fs::create_dir_all(&git_dir).unwrap();
+    create_dir_all_mode(&git_dir, 0o755);
     let ws = WorkspaceLease {
         path: dir.to_path_buf(),
         repository: repo,
@@ -211,7 +227,7 @@ fn external_context_provider_works_offline() {
 fn peer_and_candidate_sources_and_review_contexts_work_offline() {
     let tmp = TempDir::new("forge-peer-ctx");
     let ws_root = tmp.0.join("ws");
-    std::fs::create_dir_all(&ws_root).unwrap();
+    create_dir_all_mode(&ws_root, 0o700);
     let uid = Uuid::new_v4();
     let aid = Uuid::new_v4();
     let wf_rev_id = Uuid::new_v4();
@@ -229,7 +245,7 @@ fn peer_and_candidate_sources_and_review_contexts_work_offline() {
     // Prepare PeerCandidateSource files
     let pub_dir = tmp.0.join("publication").join(rev_id.to_string());
     let src_repo = pub_dir.join("repository");
-    std::fs::create_dir_all(src_repo.join(".git")).unwrap();
+    create_dir_all_mode(&src_repo.join(".git"), 0o700);
     let rev_manifest = json!({
         "review_id": rev_id.to_string(),
         "task_id": uid.to_string(),
@@ -521,7 +537,7 @@ fn quota_audit_pinned_binary_and_build_context_succeed_offline() {
     let cfg_path = tmp.0.join("selected-worker.json");
     let logical_bin_path = "/opt/forge/1.0.0/agy";
     let bin_path = tmp.0.join("opt/forge/1.0.0/agy");
-    std::fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
+    create_dir_all_mode(bin_path.parent().unwrap(), 0o755);
     std::fs::write(&bin_path, b"#!/bin/sh\necho ok\n").unwrap();
     std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o700)).unwrap();
     let bin_sha = sha256_hex(b"#!/bin/sh\necho ok\n");
@@ -668,9 +684,9 @@ fn quota_audit_pinned_binary_and_build_context_succeed_offline() {
     let action_dir = state_root
         .join("publication/native-ci/actions")
         .join(action_id.to_string());
-    std::fs::create_dir_all(&review_dir).unwrap();
-    std::fs::create_dir_all(&action_dir).unwrap();
-    std::fs::create_dir_all(&results_root).unwrap();
+    create_dir_all_mode(&review_dir, 0o700);
+    create_dir_all_mode(&action_dir, 0o700);
+    create_dir_all_mode(&results_root, 0o700);
 
     let tested = sha40('c');
     let main_rev = sha40('e');
