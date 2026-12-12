@@ -281,7 +281,6 @@ fn tier3_live_helm_cli_contract_check() {
 }
 
 #[test]
-#[ignore = "requires helm binary installed on host"]
 fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
     let k8s_root = repo_root().join("src/resources/deploy/k8s");
     let mut config = K8sConfig::default().helm;
@@ -303,20 +302,47 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             set_values: Default::default(),
             set_string_values: Default::default(),
         };
-        let report = task.run(input.clone()).unwrap();
+        let report = task
+            .run(input.clone())
+            .unwrap_or_else(|error| panic!("Helm must render {release}: {error}"));
         let docs = parse_rendered_documents(&report.manifest_yaml).unwrap();
-        assert_eq!(docs.len(), 4);
+        // Muse is the sole owner of the shared distribution claims in cicd.
+        let distribution_claims: &[(&str, &str)] = if agent == "muse" {
+            &[
+                ("forge-main-binaries", "main"),
+                ("forge-release-binaries", "release"),
+                ("forge-release-candidate-binaries", "releaseCandidate"),
+            ]
+        } else {
+            &[]
+        };
+        assert_eq!(docs.len(), 4 + distribution_claims.len(), "{release}");
         let doc = |kind: &str| docs.iter().find(|doc| doc["kind"] == kind).unwrap();
-        let claim = doc("PersistentVolumeClaim");
-        assert_eq!(
-            claim["metadata"]["name"].as_str().unwrap(),
-            format!("{release}-workspace")
-        );
+        let pvc = |name: &str| {
+            docs.iter()
+                .find(|doc| {
+                    doc["kind"] == "PersistentVolumeClaim" && doc["metadata"]["name"] == name
+                })
+                .unwrap_or_else(|| panic!("{release} must render PVC {name}"))
+        };
+        let claim = pvc(&format!("{release}-workspace"));
         assert_eq!(
             claim["metadata"]["annotations"]["helm.sh/resource-policy"],
             "keep"
         );
         assert_eq!(claim["spec"]["resources"]["requests"]["storage"], "64Gi");
+        for &(name, stage) in distribution_claims {
+            let claim = pvc(name);
+            assert_eq!(
+                claim["metadata"]["labels"]["forge.dev/distribution-stage"],
+                stage
+            );
+            assert_eq!(
+                claim["metadata"]["annotations"]["helm.sh/resource-policy"],
+                "keep"
+            );
+            assert_eq!(claim["spec"]["resources"]["requests"]["storage"], "8Gi");
+        }
         let deployment = &doc("Deployment")["spec"];
         assert_eq!(deployment["strategy"]["type"], "Recreate");
         let pod = &deployment["template"]["spec"];
@@ -487,7 +513,6 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
 }
 
 #[test]
-#[ignore = "requires helm binary installed on host"]
 fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
     let mut config = K8sConfig::default().helm;
     config.chart_root = repo_root().join("src/resources/deploy/k8s/charts");
@@ -513,7 +538,9 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
         ]
         .into(),
     };
-    let report = task.run(input.clone()).unwrap();
+    let report = task
+        .run(input.clone())
+        .expect("Helm must render the pinned CI smoke chart");
     let fixture = task
         .run(HelmTemplateInput {
             namespace: "forge-ci-smoke-aaaaaaaa-11111111-fixture".into(),
@@ -567,9 +594,25 @@ fn ci_runtime_smoke_isolates_the_pinned_binary_and_fixture_token() {
     let job = documents.iter().find(|doc| doc["kind"] == "Job").unwrap();
     let spec = &job["spec"]["template"]["spec"];
     assert_eq!(spec["automountServiceAccountToken"].as_bool(), Some(false));
-    assert_eq!(spec["initContainers"][1]["name"], "verify-binary");
-    assert_eq!(spec["initContainers"][2]["restartPolicy"], "Always");
-    assert_eq!(spec["initContainers"][3]["name"], "without-token");
+    let init = spec["initContainers"].as_sequence().unwrap();
+    let init_names: Vec<_> = init
+        .iter()
+        .map(|container| container["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        init_names,
+        [
+            "copy-binary",
+            "verify-binary",
+            "observed-binary-digest",
+            "planner",
+            "without-token"
+        ]
+    );
+    let digest = &init[2];
+    assert_eq!(digest["command"][0], "/usr/bin/sha256sum");
+    assert_eq!(digest["command"][1], "/runtime/forge-ci-service");
+    assert_eq!(init[3]["restartPolicy"], "Always");
     assert_eq!(spec["containers"][0]["name"], "plan");
     assert!(spec["containers"][0]["env"][0]["value"].is_null());
     let policy = documents
