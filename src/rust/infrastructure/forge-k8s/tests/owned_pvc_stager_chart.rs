@@ -382,7 +382,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
         let mut set_string_values = BTreeMap::from([
             (
                 "ownedRelease.stager.dispatchOrigin".into(),
-                "https://runner.mission-control.internal".into(),
+                "http://192.168.4.162:18083".into(),
             ),
             (
                 "ownedRelease.stager.dispatchSecret".into(),
@@ -446,6 +446,13 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
         assert_eq!(stager["imagePullPolicy"], "Never");
         assert_eq!(stager["securityContext"]["readOnlyRootFilesystem"], true);
         assert_eq!(stager["securityContext"]["allowPrivilegeEscalation"], false);
+        assert!(stager["env"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!({
+                "name": "FORGE_STAGER_DISPATCH_ORIGIN",
+                "value": "http://192.168.4.162:18083",
+            })));
 
         let mounts = stager["volumeMounts"].as_array().unwrap();
         let owned_mount = mounts
@@ -589,7 +596,8 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
     assert!(!tamper_dest.join("forge-service-stager").exists());
     let _ = fs::remove_dir_all(&tmp);
 
-    // 5. Reject non-HTTPS dispatchOrigin AND reject mutable `current/bin/forge-service-stager`.
+    // 5. Accept HTTPS dispatchOrigin as well, reject non-http(s) dispatchOrigin,
+    //    AND reject mutable `current/bin/forge-service-stager`.
     assert!(render
         .run(HelmTemplateInput {
             release: "forge-pg-proxy".into(),
@@ -600,7 +608,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             set_string_values: BTreeMap::from([
                 (
                     "ownedRelease.stager.dispatchOrigin".into(),
-                    "http://insecure.example".into(),
+                    "https://runner.example".into(),
                 ),
                 (
                     "ownedRelease.stager.dispatchSecret".into(),
@@ -612,7 +620,33 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
                 ),
             ]),
         })
-        .is_err());
+        .is_ok());
+
+    for invalid_origin in ["ftp://insecure.example", ""] {
+        assert!(render
+            .run(HelmTemplateInput {
+                release: "forge-pg-proxy".into(),
+                namespace: "database".into(),
+                chart_dir: "forge-runtime".into(),
+                values_files: vec![env_dir.join("forge-pg-proxy.yaml")],
+                set_values: BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]),
+                set_string_values: BTreeMap::from([
+                    (
+                        "ownedRelease.stager.dispatchOrigin".into(),
+                        invalid_origin.into(),
+                    ),
+                    (
+                        "ownedRelease.stager.dispatchSecret".into(),
+                        "forge-service-stager-dispatch".into(),
+                    ),
+                    (
+                        "ownedRelease.stager.natsSecret".into(),
+                        "forge-jetstream-release-pg-proxy".into(),
+                    ),
+                ]),
+            })
+            .is_err());
+    }
 
     assert!(render
         .run(HelmTemplateInput {
@@ -634,7 +668,7 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
                 ),
                 (
                     "ownedRelease.stager.dispatchOrigin".into(),
-                    "https://runner.mission-control.internal".into(),
+                    "http://192.168.4.162:18083".into(),
                 ),
                 (
                     "ownedRelease.stager.dispatchSecret".into(),

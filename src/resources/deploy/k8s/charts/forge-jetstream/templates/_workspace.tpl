@@ -25,7 +25,7 @@
   password: $FORGE_JS_RELEASE_{{ $role | replace "-" "_" | upper }}_PASSWORD
   permissions: {
     publish: ["$JS.API.STREAM.INFO.FORGE_RELEASES", "$JS.API.CONSUMER.INFO.FORGE_RELEASES.{{ $role }}", "$JS.API.CONSUMER.MSG.NEXT.FORGE_RELEASES.{{ $role }}", "$JS.ACK.FORGE_RELEASES.{{ $role }}.>"]
-    subscribe: ["_INBOX.FORGE.RELEASE.{{ upper $role }}.>"]
+    subscribe: ["_INBOX.FORGE.RELEASE.{{ upper $role }}.>", "_INBOX.stager.{{ $role }}.>"]
   }
 }
 {{- end }}

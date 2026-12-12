@@ -70,6 +70,30 @@ mod publisher {
         std::env::var(name).map_err(|_| format!("{name} is required"))
     }
 
+    fn dispatch_endpoint(origin_raw: &str, name: &str) -> Result<String, String> {
+        let origin = origin_raw.trim().trim_end_matches('/');
+        let rest = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+            .ok_or_else(|| format!("{name} must be a clean http:// or https:// origin"))?;
+        if rest.is_empty()
+            || origin.contains('?')
+            || origin.contains('#')
+            || origin.chars().any(char::is_whitespace)
+        {
+            return Err(format!("{name} must be a clean http:// or https:// origin"));
+        }
+        Ok(format!("{origin}/forge/v1/dispatch"))
+    }
+
+    fn normalize_token(raw: &str, name: &str) -> Result<String, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(format!("{name} is required"));
+        }
+        Ok(trimmed.to_owned())
+    }
+
     pub fn run() -> Result<(), String> {
         let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
         let target = PathBuf::from(variable("CARGO_TARGET_DIR")?);
@@ -114,20 +138,20 @@ mod publisher {
                     return Err("build inventory differs from admitted release job".into());
                 }
                 let dispatch_origin = variable("FORGE_RELEASE_DISPATCH_ORIGIN")?;
-                if !dispatch_origin.starts_with("https://") {
-                    return Err("FORGE_RELEASE_DISPATCH_ORIGIN must use HTTPS".into());
-                }
+                let endpoint =
+                    dispatch_endpoint(&dispatch_origin, "FORGE_RELEASE_DISPATCH_ORIGIN")?;
+                let token = normalize_token(
+                    &variable("FORGE_RELEASE_PUBLISH_TOKEN")?,
+                    "FORGE_RELEASE_PUBLISH_TOKEN",
+                )?;
                 let dispatch = Dispatch {
                     client: ureq::Agent::config_builder()
                         .timeout_global(Some(Duration::from_secs(30)))
                         .max_redirects(0)
                         .build()
                         .into(),
-                    endpoint: format!(
-                        "{}/forge/v1/dispatch",
-                        dispatch_origin.trim_end_matches('/')
-                    ),
-                    token: variable("FORGE_RELEASE_PUBLISH_TOKEN")?,
+                    endpoint,
+                    token,
                 };
                 let event = GlobalReleasePublisher::new(fs, "/global-release".into(), 1)
                     .publish_pvc_bundle(Path::new("/global-release-web"), &bundle, &dispatch)
@@ -136,6 +160,82 @@ mod publisher {
                 Ok(())
             }
             _ => Err("usage: forge-release-publisher build|publish".into()),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{dispatch_endpoint, normalize_token};
+
+        #[test]
+        fn dispatch_endpoint_accepts_http_and_https_origins() {
+            assert_eq!(
+                dispatch_endpoint(
+                    "http://192.168.4.162:18083",
+                    "FORGE_RELEASE_DISPATCH_ORIGIN"
+                )
+                .unwrap(),
+                "http://192.168.4.162:18083/forge/v1/dispatch"
+            );
+            assert_eq!(
+                dispatch_endpoint(
+                    "  http://192.168.4.162:18083/\n",
+                    "FORGE_RELEASE_DISPATCH_ORIGIN"
+                )
+                .unwrap(),
+                "http://192.168.4.162:18083/forge/v1/dispatch"
+            );
+            assert_eq!(
+                dispatch_endpoint("https://runner.example", "FORGE_RELEASE_DISPATCH_ORIGIN")
+                    .unwrap(),
+                "https://runner.example/forge/v1/dispatch"
+            );
+            assert_eq!(
+                dispatch_endpoint(
+                    "https://runner.example:8443/",
+                    "FORGE_RELEASE_DISPATCH_ORIGIN"
+                )
+                .unwrap(),
+                "https://runner.example:8443/forge/v1/dispatch"
+            );
+        }
+
+        #[test]
+        fn dispatch_endpoint_rejects_empty_and_malformed_origins() {
+            for bad in [
+                "",
+                "   ",
+                "http://",
+                "https://",
+                "ftp://192.168.4.162:18083",
+                "192.168.4.162:18083",
+                "http://192.168.4.162:18083?a=1",
+                "https://runner.example#frag",
+                "http://192.168.4.162:18083 /extra",
+            ] {
+                assert!(
+                    dispatch_endpoint(bad, "FORGE_RELEASE_DISPATCH_ORIGIN").is_err(),
+                    "expected `{bad}` to be rejected"
+                );
+            }
+        }
+
+        #[test]
+        fn normalize_token_trims_trailing_newlines_and_rejects_empty() {
+            assert_eq!(
+                normalize_token("abc123\n", "FORGE_RELEASE_PUBLISH_TOKEN").unwrap(),
+                "abc123"
+            );
+            assert_eq!(
+                normalize_token("  abc123\r\n", "FORGE_RELEASE_PUBLISH_TOKEN").unwrap(),
+                "abc123"
+            );
+            for bad in ["", "\n", "\r\n", "   \t\n"] {
+                assert!(
+                    normalize_token(bad, "FORGE_RELEASE_PUBLISH_TOKEN").is_err(),
+                    "expected `{bad:?}` to be rejected"
+                );
+            }
         }
     }
 }

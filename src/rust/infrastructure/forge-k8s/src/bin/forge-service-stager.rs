@@ -106,17 +106,43 @@ mod stager_bin {
         }
     }
 
+    fn dispatch_endpoint(origin_raw: &str, name: &str) -> Result<String, String> {
+        let origin = origin_raw.trim().trim_end_matches('/');
+        let rest = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+            .ok_or_else(|| format!("{name} must be a clean http:// or https:// origin"))?;
+        if rest.is_empty()
+            || origin.contains('?')
+            || origin.contains('#')
+            || origin.chars().any(char::is_whitespace)
+        {
+            return Err(format!("{name} must be a clean http:// or https:// origin"));
+        }
+        Ok(format!("{origin}/forge/v1/dispatch"))
+    }
+
+    fn normalize_token(raw: &str, name: &str) -> Result<String, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(format!("{name} is required"));
+        }
+        Ok(trimmed.to_owned())
+    }
+
     fn env_required(name: &str) -> Result<String, String> {
-        std::env::var(name)
-            .ok()
-            .filter(|v| !v.trim().is_empty())
-            .ok_or_else(|| format!("{name} is required"))
+        let raw = std::env::var(name).map_err(|_| format!("{name} is required"))?;
+        normalize_token(&raw, name)
     }
 
     fn read_secret_file(dir: &str, name: &str) -> Result<String, String> {
-        std::fs::read_to_string(PathBuf::from(dir).join(name))
-            .map(|s| s.trim().to_string())
-            .map_err(|e| format!("unable to read {dir}/{name}: {e}"))
+        let raw = std::fs::read_to_string(PathBuf::from(dir).join(name))
+            .map_err(|e| format!("unable to read {dir}/{name}: {e}"))?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(format!("{dir}/{name} is empty"));
+        }
+        Ok(trimmed.to_owned())
     }
 
     pub fn run() -> Result<(), String> {
@@ -139,13 +165,7 @@ mod stager_bin {
         let nats_pass = read_secret_file(&nats_dir, "password")?;
 
         let dispatch_origin = env_required("FORGE_STAGER_DISPATCH_ORIGIN")?;
-        if !dispatch_origin.starts_with("https://") {
-            return Err("FORGE_STAGER_DISPATCH_ORIGIN must use HTTPS".into());
-        }
-        let endpoint = format!(
-            "{}/forge/v1/dispatch",
-            dispatch_origin.trim_end_matches('/')
-        );
+        let endpoint = dispatch_endpoint(&dispatch_origin, "FORGE_STAGER_DISPATCH_ORIGIN")?;
         let dispatch_token = env_required("FORGE_STAGER_DISPATCH_TOKEN")?;
         let source_mode =
             std::env::var("FORGE_STAGER_SOURCE_MODE").unwrap_or_else(|_| "local-pvc".into());
@@ -255,6 +275,99 @@ mod stager_bin {
             if once {
                 return Ok(());
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{dispatch_endpoint, normalize_token, read_secret_file};
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        #[test]
+        fn dispatch_endpoint_accepts_http_and_https_origins() {
+            assert_eq!(
+                dispatch_endpoint("http://192.168.4.162:18083", "FORGE_STAGER_DISPATCH_ORIGIN")
+                    .unwrap(),
+                "http://192.168.4.162:18083/forge/v1/dispatch"
+            );
+            assert_eq!(
+                dispatch_endpoint(
+                    " http://192.168.4.162:18083/\n",
+                    "FORGE_STAGER_DISPATCH_ORIGIN"
+                )
+                .unwrap(),
+                "http://192.168.4.162:18083/forge/v1/dispatch"
+            );
+            assert_eq!(
+                dispatch_endpoint("https://runner.example", "FORGE_STAGER_DISPATCH_ORIGIN")
+                    .unwrap(),
+                "https://runner.example/forge/v1/dispatch"
+            );
+        }
+
+        #[test]
+        fn dispatch_endpoint_rejects_empty_and_malformed_origins() {
+            for bad in [
+                "",
+                "   ",
+                "http://",
+                "https://",
+                "ftp://192.168.4.162:18083",
+                "192.168.4.162:18083",
+                "http://192.168.4.162:18083?a=1",
+                "https://runner.example#frag",
+                "http://192.168.4.162:18083 /extra",
+            ] {
+                assert!(
+                    dispatch_endpoint(bad, "FORGE_STAGER_DISPATCH_ORIGIN").is_err(),
+                    "expected `{bad}` to be rejected"
+                );
+            }
+        }
+
+        #[test]
+        fn normalize_token_trims_trailing_newlines_and_rejects_empty() {
+            assert_eq!(
+                normalize_token("stager-secret\n", "FORGE_STAGER_DISPATCH_TOKEN").unwrap(),
+                "stager-secret"
+            );
+            assert_eq!(
+                normalize_token("  stager-secret\r\n", "FORGE_STAGER_DISPATCH_TOKEN").unwrap(),
+                "stager-secret"
+            );
+            for bad in ["", "\n", "\r\n", " \t\n"] {
+                assert!(
+                    normalize_token(bad, "FORGE_STAGER_DISPATCH_TOKEN").is_err(),
+                    "expected `{bad:?}` to be rejected"
+                );
+            }
+        }
+
+        #[test]
+        fn read_secret_file_trims_trailing_newlines_and_rejects_empty() {
+            let unique = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!(
+                "forge-stager-secret-test-{}-{unique}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("token"), "secret-value\n").unwrap();
+            fs::write(dir.join("token_crlf"), "  secret-crlf\r\n").unwrap();
+            fs::write(dir.join("empty"), " \n\t ").unwrap();
+
+            let dir_str = dir.to_str().unwrap();
+            assert_eq!(read_secret_file(dir_str, "token").unwrap(), "secret-value");
+            assert_eq!(
+                read_secret_file(dir_str, "token_crlf").unwrap(),
+                "secret-crlf"
+            );
+            assert!(read_secret_file(dir_str, "empty").is_err());
+
+            let _ = fs::remove_dir_all(&dir);
         }
     }
 }

@@ -5,8 +5,8 @@
 {{- $stagerEnabled := default false $stager.enabled -}}
 {{- if $stagerEnabled -}}
 {{- include "forge-runtime.validateBaseImage" (default "" $stager.image) -}}
-{{- if not (hasPrefix "https://" (default "" $stager.dispatchOrigin)) -}}
-{{- fail "ownedRelease.stager.dispatchOrigin must use HTTPS" -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9._:-]+$" (default "" $stager.dispatchOrigin)) -}}
+{{- fail "ownedRelease.stager.dispatchOrigin must use http:// or https://" -}}
 {{- end -}}
 {{- if or (empty $stager.dispatchSecret) (empty $stager.natsSecret) -}}
 {{- fail "ownedRelease.stager requires dispatchSecret and natsSecret" -}}
