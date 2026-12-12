@@ -192,6 +192,9 @@ fn build_verifies_before_atomic_publication_and_confirms_the_runtime_digest() {
         "bubblewrap",
         "nats-server",
         "binutils",
+        "postgresql-16",
+        "bookworm-pgdg",
+        "postgresql-archive-keyring.gpg",
     ] {
         assert!(
             report.containerfile.contains(install),

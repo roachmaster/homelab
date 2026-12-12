@@ -27,6 +27,7 @@ smoke:
     - {name: nm, command: ["nm", "--version"]}
     - {name: bwrap, command: ["bwrap", "--version"]}
     - {name: nats-server, command: ["nats-server", "--version"]}
+    - {name: initdb, command: ["/usr/lib/postgresql/16/bin/initdb", "--version"]}
     - name: workspace-write
       mountWorkspace: true
       command: ["/usr/bin/mkdir", "-p", "-m", "0700", "/workspace/.forge-volume-ready"]
