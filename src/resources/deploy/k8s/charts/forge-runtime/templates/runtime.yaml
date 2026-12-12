@@ -356,9 +356,26 @@ spec:
             - {name: FORGE_RELAY_OWNER, value: {{ .Values.relay.owner | quote }}}
             - {name: FORGE_RELAY_NATS_URL, value: "nats://forge-jetstream.cicd.svc.cluster.local:4222"}
             {{- else if $guardian }}
+            {{- $g := .Values.guardian | default dict }}
+            - {name: FORGE_GUARDIAN_OWNER, value: {{ default "mission-control" $g.owner | quote }}}
+            - {name: FORGE_GITHUB_REPOSITORY, value: {{ default "roachmaster/homelab" $g.repository | quote }}}
+            - {name: FORGE_PROJECT_ALIAS, value: {{ default "homelab" $g.projectAlias | quote }}}
+            - {name: FORGE_GITHUB_API_URL, value: {{ default "https://api.github.com" $g.githubApiUrl | quote }}}
             - {name: FORGE_GUARDIAN_NATS_URL, value: "nats://forge-jetstream.cicd.svc.cluster.local:4222"}
             - {name: FORGE_GUARDIAN_STATE_DIR, value: "/run/forge-guardian-state"}
             - {name: FORGE_GUARDIAN_READY_FILE, value: "/run/forge-guardian-state/ready"}
+            {{- if $g.githubTokenSecret }}
+            - {name: FORGE_GUARDIAN_GITHUB_TOKEN_FILE, value: "/run/forge-guardian-github/token"}
+            {{- end }}
+            {{- if $g.dispatchBaseUrl }}
+            - {name: FORGE_DISPATCH_BASE_URL, value: {{ $g.dispatchBaseUrl | quote }}}
+            {{- end }}
+            {{- if $g.dispatchCredentialsSecret }}
+            - {name: FORGE_GUARDIAN_DISPATCH_TOKEN_FILE, value: "/run/forge-guardian-dispatch/token"}
+            {{- end }}
+            {{- if $g.rcSmokeSourcePath }}
+            - {name: FORGE_RC_SMOKE_SOURCE_PATH, value: {{ $g.rcSmokeSourcePath | quote }}}
+            {{- end }}
             {{- else if $observer }}
             - {name: FORGE_GITHUB_REPOSITORY, value: {{ .Values.observer.repository | quote }}}
             - {name: FORGE_PROJECT_ALIAS, value: {{ .Values.observer.projectAlias | quote }}}
@@ -432,7 +449,16 @@ spec:
             - {name: database-socket, mountPath: /run/postgresql, readOnly: true}
             - {name: relay-state, mountPath: /run/forge-relay-state}
             {{- else if $guardian }}
+            {{- $g := .Values.guardian | default dict }}
+            - {name: jetstream-guardian, mountPath: /run/forge-guardian-nats, readOnly: true}
+            - {name: database-socket, mountPath: /run/postgresql, readOnly: true}
             - {name: guardian-state, mountPath: /run/forge-guardian-state}
+            {{- if $g.githubTokenSecret }}
+            - {name: guardian-github-token, mountPath: /run/forge-guardian-github, readOnly: true}
+            {{- end }}
+            {{- if $g.dispatchCredentialsSecret }}
+            - {name: guardian-dispatch-token, mountPath: /run/forge-guardian-dispatch, readOnly: true}
+            {{- end }}
             {{- else if $observer }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
             - {name: observer-state, mountPath: /run/forge-observer-state}
@@ -590,10 +616,36 @@ spec:
             medium: Memory
             sizeLimit: 1Mi
         {{- else if $guardian }}
+        {{- $g := .Values.guardian | default dict }}
+        - name: jetstream-guardian
+          secret:
+            secretName: {{ default "forge-jetstream-guardian" $g.natsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: username, path: username}
+              - {key: password, path: password}
+        - name: database-socket
+          hostPath: {path: /run/postgresql, type: Directory}
         - name: guardian-state
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+        {{- if $g.githubTokenSecret }}
+        - name: guardian-github-token
+          secret:
+            secretName: {{ $g.githubTokenSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: token, path: token}
+        {{- end }}
+        {{- if $g.dispatchCredentialsSecret }}
+        - name: guardian-dispatch-token
+          secret:
+            secretName: {{ $g.dispatchCredentialsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: token, path: token}
+        {{- end }}
         {{- else if $observer }}
         - name: private
           emptyDir:

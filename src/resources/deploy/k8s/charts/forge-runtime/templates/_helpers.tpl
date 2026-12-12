@@ -64,6 +64,24 @@
 {{- fail "configure the enrolled PostgreSQL owner for the relay" -}}
 {{- end -}}
 {{- end -}}
+{{- if eq .Values.role "branch-guardian" -}}
+{{- $g := .Values.guardian | default dict -}}
+{{- if $g.githubTokenSecret -}}
+{{- if regexMatch "(workspace-writer|github-observer|github-ingress)" $g.githubTokenSecret -}}
+{{- fail "branch-guardian githubTokenSecret must be an edge-only guardian Secret, never co-bundled with writer or ingress credentials" -}}
+{{- end -}}
+{{- end -}}
+{{- range $cidr := ($g.githubCidrs | default list) -}}
+{{- if or (not (regexMatch "^(([0-9]{1,3}\\.){3}[0-9]{1,3}/(2[0-9]|3[0-2])|[a-fA-F0-9:]+/128)$" $cidr)) (regexMatch "^(0\\.|10\\.|127\\.|169\\.254\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)" $cidr) -}}
+{{- fail "guardian.githubCidrs requires bounded public IPv4 /20-/32 or IPv6 /128 GitHub CIDRs" -}}
+{{- end -}}
+{{- end -}}
+{{- range $cidr := ($g.runnerCidrs | default list) -}}
+{{- if not (regexMatch "^([0-9.]+/32|[a-fA-F0-9:]+/128)$" $cidr) -}}
+{{- fail "guardian.runnerCidrs requires explicit /32 or /128 endpoint addresses" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if eq .Values.role "github-observer" -}}
 {{- $obs := .Values.observer | default dict -}}
 {{- if not (regexMatch "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" (default "" $obs.repository)) -}}
