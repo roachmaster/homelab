@@ -142,11 +142,9 @@ pub fn dispatch_via_bridge(
             DispatchError::Admission(_) => {
                 GitHubIngestError::rejected(403, "denied", "GitHub ingress admission denied")
             }
-            DispatchError::UnknownRoute(_) => GitHubIngestError::rejected(
-                404,
-                "not_found",
-                "unknown GitHub ingress destination",
-            ),
+            DispatchError::UnknownRoute(_) => {
+                GitHubIngestError::rejected(404, "not_found", "unknown GitHub ingress destination")
+            }
             DispatchError::PayloadMismatch(_) => GitHubIngestError::invalid(
                 "payload variant disagrees with registered GitHub ingress route",
             ),

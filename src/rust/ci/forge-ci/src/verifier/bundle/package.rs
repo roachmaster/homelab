@@ -3,11 +3,11 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use super::fs::{directory, install_file, read_owned, run_bounded, sha256_hex};
+use super::pipeline::NATIVE_RESULTS;
 use forge_ci_common::native_policy::{
     native_policy_descriptor, peer_policy_descriptor, NATIVE_PROFILE,
 };
-use super::fs::{directory, install_file, read_owned, run_bounded, sha256_hex};
-use super::pipeline::NATIVE_RESULTS;
 use forge_ci_common::strict_json::strict_parse;
 use serde_json::{json, Value};
 

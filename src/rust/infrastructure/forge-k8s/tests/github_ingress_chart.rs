@@ -58,12 +58,13 @@ fn github_ingress_overlay_and_tunnel_example_enforce_edge_secret_boundary_static
     let root = repo_root();
     let k8s_root = root.join("src/resources/deploy/k8s");
     let overlay_raw =
-        fs::read_to_string(
-            k8s_root.join("environments/mission-control/forge-github-ingress.yaml"),
-        )
+        fs::read_to_string(k8s_root.join("environments/mission-control/forge-github-ingress.yaml"))
             .unwrap();
     let overlay: serde_yaml_ng::Value = serde_yaml_ng::from_str(&overlay_raw).unwrap();
-    assert_eq!(overlay["image"].as_str(), Some("localhost/forge-base:latest"));
+    assert_eq!(
+        overlay["image"].as_str(),
+        Some("localhost/forge-base:latest")
+    );
     assert_eq!(overlay["role"].as_str(), Some("github-ingress"));
     assert_eq!(
         overlay["ingress"]["credentialsSecret"].as_str(),
@@ -118,9 +119,8 @@ fn github_ingress_renders_isolated_edge_secret_service_deployment_and_network_po
         ProcessConfig::default(),
     )));
     let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
-    let overlay = root.join(
-        "src/resources/deploy/k8s/environments/mission-control/forge-github-ingress.yaml",
-    );
+    let overlay = root
+        .join("src/resources/deploy/k8s/environments/mission-control/forge-github-ingress.yaml");
 
     let out = render
         .run(HelmTemplateInput {

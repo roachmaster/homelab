@@ -28,13 +28,16 @@ fn steps() -> Steps<World> {
             "the release actor boot module can wire FakeSystem and MemoryProbe doubles",
             |_, _| Ok(()),
         )
-        .when("the facade release actor is staged alone and frozen", |w, _| {
-            let reg = Registry::new()
-                .register(register_with_facade(Config::default()).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-            w.freeze_failed = reg.freeze().is_err();
-            Ok(())
-        })
+        .when(
+            "the facade release actor is staged alone and frozen",
+            |w, _| {
+                let reg = Registry::new()
+                    .register(register_with_facade(Config::default()).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                w.freeze_failed = reg.freeze().is_err();
+                Ok(())
+            },
+        )
         .when(
             "the release actor is registered with memory doubles and runs reload and health probe",
             |w, _| {

@@ -681,26 +681,22 @@ fn push_triggers_are_unfiltered_and_main_portal_export_is_enforced() {
     )
     .is_err());
 
-    let admission = fs::read_to_string(
-        root.join("src/rust/ci/forge-ci/src/verifier/admission/admit.rs"),
-    )
-    .unwrap();
+    let admission =
+        fs::read_to_string(root.join("src/rust/ci/forge-ci/src/verifier/admission/admit.rs"))
+            .unwrap();
     assert!(
         admission.contains("portal_artifact_export_required_on_main"),
         "verifier admission must fail closed when main omits portal_artifact_export"
     );
-    let host = fs::read_to_string(
-        root.join("src/rust/ci/forge-ci/src/verifier/host/lifecycle.rs"),
-    )
-    .unwrap();
+    let host = fs::read_to_string(root.join("src/rust/ci/forge-ci/src/verifier/host/lifecycle.rs"))
+        .unwrap();
     assert!(
         host.contains("portal_artifact_export_required_on_main"),
         "verifier host must enforce portal_artifact_export on main"
     );
-    let setup = fs::read_to_string(
-        root.join("src/rust/ci/forge-ci/src/verifier/bundle/pipeline.rs"),
-    )
-    .unwrap();
+    let setup =
+        fs::read_to_string(root.join("src/rust/ci/forge-ci/src/verifier/bundle/pipeline.rs"))
+            .unwrap();
     assert!(
         setup.contains("config[\"portal_artifact_export\"] = json!(true);"),
         "forge-ci verifier bundle pipeline config must unconditionally enable portal_artifact_export for native main"

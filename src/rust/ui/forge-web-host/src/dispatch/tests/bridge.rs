@@ -84,8 +84,8 @@ fn test_context(authenticated: bool, trusted_proxy: bool, csrf_valid: bool) -> D
 
 #[test]
 fn parse_dispatch_head_enforces_origin_versions_allowlist_and_targets() {
-    let config = DispatchConfig::new(TEST_ORIGIN, 4096)
-        .with_target_destinations(&[TARGETED_DESTINATION]);
+    let config =
+        DispatchConfig::new(TEST_ORIGIN, 4096).with_target_destinations(&[TARGETED_DESTINATION]);
 
     let ok_req = dispatch_request(ECHO_DESTINATION, "req-1", b"{}");
     let head = parse_dispatch_head(&ok_req, &config).expect("valid non-target request");
@@ -238,7 +238,9 @@ fn bridge_builder_rejects_duplicate_and_invalid_routes() {
         })
         .expect("first registration succeeds");
     assert!(matches!(
-        builder.register_route(ECHO_DESTINATION, DemoKind::Echo, |_, _| Err(Rejection::Invalid)),
+        builder.register_route(ECHO_DESTINATION, DemoKind::Echo, |_, _| Err(
+            Rejection::Invalid
+        )),
         Err(DispatchBuildError::DuplicateRoute(_))
     ));
 }
@@ -254,7 +256,10 @@ fn dispatch_reply_serializes_without_cookie_and_enforces_limit() {
     );
     let response = reply.into_response(4096).expect("within limit");
     assert_eq!(response.status, 200);
-    assert_eq!(response.cookie.as_deref(), Some("forge_ui=secret; HttpOnly"));
+    assert_eq!(
+        response.cookie.as_deref(),
+        Some("forge_ui=secret; HttpOnly")
+    );
     let body = String::from_utf8(response.body).expect("utf-8 json");
     assert!(body.contains("\"protocol_version\":1"));
     assert!(body.contains("\"csrf\":\"csrf-token\""));
@@ -348,9 +353,8 @@ fn bridge_handles_end_to_end_non_ide_session_and_command_roundtrip() {
     );
 
     // 3. Pair through the bridge via handle_http_with so RefCell borrow drops before handler runs.
-    let pair_body = format!(
-        r#"{{"kind":"pair","request_id":"req-open-1","code":"{pairing_code}"}}"#
-    );
+    let pair_body =
+        format!(r#"{{"kind":"pair","request_id":"req-open-1","code":"{pairing_code}"}}"#);
     let pair_req = dispatch_request(SESSION_OPEN_DESTINATION, "req-open-1", pair_body.as_bytes());
     let pair_resp = bridge
         .handle_http_with(&pair_req, &config, &stop, deadline, |head| {

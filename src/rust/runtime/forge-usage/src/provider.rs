@@ -9,8 +9,8 @@ mod providers;
 mod quota;
 mod snapshot;
 
-pub use clock::{system_clock, utc_now_iso, UsageClock};
 pub(crate) use clock::iso_from_epoch;
+pub use clock::{system_clock, utc_now_iso, UsageClock};
 pub use config::{AdapterVersions, UsageProviderConfig};
 pub use factory::{MuseProcessDeps, UsageProviderFactory};
 pub use port::{MuseReader, UsageProvider};

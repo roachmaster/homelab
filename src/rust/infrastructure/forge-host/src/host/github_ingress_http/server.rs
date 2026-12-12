@@ -353,7 +353,11 @@ fn read_http(stream: &mut TcpStream) -> Option<ParsedHttp> {
     let mut parts = request_line.split(' ');
     let method = parts.next()?.to_owned();
     let raw_target = parts.next()?;
-    let path = raw_target.split('?').next().unwrap_or(raw_target).to_owned();
+    let path = raw_target
+        .split('?')
+        .next()
+        .unwrap_or(raw_target)
+        .to_owned();
 
     let mut headers = Vec::new();
     for line in lines {
@@ -486,9 +490,7 @@ fn respond_empty(stream: &mut TcpStream, status: u16) {
 
 fn respond_json(stream: &mut TcpStream, status: u16, body: &Value, allow: Option<&str>) {
     let payload = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
-    let allow_line = allow
-        .map(|m| format!("Allow: {m}\r\n"))
-        .unwrap_or_default();
+    let allow_line = allow.map(|m| format!("Allow: {m}\r\n")).unwrap_or_default();
     let head = format!(
         "HTTP/1.1 {status} {}\r\n{allow_line}Content-Type: application/json\r\n\
          Cache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",

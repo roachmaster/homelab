@@ -13,10 +13,7 @@ const CACHED_TARGETS: [(&str, &str); 3] = [
         "src/rust/ide/forge-remote-https/target",
         "consumer-target-forge-remote-https",
     ),
-    (
-        "src/rust/ide/forge-ide/target",
-        "consumer-target-forge-ide",
-    ),
+    ("src/rust/ide/forge-ide/target", "consumer-target-forge-ide"),
     (
         "src/rust/kernel/forge-template/target",
         "consumer-target-forge-template",

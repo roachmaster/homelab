@@ -303,9 +303,7 @@ impl<A: IoClient<Request = ApiRequest, Response = ApiReply, Error = String>> IoC
                     serde_json::to_string(&grant).map_err(|_| "cannot encode writer grant")?;
                 let receipt_data = verified_receipt
                     .as_ref()
-                    .map(|r| {
-                        serde_json::to_string(r).map_err(|_| "cannot encode verified receipt")
-                    })
+                    .map(|r| serde_json::to_string(r).map_err(|_| "cannot encode verified receipt"))
                     .transpose()?;
                 let expected_map = match &receipt_data {
                     Some(r) => json!({"order.json": data, "verified-receipt.json": r}),

@@ -179,14 +179,10 @@ impl DrivePacketNotify {
         }
         if self.packet_kind.requires_code_target() {
             if self.base_revision.is_none() || self.target_branch.is_none() {
-                return Err(
-                    "base_revision and target_branch are required for code packets",
-                );
+                return Err("base_revision and target_branch are required for code packets");
             }
             if self.patch_file_name.is_none() && self.bundle_file_name.is_none() {
-                return Err(
-                    "patch_file_name or bundle_file_name is required for code packets",
-                );
+                return Err("patch_file_name or bundle_file_name is required for code packets");
             }
         }
         if self.summary.trim().is_empty()
@@ -367,7 +363,6 @@ fn valid_git_branch(branch: &str) -> bool {
             .split('/')
             .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
         && branch.bytes().all(|b| {
-            b.is_ascii_graphic()
-                && !matches!(b, b'\\' | b'~' | b'^' | b':' | b'?' | b'*' | b'[')
+            b.is_ascii_graphic() && !matches!(b, b'\\' | b'~' | b'^' | b':' | b'?' | b'*' | b'[')
         })
 }

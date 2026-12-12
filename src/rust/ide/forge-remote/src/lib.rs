@@ -9,11 +9,11 @@ mod error;
 mod node_info;
 mod target;
 
-pub use destination::{now_unix_ms, Authorize, Destination};
-pub use error::RemoteError;
-pub use node_info::{NodeInfo, NodeInfoSource, ReadNodeInfo};
 pub use client::{
     validate_reply, NodeCall, NodeCommand, NodeReply, ReadNodeInput, ReadNodeTask,
     RemoteNodeClient, CONTRACT_VERSION, NODE_INFO,
 };
+pub use destination::{now_unix_ms, Authorize, Destination};
+pub use error::RemoteError;
+pub use node_info::{NodeInfo, NodeInfoSource, ReadNodeInfo};
 pub use target::{valid_token, Target, MAX_TOKEN_BYTES};

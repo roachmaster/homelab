@@ -94,8 +94,10 @@ fn drive_packet_notify_accepts_static_or_oauth_grants_on_canonical_dispatch_only
             }]
         }
     });
-    assert!(load(&cfg.to_string()).unwrap().drive_packet_notify.is_some());
-    cfg["drive_packet_notify"]["dispatch_url"] =
-        "http://127.0.0.1:18083/v1/dispatch".into();
+    assert!(load(&cfg.to_string())
+        .unwrap()
+        .drive_packet_notify
+        .is_some());
+    cfg["drive_packet_notify"]["dispatch_url"] = "http://127.0.0.1:18083/v1/dispatch".into();
     assert!(load(&cfg.to_string()).is_err());
 }

@@ -161,8 +161,7 @@ impl GitHubIngressHttpConfig {
     /// Read edge-only credentials from disk and build [`GitHubWebhookConfig`].
     pub fn load_webhook_config(&self) -> Result<GitHubWebhookConfig, String> {
         let webhook_hmac = read_secret_trimmed(&self.webhook_hmac_file, "webhook_hmac_file")?;
-        let dispatch_token =
-            read_secret_trimmed(&self.dispatch_token_file, "dispatch_token_file")?;
+        let dispatch_token = read_secret_trimmed(&self.dispatch_token_file, "dispatch_token_file")?;
         let dispatch_hmac = read_secret_trimmed(&self.dispatch_hmac_file, "dispatch_hmac_file")?;
         if !(32..=128).contains(&dispatch_token.len())
             || !dispatch_token.bytes().all(|b| b.is_ascii_hexdigit())

@@ -3,8 +3,7 @@
 use serde_json::{Map, Value};
 
 use super::validation::{
-    validate_bounded_text, validate_decimal_counter, validate_safe_error_code,
-    validate_utc_rfc3339,
+    validate_bounded_text, validate_decimal_counter, validate_safe_error_code, validate_utc_rfc3339,
 };
 use crate::types::{is_counter_str, is_name, is_valid_day};
 

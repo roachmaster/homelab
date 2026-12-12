@@ -6,10 +6,10 @@ mod hmac_key;
 mod port;
 mod usage_collector;
 
-pub use port::{CollectorClock, UsagePollStore, system_monotonic};
-pub use usage_collector::UsageCollector;
 pub use factory::UsageCollectorFactory;
 pub use hmac_key::read_hmac_key;
+pub use port::{system_monotonic, CollectorClock, UsagePollStore};
+pub use usage_collector::UsageCollector;
 
 #[cfg(test)]
 use crate::provider::UsageProvider;

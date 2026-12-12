@@ -163,4 +163,3 @@ pub fn normalize_attempt_usage(
     );
     Ok(Value::Object(object))
 }
-

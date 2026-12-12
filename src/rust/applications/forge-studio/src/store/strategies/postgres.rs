@@ -63,11 +63,9 @@ pub(crate) fn parse_pg_config(dsn: &str) -> StoreResult<PgConfig> {
     let password = config
         .get_password()
         .map(|bytes| {
-            std::str::from_utf8(bytes)
-                .map(str::to_string)
-                .map_err(|_| {
-                    StoreError::Db("studio database password must be valid UTF-8".to_string())
-                })
+            std::str::from_utf8(bytes).map(str::to_string).map_err(|_| {
+                StoreError::Db("studio database password must be valid UTF-8".to_string())
+            })
         })
         .transpose()?;
     let pg = PgConfig {

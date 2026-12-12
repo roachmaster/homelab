@@ -238,7 +238,9 @@ impl GitHubWebhookConfig {
         let tok = self.dispatch_bearer_token.trim();
         if tok.is_empty()
             || tok.len() > 256
-            || tok.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || tok
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
         {
             return Err(GitHubIngestError::invalid("invalid dispatch_bearer_token"));
         }

@@ -6,12 +6,12 @@ mod model;
 mod parser;
 
 pub use graph::build_workspace_graph;
+pub(super) use model::SKIP_DIRS;
 pub use model::{
     ImplDecl, ImplMethodDecl, ImportDecl, InlineModuleParsed, ItemDecl, MacroCallInfo,
     MissingModuleInfo, ModDeclInfo, ModuleInfo, ParseErrorInfo, ParsedFile, WorkspaceGraph,
     STD_ROOTS,
 };
-pub(super) use model::SKIP_DIRS;
 pub use parser::parse_rust_source;
 
 #[cfg(test)]

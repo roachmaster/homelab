@@ -249,7 +249,11 @@ pub fn serve_artifact_fetch_chunk<R>(
     request: &ReleaseArtifactFetchRequest,
 ) -> Result<ReleaseArtifactFetchChunk, ArtifactFetchError>
 where
-    R: IoClient<Request = ReleaseFileLookup, Response = ReleaseFileSlice, Error = ArtifactFetchError>,
+    R: IoClient<
+        Request = ReleaseFileLookup,
+        Response = ReleaseFileSlice,
+        Error = ArtifactFetchError,
+    >,
 {
     validate_fetch_request(request)?;
     if !is_dns_label(authenticated_role) || request.role != authenticated_role {
@@ -304,7 +308,11 @@ where
         let end = start
             .saturating_add(request.max_bytes)
             .min(manifest_bytes.len());
-        (manifest_bytes[start..end].to_vec(), total, actual_manifest_sha)
+        (
+            manifest_bytes[start..end].to_vec(),
+            total,
+            actual_manifest_sha,
+        )
     } else {
         if !role_slice
             .iter()

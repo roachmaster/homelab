@@ -55,7 +55,9 @@ fn installed_origins_load_the_declared_public_policy_readonly_and_rotate_on_chan
                 "src/resources/deploy/k8s/environments/mission-control/{values}.yaml"
             ))];
             if gateway {
-                inputs.push(root.join("src/resources/deploy/k8s/examples/mcp-postgres-values.example.yaml"));
+                inputs.push(
+                    root.join("src/resources/deploy/k8s/examples/mcp-postgres-values.example.yaml"),
+                );
             }
             let overlay = std::env::temp_dir()
                 .join(format!("forge-access-values-{}.json", std::process::id()));

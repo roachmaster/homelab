@@ -45,12 +45,10 @@ impl Config {
         if !valid_endpoint(&config.dispatch_url, &config.credential_file, false)
             || config.grants.is_empty()
         {
-            return Err(
-                concat!(
-                    "drive_packet_notify requires a canonical private runner dispatch URL, ",
-                    "absolute credential file and grants"
-                ),
-            );
+            return Err(concat!(
+                "drive_packet_notify requires a canonical private runner dispatch URL, ",
+                "absolute credential file and grants"
+            ));
         }
         for grant in &config.grants {
             if !crate::db::postgres_admin::valid_grant_subject(&grant.subject)
@@ -190,13 +188,11 @@ impl Notifier {
             400 => return Err("runner rejected the drive packet notification fields".into()),
             401 | 403 => return Err("runner denied this drive packet notification".into()),
             409 => {
-                return Err(
-                    concat!(
-                        "drive packet notification conflicts with an existing manifest ",
-                        "for this idempotency_key"
-                    )
-                        .into(),
+                return Err(concat!(
+                    "drive packet notification conflicts with an existing manifest ",
+                    "for this idempotency_key"
                 )
+                .into())
             }
             _ => return Err(UNCERTAIN.into()),
         }

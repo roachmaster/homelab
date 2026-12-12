@@ -134,11 +134,7 @@ impl StudioModel {
         }
     }
 
-    fn apply_checkpoint(
-        &mut self,
-        checkpoint: StudioCheckpoint,
-        effects: &mut Vec<StudioEffect>,
-    ) {
+    fn apply_checkpoint(&mut self, checkpoint: StudioCheckpoint, effects: &mut Vec<StudioEffect>) {
         let Some(index) = self.projects.iter().position(|item| {
             item.node == checkpoint.project.node && item.project == checkpoint.project.project
         }) else {
@@ -528,7 +524,8 @@ impl WasmModel for StudioModel {
                                 }
                             };
                             let request_id = self.next_request_id();
-                            self.in_flight_action = Some(InFlightAction::Submit(request_id.clone()));
+                            self.in_flight_action =
+                                Some(InFlightAction::Submit(request_id.clone()));
                             emit_checkpoint = true;
                             effects.push(StudioEffect::BuildSubmit {
                                 request_id,
@@ -647,7 +644,8 @@ impl WasmModel for StudioModel {
                 {
                     self.in_flight_action = None;
                     if artifact.is_valid() && is_preview_url(&artifact.preview_url) {
-                        if let Some(current) = self.build.as_mut().and_then(|b| b.artifact.as_mut()) {
+                        if let Some(current) = self.build.as_mut().and_then(|b| b.artifact.as_mut())
+                        {
                             if current.sha256 == artifact.sha256 {
                                 current.preview_url.clone_from(&artifact.preview_url);
                             }

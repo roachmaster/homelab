@@ -113,12 +113,10 @@ mod tests {
             assert_eq!(template_workspace(&dir).unwrap().root, dir);
         }
         fs::write(root.join("workspaces.yaml"), "workspaces: false\n").unwrap();
-        assert!(
-            template_workspace(&member)
-                .err()
-                .unwrap()
-                .contains("invalid workspace index")
-        );
+        assert!(template_workspace(&member)
+            .err()
+            .unwrap()
+            .contains("invalid workspace index"));
         fs::remove_dir_all(root).unwrap();
     }
 }

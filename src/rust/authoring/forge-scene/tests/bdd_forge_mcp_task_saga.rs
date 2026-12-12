@@ -5,7 +5,6 @@
 mod support;
 
 use forge_core::io_client::IoClient;
-use forge_mcp::WORK_SUBMIT_TOOL;
 use forge_mcp::db::{
     app::McpApp,
     auth::Principal,
@@ -14,6 +13,7 @@ use forge_mcp::db::{
     task_read::TaskRead,
     SubmitRequest, SubmitResponse, SubmitTransportError,
 };
+use forge_mcp::WORK_SUBMIT_TOOL;
 use forge_scene::bdd::{ensure, verify, Steps};
 use serde_json::{json, Value};
 use std::{

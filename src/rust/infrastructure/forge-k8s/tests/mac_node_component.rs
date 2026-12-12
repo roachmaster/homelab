@@ -123,9 +123,8 @@ fn assemble_harness(cfg: MacNodeConfig) -> Harness {
     let proc_ops: Arc<dyn ProcessOps> = Arc::new(ProcessService::new(Arc::clone(
         facade.process().unwrap().raw(),
     )));
-    let outbox_ops: Arc<dyn FsOps> = Arc::new(FsService::new(Arc::clone(
-        facade.fs().unwrap().raw(),
-    )));
+    let outbox_ops: Arc<dyn FsOps> =
+        Arc::new(FsService::new(Arc::clone(facade.fs().unwrap().raw())));
 
     let clock = Arc::new(FixedMacClock::new(1_796_739_339));
     let server_provider = Singleton::new(
@@ -289,11 +288,17 @@ fn happy_path_registers_node_renews_lease_ignores_foreign_pods_and_atomically_pu
     // B5: Assigned pod transitioned Pending -> Running -> Succeeded with Started & Completed Events.
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].processed_pods.len(), 1);
-    assert_eq!(turns[0].processed_pods[0].final_phase, MacPodPhase::Succeeded);
+    assert_eq!(
+        turns[0].processed_pods[0].final_phase,
+        MacPodPhase::Succeeded
+    );
     let patches = h.kube.status_patches();
     assert_eq!(patches.len(), 2);
     assert!(matches!(patches[0].outcome, MacPodOutcome::Running { .. }));
-    assert!(matches!(patches[1].outcome, MacPodOutcome::Succeeded { .. }));
+    assert!(matches!(
+        patches[1].outcome,
+        MacPodOutcome::Succeeded { .. }
+    ));
     let events = h.kube.events();
     assert_eq!(events.len(), 2);
     assert_eq!(events[0].reason, "Started");
@@ -319,7 +324,9 @@ fn happy_path_registers_node_renews_lease_ignores_foreign_pods_and_atomically_pu
     match &git_calls[0].env {
         EnvPolicy::Cleared { retain, set } => {
             assert!(retain.is_empty());
-            let ssh_cmd = set.get("GIT_SSH_COMMAND").expect("GIT_SSH_COMMAND set on fetch");
+            let ssh_cmd = set
+                .get("GIT_SSH_COMMAND")
+                .expect("GIT_SSH_COMMAND set on fetch");
             assert!(ssh_cmd.contains("/Users/leonardo/.ssh/forge_mac_egress_homelab_ed25519"));
             assert!(ssh_cmd.contains("IdentitiesOnly=yes"));
         }
@@ -360,9 +367,12 @@ fn happy_path_registers_node_renews_lease_ignores_foreign_pods_and_atomically_pu
             .unwrap(),
         b"PACK-SOFTWARE-RF-V2"
     );
-    let mappings_raw =
-        String::from_utf8(outbox_ops.read_bytes(PathBuf::from(MAPPINGS_FILENAME)).unwrap())
-            .unwrap();
+    let mappings_raw = String::from_utf8(
+        outbox_ops
+            .read_bytes(PathBuf::from(MAPPINGS_FILENAME))
+            .unwrap(),
+    )
+    .unwrap();
     let parsed_mappings = parse_mappings_txt(&mappings_raw).unwrap();
     assert_eq!(
         parsed_mappings,
@@ -422,12 +432,15 @@ homelab homelab-11111111.bundle 1111111111111111111111111111111111111111 12
         tolerates_mac_egress: true,
         requested_repos: vec!["homelab".into()],
     });
-    h.proc.push_exit(128, b"", b"Permission denied (publickey).");
+    h.proc
+        .push_exit(128, b"", b"Permission denied (publickey).");
     let rep1 = h.server.reconcile_once().unwrap();
     assert_eq!(rep1.processed_pods[0].final_phase, MacPodPhase::Failed);
     assert_eq!(rep1.processed_pods[0].reason, "FetchFailed");
     assert_eq!(
-        outbox_ops.read_bytes(PathBuf::from(MAPPINGS_FILENAME)).unwrap(),
+        outbox_ops
+            .read_bytes(PathBuf::from(MAPPINGS_FILENAME))
+            .unwrap(),
         baseline_mappings.as_bytes()
     );
 
@@ -479,7 +492,9 @@ homelab homelab-11111111.bundle 1111111111111111111111111111111111111111 12
         b"BASELINE-PACK"
     );
     assert_eq!(
-        outbox_ops.read_bytes(PathBuf::from(MAPPINGS_FILENAME)).unwrap(),
+        outbox_ops
+            .read_bytes(PathBuf::from(MAPPINGS_FILENAME))
+            .unwrap(),
         baseline_mappings.as_bytes()
     );
 }
@@ -580,7 +595,10 @@ fn pruning_preserves_prefix_sharing_active_repos_and_keeps_mappings_valid() {
 
     // Pre-populate active homelab-tools bundle + superseded homelab bundle + mappings.txt.
     outbox_ops
-        .write_bytes(PathBuf::from("homelab-00000000.bundle"), b"OLD-HOMELAB".to_vec())
+        .write_bytes(
+            PathBuf::from("homelab-00000000.bundle"),
+            b"OLD-HOMELAB".to_vec(),
+        )
         .unwrap();
     outbox_ops
         .write_bytes(
@@ -661,8 +679,12 @@ fn pruning_preserves_prefix_sharing_active_repos_and_keeps_mappings_valid() {
         .exists(PathBuf::from("homelab-tools-484ec859.bundle"))
         .unwrap());
 
-    let raw = String::from_utf8(outbox_ops.read_bytes(PathBuf::from(MAPPINGS_FILENAME)).unwrap())
-        .unwrap();
+    let raw = String::from_utf8(
+        outbox_ops
+            .read_bytes(PathBuf::from(MAPPINGS_FILENAME))
+            .unwrap(),
+    )
+    .unwrap();
     let parsed = parse_mappings_txt(&raw).unwrap();
     assert_eq!(parsed.len(), 2);
     for row in &parsed {
@@ -754,8 +776,9 @@ fn lease_renews_independently_during_slow_egress_execution() {
     }
     let host_fs: Arc<dyn FsOps> = Arc::new(FsService::from_io(host_mem));
     let clock = Arc::new(FixedMacClock::new(1_796_739_339));
-    let server = MacNodeServer::with_clock(cfg, kube.clone(), blocking_proc, outbox_ops, host_fs, clock)
-        .with_heartbeat_interval(Duration::from_millis(15));
+    let server =
+        MacNodeServer::with_clock(cfg, kube.clone(), blocking_proc, outbox_ops, host_fs, clock)
+            .with_heartbeat_interval(Duration::from_millis(15));
 
     server.startup().unwrap();
     kube.seed_pod(MacAssignedPod {

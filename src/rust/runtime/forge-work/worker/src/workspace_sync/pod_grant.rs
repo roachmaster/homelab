@@ -268,11 +268,12 @@ where
                 .as_ref()
                 .ok_or_else(|| "publish order missing grant reference".to_owned())?;
             let GrantStoreResult::VerifiedPublishReceipt(raw_receipt) =
-                self.store.execute(GrantStoreRequest::VerifiedPublishReceipt {
-                    lease: intent.lease,
-                    job,
-                    pod,
-                })?
+                self.store
+                    .execute(GrantStoreRequest::VerifiedPublishReceipt {
+                        lease: intent.lease,
+                        job,
+                        pod,
+                    })?
             else {
                 return Err("missing authoritative publish receipt response".into());
             };
@@ -281,7 +282,12 @@ where
             };
             let parsed: VerifiedPublishReceipt = serde_json::from_value(receipt_value.clone())
                 .map_err(|_| "invalid authoritative publish receipt".to_owned())?;
-            parsed.validate_for(&intent.assignment, &intent.main, intent.lease, publish_grant)?;
+            parsed.validate_for(
+                &intent.assignment,
+                &intent.main,
+                intent.lease,
+                publish_grant,
+            )?;
             Some(receipt_value)
         } else {
             None

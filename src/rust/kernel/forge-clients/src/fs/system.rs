@@ -584,9 +584,8 @@ fn ensure_copy_tree_dir(to: &Path, rooted: Option<&Path>) -> Result<(), FsError>
                 )));
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&cur).map_err(|err| {
-                    FsError::Io(format!("create_dir {}: {err}", cur.display()))
-                })?;
+                fs::create_dir(&cur)
+                    .map_err(|err| FsError::Io(format!("create_dir {}: {err}", cur.display())))?;
             }
             Err(err) => {
                 return Err(FsError::Io(format!(
@@ -624,7 +623,11 @@ fn copy_tree_file(src_path: &Path, dst_path: &Path, rooted: Option<&Path>) -> Re
         })?;
         let fd = open(
             dst_path,
-            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_TRUNC | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+            OFlag::O_WRONLY
+                | OFlag::O_CREAT
+                | OFlag::O_TRUNC
+                | OFlag::O_NOFOLLOW
+                | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(0o666),
         )
         .map_err(|err| {

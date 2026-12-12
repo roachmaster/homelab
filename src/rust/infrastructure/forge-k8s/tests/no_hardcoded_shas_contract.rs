@@ -14,12 +14,7 @@ use forge_k8s::{
     port::CliHelmClient,
 };
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
 fn repo_root() -> PathBuf {
     let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");

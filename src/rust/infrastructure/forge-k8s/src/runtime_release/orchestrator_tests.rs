@@ -93,7 +93,9 @@ impl IoClient for ScriptedPointer {
             }
             PointerRequest::PruneExcept { role, .. } => {
                 self.log.push(format!("prune:{role}"));
-                Ok(PointerResponse::Pruned { removed: Vec::new() })
+                Ok(PointerResponse::Pruned {
+                    removed: Vec::new(),
+                })
             }
         }
     }
@@ -161,10 +163,9 @@ fn dependency_order_restarts_prerequisites_before_later_services() {
             .collect::<Vec<_>>(),
         vec!["pg-proxy", "event-relay", "portal"]
     );
-    assert!(outcomes.iter().all(|outcome| matches!(
-        outcome.settlement,
-        Settlement::Activated { .. }
-    )));
+    assert!(outcomes
+        .iter()
+        .all(|outcome| matches!(outcome.settlement, Settlement::Activated { .. })));
     assert_eq!(
         harness.log.entries(),
         vec![
@@ -186,13 +187,7 @@ fn readiness_watch_activates_without_revert_or_defect() {
     let mut harness = harness(true);
     let outcomes = harness
         .orchestrator
-        .drive(vec![request(
-            "mcp",
-            "mission-control",
-            "forge-mcp",
-            3,
-            4,
-        )])
+        .drive(vec![request("mcp", "mission-control", "forge-mcp", 3, 4)])
         .unwrap();
     assert_eq!(
         outcomes,
@@ -238,14 +233,20 @@ fn startup_failure_reverts_latest_and_files_one_release_defect() {
         }]
     );
     let entries = harness.log.entries();
-    let revert_at = entries.iter().position(|entry| entry == "revert:pg-proxy").unwrap();
+    let revert_at = entries
+        .iter()
+        .position(|entry| entry == "revert:pg-proxy")
+        .unwrap();
     let defect_at = entries
         .iter()
         .position(|entry| entry == "defect:forge.defects.release.pg-proxy")
         .unwrap();
     assert!(revert_at < defect_at);
     assert_eq!(
-        entries.iter().filter(|entry| entry.starts_with("watch:")).count(),
+        entries
+            .iter()
+            .filter(|entry| entry.starts_with("watch:"))
+            .count(),
         2,
         "failed boot and previous slice are both watched inside the bound"
     );
@@ -268,7 +269,13 @@ fn abi_epoch_increment_releases_coupled_roles_together() {
         .drive(vec![
             request("pg-proxy", "database", "forge-pg-proxy", 1, 4),
             request("event-relay", "cicd", "forge-event-relay", 1, 4),
-            request("source-agent", "mission-control", "forge-source-agent", 1, 4),
+            request(
+                "source-agent",
+                "mission-control",
+                "forge-source-agent",
+                1,
+                4,
+            ),
             request("portal", "mission-control", "forge-portal", 1, 4),
         ])
         .unwrap();
@@ -303,7 +310,10 @@ fn abi_epoch_increment_releases_coupled_roles_together() {
         vec!["source-agent", "portal"]
     );
     let entries = harness.log.entries();
-    let first_watch = entries.iter().position(|entry| entry.starts_with("watch:")).unwrap();
+    let first_watch = entries
+        .iter()
+        .position(|entry| entry.starts_with("watch:"))
+        .unwrap();
     assert!(
         entries[..first_watch]
             .iter()
@@ -341,7 +351,9 @@ fn payload_parser_accepts_the_ten_field_restart_contract() {
     });
     let parsed = parse_restart_payload(&serde_json::to_vec(&body).unwrap()).unwrap();
     assert_eq!(parsed, request);
-    body.as_object_mut().unwrap().insert("extra".into(), serde_json::json!(true));
+    body.as_object_mut()
+        .unwrap()
+        .insert("extra".into(), serde_json::json!(true));
     assert!(parse_restart_payload(&serde_json::to_vec(&body).unwrap()).is_err());
     assert!(validate_request(&request).is_ok());
 }
@@ -352,12 +364,16 @@ fn filesystem_pointer_rewrites_latest_onto_previous_and_prunes() {
     let root = PathBuf::from("/owned/pg-proxy");
     let previous = version(1);
     let target = version(2);
-    fs.execute(FsRequest::CreateDirAll(root.join("versions").join(&previous)))
-        .unwrap();
+    fs.execute(FsRequest::CreateDirAll(
+        root.join("versions").join(&previous),
+    ))
+    .unwrap();
     fs.execute(FsRequest::CreateDirAll(root.join("versions").join(&target)))
         .unwrap();
-    fs.execute(FsRequest::CreateDirAll(root.join("versions").join(version(9))))
-        .unwrap();
+    fs.execute(FsRequest::CreateDirAll(
+        root.join("versions").join(version(9)),
+    ))
+    .unwrap();
     fs.execute(FsRequest::SymlinkDir {
         target: PathBuf::from(format!("versions/{previous}")),
         link: root.join("previous"),
@@ -382,8 +398,13 @@ fn filesystem_pointer_rewrites_latest_onto_previous_and_prunes() {
             previous_version: previous.clone(),
         }
     );
-    match fs.execute(FsRequest::ReadLink(root.join("latest"))).unwrap() {
-        FsResponse::Path(target) => assert_eq!(target, PathBuf::from(format!("versions/{previous}"))),
+    match fs
+        .execute(FsRequest::ReadLink(root.join("latest")))
+        .unwrap()
+    {
+        FsResponse::Path(target) => {
+            assert_eq!(target, PathBuf::from(format!("versions/{previous}")))
+        }
         other => panic!("unexpected {other:?}"),
     }
     let pruned = pointer

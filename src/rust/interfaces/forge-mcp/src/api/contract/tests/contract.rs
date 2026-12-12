@@ -181,7 +181,10 @@ fn drive_packet_notify_validates_paths_branches_and_projects_dispatch_body() {
     );
 
     let mut missing_branch = args;
-    missing_branch.as_object_mut().unwrap().remove("target_branch");
+    missing_branch
+        .as_object_mut()
+        .unwrap()
+        .remove("target_branch");
     assert_eq!(
         parse_tool_call(DRIVE_PACKET_NOTIFY_TOOL, &missing_branch)
             .unwrap_err()

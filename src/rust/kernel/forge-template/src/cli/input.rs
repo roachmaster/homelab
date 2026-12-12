@@ -219,7 +219,11 @@ fn parse_render(mut args: std::vec::IntoIter<OsString>) -> Result<Invocation, Cl
     })
 }
 
-pub(super) fn append_binding(bindings: &mut Vec<Binding>, option: &str, input: &str) -> Result<(), CliError> {
+pub(super) fn append_binding(
+    bindings: &mut Vec<Binding>,
+    option: &str,
+    input: &str,
+) -> Result<(), CliError> {
     if bindings.len() == MAX_BINDINGS {
         return Err(usage("at most 128 named bindings are accepted"));
     }

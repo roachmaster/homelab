@@ -7,17 +7,12 @@ use forge_ui::{
 use serde::{Deserialize, Serialize};
 
 /// Presentation bindings emitted for the Studio declarative DOM.
-pub type StudioPresentation<Action = StudioAction> =
-    forge_ui::ViewModel<Action, StudioInputAction>;
+pub type StudioPresentation<Action = StudioAction> = forge_ui::ViewModel<Action, StudioInputAction>;
 
 /// Typed Studio worker output frame carrying presentation bindings, prepared
 /// side effects, and an optional Rust-owned checkpoint snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ViewModel<
-    Action = StudioAction,
-    Effect = StudioEffect,
-    Checkpoint = StudioCheckpoint,
-> {
+pub struct ViewModel<Action = StudioAction, Effect = StudioEffect, Checkpoint = StudioCheckpoint> {
     pub protocol_version: u16,
     pub view: StudioPresentation<Action>,
     pub effects: Vec<Effect>,
@@ -174,10 +169,7 @@ impl StudioBuild {
                 .events
                 .windows(2)
                 .all(|pair| pair[0].sequence < pair[1].sequence)
-            && self
-                .artifact
-                .as_ref()
-                .is_none_or(StudioArtifact::is_valid)
+            && self.artifact.as_ref().is_none_or(StudioArtifact::is_valid)
     }
 }
 

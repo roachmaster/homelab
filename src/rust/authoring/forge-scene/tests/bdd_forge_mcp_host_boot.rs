@@ -1,10 +1,10 @@
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
-use forge_mcp::{McRequest, McResponse, WorkView};
 use forge_mcp::host::boot::memory::MemoryClient;
 use forge_mcp::host::boot::{register, register_with, Config};
 use forge_mcp::host::FakePort;
+use forge_mcp::{McRequest, McResponse, WorkView};
 use forge_scene::bdd::{ensure, verify, Steps};
 
 const FEATURE: &str = include_str!("../features/forge_mcp_host_boot.feature");

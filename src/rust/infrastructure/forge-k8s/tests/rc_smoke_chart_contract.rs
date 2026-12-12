@@ -216,10 +216,7 @@ fn forge_rc_smoke_renders_dual_sidecar_and_db_only_modes_and_rejects_bad_inputs(
 
     // Prebuilt binary mode stages /runtime/rc-smoke-runner.
     let mut prebuilt_strings = base_strings.clone();
-    prebuilt_strings.insert(
-        "smokeBinaryPath".into(),
-        "/mnt/data/rc/rc-smoke-bin".into(),
-    );
+    prebuilt_strings.insert("smokeBinaryPath".into(), "/mnt/data/rc/rc-smoke-bin".into());
     let prebuilt = render
         .run(HelmTemplateInput {
             set_string_values: prebuilt_strings,

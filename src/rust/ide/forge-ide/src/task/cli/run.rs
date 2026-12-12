@@ -60,7 +60,11 @@ fn resolve_root(root: PathBuf) -> Result<PathBuf, String> {
 fn execute(invocation: Invocation) -> Result<(Vec<u8>, u8), String> {
     let mut ast_format = AstFormat::Yaml;
     let (app, route, command) = match invocation {
-        Invocation::Help => (bridge::<NativeFiles>(None, None)?, HELP_ROUTE, Command::Help),
+        Invocation::Help => (
+            bridge::<NativeFiles>(None, None)?,
+            HELP_ROUTE,
+            Command::Help,
+        ),
         Invocation::Inspect(root) => {
             let root = resolve_root(root)?;
             let group =

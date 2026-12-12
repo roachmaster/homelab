@@ -45,14 +45,13 @@ async fn seed_rc_defect(
         .await
         .unwrap();
     let tx = client.transaction().await.unwrap();
-    tx
-        .execute(
-            "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
+    tx.execute(
+        "INSERT INTO forge_kernel.artifacts (sha256, media_type, byte_len, body) \
              VALUES ($1, 'text/plain', $2, $3) ON CONFLICT DO NOTHING",
-            &[&artifact_sha, &byte_len, &body],
-        )
-        .await
-        .unwrap();
+        &[&artifact_sha, &byte_len, &body],
+    )
+    .await
+    .unwrap();
     tx
         .execute(
             "INSERT INTO forge_kernel.orchestrations \
@@ -76,30 +75,29 @@ async fn seed_rc_defect(
         )
         .await
         .unwrap();
-    tx
-        .execute(
-            "INSERT INTO forge_kernel.branch_defects \
+    tx.execute(
+        "INSERT INTO forge_kernel.branch_defects \
              (defect_id, owner_id, project_alias, guardian_turn_id, failed_tier, required_order, \
               healthy_anchor_oid, healthy_tree_sha, culprit_oid, author_agent, source_branch, \
               repro_target, failure_summary, failure_artifact_sha256, max_attempts) \
              VALUES ($1, $2, $3, $4, 'rc', 3, $5, $6, $7, $8, $9, 'rc-smoke', \
                      'order-3 browser e2e failed', $10, $11)",
-            &[
-                &defect_id,
-                &owner,
-                &project,
-                &turn_id,
-                &anchor,
-                &tree,
-                &culprit_oid,
-                &author,
-                &source_branch,
-                &artifact_sha,
-                &max_attempts,
-            ],
-        )
-        .await
-        .unwrap();
+        &[
+            &defect_id,
+            &owner,
+            &project,
+            &turn_id,
+            &anchor,
+            &tree,
+            &culprit_oid,
+            &author,
+            &source_branch,
+            &artifact_sha,
+            &max_attempts,
+        ],
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     (turn_id, defect_id)
 }

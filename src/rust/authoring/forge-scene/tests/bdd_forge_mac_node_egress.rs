@@ -120,9 +120,8 @@ impl MacNodeWorld {
         let proc_ops: Arc<dyn ProcessOps> = Arc::new(ProcessService::new(Arc::clone(
             facade.process().unwrap().raw(),
         )));
-        let outbox_ops: Arc<dyn FsOps> = Arc::new(FsService::new(Arc::clone(
-            facade.fs().unwrap().raw(),
-        )));
+        let outbox_ops: Arc<dyn FsOps> =
+            Arc::new(FsService::new(Arc::clone(facade.fs().unwrap().raw())));
         let clock = Arc::new(FixedMacClock::new(1_796_739_339));
         let provider = Singleton::new(
             mac_factories

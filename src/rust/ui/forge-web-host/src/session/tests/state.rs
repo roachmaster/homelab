@@ -54,22 +54,37 @@ fn session_config_validation_rejects_bad_limits_cookie_and_csp() {
 
     let mut cfg = SessionConfig::default();
     cfg.pairing_ttl = Duration::ZERO;
-    assert_eq!(cfg.validate(), Err(SessionError::Configuration("invalid limits")));
+    assert_eq!(
+        cfg.validate(),
+        Err(SessionError::Configuration("invalid limits"))
+    );
 
     let mut cfg = SessionConfig::default();
     cfg.pairing_ttl = MAX_PAIRING_TTL + Duration::from_secs(1);
-    assert_eq!(cfg.validate(), Err(SessionError::Configuration("invalid limits")));
+    assert_eq!(
+        cfg.validate(),
+        Err(SessionError::Configuration("invalid limits"))
+    );
 
     let mut cfg = SessionConfig::default();
     cfg.session_ttl = Duration::ZERO;
-    assert_eq!(cfg.validate(), Err(SessionError::Configuration("invalid limits")));
+    assert_eq!(
+        cfg.validate(),
+        Err(SessionError::Configuration("invalid limits"))
+    );
 
     let mut cfg = SessionConfig::default();
     cfg.session_ttl = MAX_SESSION_TTL + Duration::from_secs(1);
-    assert_eq!(cfg.validate(), Err(SessionError::Configuration("invalid limits")));
+    assert_eq!(
+        cfg.validate(),
+        Err(SessionError::Configuration("invalid limits"))
+    );
 
     let cfg = SessionConfig::default().with_max_pairing_attempts(0);
-    assert_eq!(cfg.validate(), Err(SessionError::Configuration("invalid limits")));
+    assert_eq!(
+        cfg.validate(),
+        Err(SessionError::Configuration("invalid limits"))
+    );
 
     let cfg = SessionConfig::default().with_cookie_name("bad;name");
     assert_eq!(
@@ -86,7 +101,9 @@ fn session_config_validation_rejects_bad_limits_cookie_and_csp() {
     let cfg = SessionConfig::default().with_csp("default-src 'none'\r\nX-Injected: 1");
     assert_eq!(
         cfg.validate(),
-        Err(SessionError::Configuration("invalid content-security-policy"))
+        Err(SessionError::Configuration(
+            "invalid content-security-policy"
+        ))
     );
     assert!(validate_csp("").is_err());
     assert!(validate_csp(DEFAULT_CSP).is_ok());
@@ -269,7 +286,10 @@ fn trusted_proxy_resume_opens_reuses_active_and_rotates_on_expiry() {
     // Default-body convenience `resume_proxy_at` resets body on subsequent rotation.
     session.body_mut().counter = 99;
     let later = after + Duration::from_secs(30);
-    assert_eq!(session.resume_proxy_at(later).unwrap(), ResumeOutcome::Rotated);
+    assert_eq!(
+        session.resume_proxy_at(later).unwrap(),
+        ResumeOutcome::Rotated
+    );
     assert_eq!(*session.body(), AppBody::default());
 }
 

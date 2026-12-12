@@ -5,10 +5,8 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use super::admission::{alias_ok, checked_keys, invalid, is_int, not_found, revision_ok, Rejected};
 use crate::artifact;
-use super::admission::{
-    alias_ok, checked_keys, invalid, is_int, not_found, revision_ok, Rejected,
-};
 
 pub const PROFILE: &str = "static-web";
 

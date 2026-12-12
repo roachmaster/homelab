@@ -337,7 +337,9 @@ where
                 .then_with(|| pa.name.cmp(&pb.name))
         });
 
-        let cap_deferred = eligible.len().saturating_sub(self.config.max_deletes_per_run);
+        let cap_deferred = eligible
+            .len()
+            .saturating_sub(self.config.max_deletes_per_run);
         eligible.truncate(self.config.max_deletes_per_run);
 
         let mut already_absent = 0usize;
@@ -569,7 +571,11 @@ pub fn parse_rfc3339_unix_secs(raw: &str) -> Result<u64, K8sError> {
         && matches!(tail.as_bytes()[0], b'+' | b'-')
         && tail.as_bytes()[3] == b':'
     {
-        let sign = if tail.as_bytes()[0] == b'+' { 1i64 } else { -1i64 };
+        let sign = if tail.as_bytes()[0] == b'+' {
+            1i64
+        } else {
+            -1i64
+        };
         let oh: i64 = tail[1..3].parse().map_err(|_| err())?;
         let om: i64 = tail[4..6].parse().map_err(|_| err())?;
         if oh > 23 || om > 59 {
