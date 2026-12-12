@@ -348,6 +348,13 @@ GRANT SELECT, INSERT ON forge_kernel.sub_events, forge_kernel.outbox TO forge_wo
 GRANT USAGE, SELECT ON SEQUENCE forge_kernel.outbox_outbox_seq_seq TO forge_workspace_supervisor;
 GRANT EXECUTE ON FUNCTION forge_kernel._sub_event_artifact_entitled(text) TO forge_workspace_supervisor;
 \endif
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=89 AND name='workspace_publish_candidate_binding') AS has_workspace_publish_candidate_binding
+\gset
+\if :has_workspace_publish_candidate_binding
+REVOKE ALL ON FUNCTION forge_agent.record_verified_publish_receipt(text, text, text, uuid, text, text, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION forge_agent.record_verified_publish_receipt(text, text, text, uuid, text, text, text, text)
+    TO forge_agent, forge_coding_reconciler;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in
