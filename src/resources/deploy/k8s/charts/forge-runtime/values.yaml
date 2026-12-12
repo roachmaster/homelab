@@ -38,6 +38,8 @@ accessPolicy: {}
 # and optional release-stager sidecar (sub-slice B).
 ownedRelease:
   manageOwnedClaims: false
+  # Static, prebound local PVs use this class for both ends of an owned projection.
+  manualProjectionClass: forge-release-manual-projection
   storageClass: forge-workspace-local
   claimSize: 2Gi
   globalBinariesClaim: forge-release-binaries
@@ -112,4 +114,3 @@ orchestrator:
   natsSecret: ""
   distributionClaim: ""
   binarySubPath: latest/bin/forge-release-orchestrator
-  ownedHostRoot: /var/lib/forge-release/owned
