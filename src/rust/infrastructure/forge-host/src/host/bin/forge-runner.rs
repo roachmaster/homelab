@@ -5,13 +5,14 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
 use forge_host::runner_http::{
-    configured_listener, load_artifact_fetch_role_tokens, load_coding_worker_token,
-    load_drive_packet_token, load_github_ingress_credentials, load_github_observer_credentials,
-    load_release_publish_token, load_service_stager_token, load_task_control_token,
-    load_task_submit_token, load_token, load_work_config, serve_with_scoped_credentials,
-    DefectDlqIngress, GitHubObserverIngress, ReleaseArtifactFetchIngress, ReleasePublisher,
-    ServiceStagerIngress, Services,
+    configured_listener, load_artifact_fetch_role_tokens, load_branch_guardian_token,
+    load_coding_worker_token, load_drive_packet_token, load_github_ingress_credentials,
+    load_github_observer_credentials, load_release_publish_token, load_service_stager_token,
+    load_task_control_token, load_task_submit_token, load_token, load_work_config,
+    serve_with_scoped_credentials, CliRcSmokeJobLauncher, DefectDlqIngress, GitHubObserverIngress,
+    RcSmokeIngress, ReleaseArtifactFetchIngress, ReleasePublisher, ServiceStagerIngress, Services,
 };
 use forge_postgres::runner_composition::{
     create_drive_packet_service, create_usage_service, create_work_service, runner_pg_config,
@@ -228,6 +229,21 @@ fn main() {
         ],
     )
     .unwrap_or_else(|error| fail(&error));
+    let branch_guardian_token = load_branch_guardian_token(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
+            service_stager_token.as_deref(),
+            coding_worker_token.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
     let service_stager = service_stager_token
         .map(|credential| ServiceStagerIngress::for_postgres(workspace.clone(), credential));
     let global_release_root = environ
@@ -252,6 +268,23 @@ fn main() {
     };
     let defect_dlq = coding_worker_token
         .map(|credential| DefectDlqIngress::for_postgres(workspace.clone(), credential));
+    let rc_smoke = branch_guardian_token.map(|credential| {
+        let chart_dir = environ
+            .get("FORGE_RC_SMOKE_CHART_DIR")
+            .cloned()
+            .unwrap_or_else(|| "/opt/homelab-forge/charts/forge-rc-smoke".into());
+        let kubeconfig = environ
+            .get("FORGE_RC_SMOKE_KUBECONFIG")
+            .filter(|v| !v.trim().is_empty())
+            .map(std::path::PathBuf::from);
+        let proc = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+            ProcessConfig::default(),
+        )));
+        RcSmokeIngress::new(
+            Arc::new(CliRcSmokeJobLauncher::new(proc, chart_dir, kubeconfig)),
+            credential,
+        )
+    });
     let release_publisher = release_publish_token
         .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
     let ready = Arc::new(AtomicBool::new(true));
@@ -268,6 +301,7 @@ fn main() {
         artifact_fetch,
         github_observer,
         defect_dlq,
+        rc_smoke,
         workspace,
         work: work_service,
         usage: usage_service,

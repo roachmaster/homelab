@@ -42,7 +42,14 @@ pub fn reconcile(
             shadows_removed: Vec::new(),
         });
     }
-    let script = nft::transaction_script(&policy.ruleset, &policy.table, &shadows, drifted);
+    let delete_declared_first = drifted && nft::base_chains_incompatible(&live, &policy.table);
+    let script = nft::transaction_script(
+        &policy.ruleset,
+        &policy.table,
+        &shadows,
+        drifted,
+        delete_declared_first,
+    );
     apply_ruleset(proc, &script)?;
     Ok(ReconcileReport {
         outcome: Outcome::Applied,

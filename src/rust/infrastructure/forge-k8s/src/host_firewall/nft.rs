@@ -93,21 +93,61 @@ pub(crate) fn table_drifted(live: &Ruleset, declared: &TableModel) -> bool {
     !live.tables.iter().any(|table| table == declared)
 }
 
+/// True when the declared table already exists live with a chain whose
+/// netfilter base-chain header (`type`, `hook`, `priority`) differs from the
+/// declaration, or with a stale chain absent from the declaration.
+///
+/// Linux netfilter returns `EOPNOTSUPP` ("Operation not supported") if a
+/// transaction tries to alter an existing base chain's type/hook/priority via
+/// `flush table` + redefine; deleting and redefining the table inside the same
+/// atomic `nft -f -` transaction recreates the base chains cleanly.
+pub(crate) fn base_chains_incompatible(live: &Ruleset, declared: &TableModel) -> bool {
+    let Some(existing) = live
+        .tables
+        .iter()
+        .find(|table| table.family == declared.family && table.name == declared.name)
+    else {
+        return false;
+    };
+    existing.chains.iter().any(|live_chain| {
+        match declared
+            .chains
+            .iter()
+            .find(|decl_chain| decl_chain.name == live_chain.name)
+        {
+            Some(decl_chain) => {
+                live_chain.kind != decl_chain.kind
+                    || live_chain.hook != decl_chain.hook
+                    || live_chain.priority != decl_chain.priority
+            }
+            None => true,
+        }
+    })
+}
+
 pub(crate) fn transaction_script(
     ruleset: &str,
     declared: &TableModel,
     shadows: &[TableModel],
     replace: bool,
+    delete_declared_first: bool,
 ) -> String {
     let mut script = String::new();
     for shadow in shadows {
         script.push_str(&format!("delete table {} {}\n", shadow.family, shadow.name));
     }
     if replace {
-        script.push_str(&format!(
-            "add table {} {}\nflush table {} {}\n",
-            declared.family, declared.name, declared.family, declared.name
-        ));
+        if delete_declared_first {
+            script.push_str(&format!(
+                "delete table {} {}\n",
+                declared.family, declared.name
+            ));
+        } else {
+            script.push_str(&format!(
+                "add table {} {}\nflush table {} {}\n",
+                declared.family, declared.name, declared.family, declared.name
+            ));
+        }
         script.push_str(ruleset.trim());
         script.push('\n');
     }

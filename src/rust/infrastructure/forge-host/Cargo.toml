@@ -10,9 +10,9 @@ autotests = false
 [features]
 default = ["host", "portal-release-actor", "services", "hello-service"]
 host = [
-    "dep:ctrlc", "dep:forge-ci-common", "forge-clients/jetstream", "dep:forge-postgres",
-    "dep:forge-work",
-    "dep:forge-usage", "dep:serde_json", "dep:ureq",
+    "dep:ctrlc", "dep:forge-ci-common", "forge-clients/jetstream", "forge-clients/process",
+    "dep:forge-postgres", "dep:forge-work", "dep:forge-usage", "dep:serde_json", "dep:sha2",
+    "dep:ureq",
 ]
 portal-release-actor = ["dep:forge-ci-common", "forge-clients/process", "dep:nix", "dep:serde_json", "dep:sha2"]
 services = ["forge-clients/process", "dep:nix", "dep:serde", "dep:serde_yaml_ng"]
@@ -53,6 +53,11 @@ workspace = true
 [[bin]]
 name = "forge-agent-proxy"
 path = "src/host/bin/forge-agent-proxy.rs"
+required-features = ["host"]
+
+[[bin]]
+name = "forge-branch-guardian"
+path = "src/host/bin/forge-branch-guardian.rs"
 required-features = ["host"]
 
 [[bin]]

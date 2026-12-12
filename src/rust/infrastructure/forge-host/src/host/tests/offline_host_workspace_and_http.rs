@@ -90,6 +90,7 @@ fn runner_http_rejects_bad_headers_methods_tokens_and_bodies() {
         artifact_fetch: None,
         github_observer: None,
         defect_dlq: None,
+        rc_smoke: None,
         drive_packets: None,
     });
 

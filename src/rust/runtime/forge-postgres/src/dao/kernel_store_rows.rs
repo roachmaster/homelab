@@ -2,10 +2,11 @@
 
 use crate::error::AdapterError;
 use crate::io_client::DatabaseRow;
+use crate::tx::Tx;
 use chrono::{DateTime, Utc};
 use forge_work::kernel::{
-    KernelError, LifecycleKind, NodeRole, OrchestrationHead, OrchestrationStatus, OutboxRecord,
-    SubEventPayload, SubEventRecord, VisibilityBoundary,
+    ArtifactBlob, KernelError, LifecycleKind, NodeRole, OrchestrationHead, OrchestrationStatus,
+    OutboxRecord, SubEventPayload, SubEventRecord, VisibilityBoundary,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -115,4 +116,70 @@ pub(crate) fn decode_outbox(row: &DatabaseRow) -> Result<OutboxRecord, KernelErr
         confirmed_at_ms: confirmed_at.map(|dt| dt.timestamp_millis()),
         created_at_ms: created_at.timestamp_millis(),
     })
+}
+
+pub(crate) fn validate_artifact_binding(
+    referenced_sha: Option<&str>,
+    supplied: Option<&ArtifactBlob>,
+) -> Result<(), KernelError> {
+    if let Some(art) = supplied {
+        art.validate()?;
+        if let Some(digest) = referenced_sha {
+            if art.sha256 != digest {
+                return Err(KernelError::Validation(format!(
+                    "supplied artifact sha256 `{}` does not match command artifact_sha256 `{digest}`",
+                    art.sha256
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn required_start_capability(actor_id: &str, node_name: &str) -> Option<&'static str> {
+    if actor_id == "mcp.drive_packet" || node_name == "drive.packet_notified" {
+        Some("drive.packet.notify")
+    } else if actor_id == "forge_github_observer" {
+        Some("git.github.event.ingest")
+    } else if actor_id == "forge_branch_guardian" {
+        Some("guardian.turn.claim")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn verify_principal_enrolled_tx(
+    tx: &mut Tx<'_, '_>,
+    owner_id: &str,
+    visibility_boundary: VisibilityBoundary,
+    project_alias: &str,
+    actor_id: &str,
+    capability: Option<&str>,
+) -> Result<(), KernelError> {
+    let boundary = visibility_boundary.as_str();
+    let rows = tx
+        .query_rows(
+            "SELECT 1 \
+               FROM forge_kernel.principals p \
+               JOIN forge_kernel.capability_grants g \
+                 ON g.principal_id = p.principal_id \
+              WHERE p.principal_id = $1 \
+                AND p.owner_id = $2 \
+                AND p.active = true \
+                AND g.owner_id = $2 \
+                AND g.project_alias = $3 \
+                AND ($4::text IS NULL OR g.capability = $4) \
+                AND g.revoked_at IS NULL \
+                AND (g.expires_at IS NULL OR g.expires_at > pg_catalog.clock_timestamp()) \
+                AND ($5 = 'internal' OR (p.visibility_boundary = 'external' AND g.visibility_boundary = 'external')) \
+              LIMIT 1",
+            &[&actor_id, &owner_id, &project_alias, &capability, &boundary],
+        )
+        .map_err(map_adapter_err)?;
+    if rows.is_empty() {
+        return Err(KernelError::Unauthorized(format!(
+            "principal `{actor_id}` is not enrolled with an active capability grant for `{project_alias}`"
+        )));
+    }
+    Ok(())
 }

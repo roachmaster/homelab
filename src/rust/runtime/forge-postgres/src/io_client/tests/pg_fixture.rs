@@ -335,6 +335,29 @@ impl DisposablePostgresCluster {
         Ok(())
     }
 
+    /// Run `sql/management/enroll-kernel-principals.sql` as `forge_agent_owner`
+    /// parameterized by `owner` and `project`.
+    pub fn enroll_kernel_principals(&self, owner: &str, project: &str) -> Result<(), String> {
+        let sql = sql_dir();
+        let mut args = self.psql_args("postgres");
+        args.extend([
+            "-d".to_string(),
+            "forge_agent".to_string(),
+            "-v".to_string(),
+            format!("forge_owner={owner}"),
+            "-v".to_string(),
+            format!("forge_project={project}"),
+            "-c".to_string(),
+            "SET ROLE forge_agent_owner".to_string(),
+            "-f".to_string(),
+            sql.join("management/enroll-kernel-principals.sql")
+                .to_string_lossy()
+                .into_owned(),
+        ]);
+        run("psql", &args, 40)?;
+        Ok(())
+    }
+
     pub fn stop(&mut self) {
         if self.stopped {
             return;

@@ -8,7 +8,9 @@ use forge_core::io_client::IoClient;
 pub mod dlq;
 #[cfg(feature = "worker")]
 pub mod git_objects;
+pub mod git_ref;
 pub mod routes;
+pub mod suite_runner;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BranchGuardianConfig {
@@ -852,6 +854,8 @@ fn valid_hex(value: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+#[cfg(test)]
+mod ports_tests;
 #[cfg(test)]
 mod tests;
 

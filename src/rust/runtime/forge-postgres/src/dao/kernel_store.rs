@@ -2,6 +2,7 @@
 
 use super::kernel_store_rows::{
     decode_head, decode_outbox, decode_sub_event, map_adapter_err, ms_to_utc,
+    required_start_capability, validate_artifact_binding, verify_principal_enrolled_tx,
 };
 use crate::boot::native_transactions;
 use crate::config::PgConfig;
@@ -34,6 +35,7 @@ pub struct PgKernelStore {
     owner_id: String,
     visibility_boundary: VisibilityBoundary,
     transactions: Arc<dyn TransactionClient>,
+    enforce_principals: bool,
 }
 
 impl PgKernelStore {
@@ -43,6 +45,7 @@ impl PgKernelStore {
             owner_id,
             visibility_boundary,
             transactions: native_transactions(config),
+            enforce_principals: false,
         }
     }
 
@@ -55,7 +58,15 @@ impl PgKernelStore {
             owner_id: owner_id.into(),
             visibility_boundary,
             transactions,
+            enforce_principals: false,
         }
+    }
+
+    /// Require `Start` actors to be enrolled in `forge_kernel.principals` with an
+    /// active non-revoked `forge_kernel.capability_grants` row for the target project.
+    pub fn with_principal_enforcement(mut self, enforce: bool) -> Self {
+        self.enforce_principals = enforce;
+        self
     }
 
     pub fn owner_id(&self) -> &str {
@@ -114,7 +125,7 @@ impl PgKernelStore {
     ) -> Result<KernelStoreResponse, KernelError> {
         Self::prevalidate_request(owner_id, visibility_boundary, &request)?;
         Self::bind_rls_scope_tx(tx, owner_id, visibility_boundary)?;
-        Self::execute_bound_tx(tx, owner_id, visibility_boundary, request)
+        Self::execute_bound_tx(tx, owner_id, visibility_boundary, false, request)
     }
 
     fn prevalidate_request(
@@ -139,10 +150,7 @@ impl PgKernelStore {
                         command.visibility_boundary.as_str()
                     )));
                 }
-                Self::validate_artifact_binding(
-                    command.artifact_sha256.as_deref(),
-                    artifact.as_ref(),
-                )?;
+                validate_artifact_binding(command.artifact_sha256.as_deref(), artifact.as_ref())?;
                 if let Some(w) = wakeup {
                     forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
@@ -153,10 +161,7 @@ impl PgKernelStore {
                 wakeup,
                 ..
             } => {
-                Self::validate_artifact_binding(
-                    command.artifact_sha256.as_deref(),
-                    artifact.as_ref(),
-                )?;
+                validate_artifact_binding(command.artifact_sha256.as_deref(), artifact.as_ref())?;
                 if let Some(w) = wakeup {
                     forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
@@ -224,24 +229,6 @@ impl PgKernelStore {
         outcome.map_err(map_adapter_err)
     }
 
-    fn validate_artifact_binding(
-        referenced_sha: Option<&str>,
-        supplied: Option<&ArtifactBlob>,
-    ) -> Result<(), KernelError> {
-        if let Some(art) = supplied {
-            art.validate()?;
-            if let Some(digest) = referenced_sha {
-                if art.sha256 != digest {
-                    return Err(KernelError::Validation(format!(
-                        "supplied artifact sha256 `{}` does not match command artifact_sha256 `{digest}`",
-                        art.sha256
-                    )));
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn verify_artifact_entitlement_tx(
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
@@ -249,7 +236,7 @@ impl PgKernelStore {
         referenced_sha: Option<&str>,
         supplied: Option<&ArtifactBlob>,
     ) -> Result<(), KernelError> {
-        Self::validate_artifact_binding(referenced_sha, supplied)?;
+        validate_artifact_binding(referenced_sha, supplied)?;
         let Some(digest) = referenced_sha else {
             return Ok(());
         };
@@ -604,6 +591,7 @@ impl PgKernelStore {
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
         visibility_boundary: VisibilityBoundary,
+        enforce_principals: bool,
         request: KernelStoreRequest,
     ) -> Result<KernelStoreResponse, KernelError> {
         let boundary = visibility_boundary.as_str();
@@ -614,6 +602,17 @@ impl PgKernelStore {
                 wakeup,
                 now_unix_ms,
             } => {
+                if enforce_principals {
+                    let cap = required_start_capability(&command.actor_id, &command.node_name);
+                    verify_principal_enrolled_tx(
+                        tx,
+                        owner_id,
+                        visibility_boundary,
+                        &command.project_alias,
+                        &command.actor_id,
+                        cap,
+                    )?;
+                }
                 if let Some(existing_head) = Self::load_head_tx(tx, command.correlation_id, true)? {
                     if let Some(existing_ev) = Self::find_event_by_idempotency_tx(
                         tx,
@@ -977,12 +976,13 @@ impl IoClient for PgKernelStore {
         Self::prevalidate_request(&self.owner_id, self.visibility_boundary, &request)?;
         let owner = self.owner_id.clone();
         let boundary = self.visibility_boundary;
+        let enforce_principals = self.enforce_principals;
         let mode = match request {
             KernelStoreRequest::LoadTimeline { .. } => TransactionMode::RepeatableRead,
             _ => TransactionMode::Default,
         };
         self.run_tx_with_mode(mode, |tx| {
-            Self::execute_bound_tx(tx, &owner, boundary, request)
+            Self::execute_bound_tx(tx, &owner, boundary, enforce_principals, request)
         })
     }
 }

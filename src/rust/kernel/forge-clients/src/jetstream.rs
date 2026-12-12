@@ -368,6 +368,13 @@ impl JetStreamSession {
                     },
                 )?;
             }
+            for (tier, filter) in [
+                ("main", "forge.guardian.main.*"),
+                ("rc", "forge.guardian.rc.evaluate"),
+                ("release", "forge.guardian.release.evaluate"),
+            ] {
+                ensure_consumer(self.driver.as_ref(), GUARDIAN_STREAM, tier, filter, None)?;
+            }
         }
         let _ = ensure_stream(self.driver.as_ref(), release_config.clone())?;
         let _ = ensure_stream(

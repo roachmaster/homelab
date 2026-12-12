@@ -199,3 +199,63 @@ fn shadow_tables_are_deleted_and_k3s_tables_stay() {
     assert!(!script.contains("flannel"));
     assert!(!script.contains("flush table"));
 }
+
+#[test]
+fn base_chain_priority_or_hook_change_deletes_table_first_in_one_atomic_transaction() {
+    let policy = declared();
+    let mut live_priority_drift = policy.table.clone();
+    let chain = live_priority_drift
+        .chains
+        .iter_mut()
+        .find(|chain| chain.hook == "input")
+        .expect("input chain");
+    assert_ne!(chain.priority, -5);
+    chain.priority = -5;
+
+    let json = observed_ruleset_json(std::slice::from_ref(&live_priority_drift), true);
+    let mem = MemoryProcessClient::new();
+    mem.push_exit(0, json.into_bytes(), Vec::new());
+    mem.push_exit(0, Vec::new(), Vec::new());
+    let proc = ops(&mem);
+    let report = reconcile(&proc, &policy).expect("reconcile priority change");
+    assert_eq!(report.outcome, Outcome::Applied);
+    assert!(report.shadows_removed.is_empty());
+    assert_eq!(mem.recorded_requests().len(), 2);
+
+    let script = apply_stdin(&mem);
+    let delete_stmt = format!("delete table {} {}", policy.table.family, policy.table.name);
+    let delete_at = script
+        .find(&delete_stmt)
+        .expect("must delete table before redefining base chain at a new priority");
+    let ruleset_at = script
+        .find(policy.ruleset.trim())
+        .expect("declared ruleset must follow delete table");
+    assert!(delete_at < ruleset_at);
+    assert!(
+        !script.contains(&format!(
+            "flush table {} {}",
+            policy.table.family, policy.table.name
+        )),
+        "priority change must not use flush table (causes EOPNOTSUPP): {script}"
+    );
+    assert!(
+        !script.contains(&format!(
+            "add table {} {}",
+            policy.table.family, policy.table.name
+        )),
+        "delete-first replace recreates the table cleanly via the declared ruleset: {script}"
+    );
+
+    // Changing hook also triggers delete-first.
+    let mut live_hook_drift = policy.table.clone();
+    live_hook_drift.chains[0].hook = "prerouting".into();
+    let hook_json = observed_ruleset_json(std::slice::from_ref(&live_hook_drift), false);
+    let hook_mem = MemoryProcessClient::new();
+    hook_mem.push_exit(0, hook_json.into_bytes(), Vec::new());
+    hook_mem.push_exit(0, Vec::new(), Vec::new());
+    let hook_report = reconcile(&ops(&hook_mem), &policy).expect("reconcile hook change");
+    assert_eq!(hook_report.outcome, Outcome::Applied);
+    let hook_script = apply_stdin(&hook_mem);
+    assert!(hook_script.starts_with(&delete_stmt));
+    assert!(!hook_script.contains("flush table"));
+}

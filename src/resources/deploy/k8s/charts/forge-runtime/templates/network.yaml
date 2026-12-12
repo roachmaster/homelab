@@ -39,6 +39,26 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
+    {{- if eq .Values.role "branch-guardian" }}
+    {{- $g := .Values.guardian | default dict }}
+    {{- range $cidr := ($g.githubCidrs | default list) }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+    {{- if $g.runnerCidrs }}
+    {{- $gPort := int (default 18083 $g.dispatchPort) }}
+    {{- range $cidr := $g.runnerCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: {{ $gPort }}}
+    {{- end }}
+    {{- end }}
+    {{- end }}
   {{- else if eq .Values.role "github-observer" }}
   egress:
     - to:

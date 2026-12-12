@@ -33,6 +33,7 @@ pub(crate) use postfix_ledger::PostfixLedgerDao;
 pub use gpu_worker::GpuWorkerApi;
 
 pub mod branch;
+pub mod branch_guardian;
 pub mod defect_dlq;
 pub mod jetstream_outbox;
 pub mod kernel_branch_publish;

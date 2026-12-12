@@ -198,6 +198,7 @@ fn runner_http_serves_health_auth_failures_and_dispatch_over_loopback() {
         artifact_fetch: None,
         github_observer: None,
         defect_dlq: None,
+        rc_smoke: None,
         drive_packets: None,
     });
 

@@ -1,0 +1,38 @@
+image: localhost/forge-base:latest
+role: branch-guardian
+# The role binary is selected from the owned release PVC (/owned/latest),
+# staged by forge-service-stager from the published release manifest.
+release:
+  sourceRef: "refs/heads/main"
+  owned: true
+ownedRelease:
+  stager:
+    enabled: true
+    image: localhost/forge-base:latest
+    binarySubPath: latest/bin/forge-service-stager
+    sourceMode: local-pvc
+    natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
+    dispatchOrigin: https://runner.mission-control.internal
+    dispatchSecret: forge-service-stager-dispatch
+    natsSecret: forge-jetstream-release-branch-guardian
+guardian:
+  owner: "mission-control"
+  repository: "roachmaster/homelab"
+  projectAlias: "homelab"
+  githubApiUrl: "https://api.github.com"
+  natsSecret: "forge-jetstream-guardian"
+  # Edge-only Secret dedicated strictly to branch-guardian GitHub ref CAS/revert calls
+  # (never co-bundled with workspace-writer, github-observer, or github-ingress Secrets).
+  githubTokenSecret: "forge-branch-guardian-github-token"
+  # Scoped bearer token for runner front-door Order-3 (`guardian.rc_smoke.run@1`) calls.
+  dispatchBaseUrl: "http://192.168.4.162:18083"
+  dispatchPort: 18083
+  dispatchCredentialsSecret: "forge-branch-guardian-dispatch"
+  rcSmokeSourcePath: "/var/lib/forge/rc-source"
+  # Official GitHub API HTTPS IPv4 ranges (https://api.github.com/meta).
+  githubCidrs:
+    - 140.82.112.0/20
+    - 192.30.252.0/22
+  # Explicit /32 endpoint CIDR for the Mission Control runner front door.
+  runnerCidrs:
+    - 192.168.4.162/32
