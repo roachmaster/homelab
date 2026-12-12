@@ -253,6 +253,7 @@ fn mac_worker_consumes_jetstream_claims_and_settles_over_http_and_emits_workspac
         service_stager: None,
         artifact_fetch: None,
         github_observer: None,
+        defect_dlq: None,
         drive_packets: Some(svc),
     });
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

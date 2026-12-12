@@ -1,7 +1,7 @@
 //! The runner's HTTP surface (runner.py): bearer auth on every
 //! path, GET /health, and the versioned POST /v1/dispatch that
-//! routes by Forge-Destination prefix to the Jenkins, work,
-//! usage, and Drive packet APIs. Destinations owned by the retired
+//! routes by Forge-Destination prefix to the work, usage, Drive packet,
+//! GitHub ingress, and Defect DLQ APIs. Destinations owned by the retired
 //! runner-comms modules (chat history, mail, model runs) fall
 //! through to the chat-history failure shape, exactly as an
 //! unknown destination does in Python; the comms surfaces
@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use forge_work::branch_guardian::dlq::{self, DlqError};
 use forge_work::drive_packet::{self, DrivePacketDispatchPort, DrivePacketError};
 use forge_work::github_ingress::{self, GitHubIngestError};
 use forge_work::work_api::{self, WorkApiService};
@@ -34,9 +35,17 @@ const MAX_SLOTS: usize = 24;
 const DISPATCH_PATH: &str = "/v1/dispatch";
 const CANONICAL_DISPATCH: &str = "/forge/v1/dispatch";
 
+mod credentials;
+mod defect_dlq;
 mod github_ingest;
 mod release_publish;
 mod release_staging;
+pub use credentials::{
+    configured_listener, load_drive_packet_token, load_task_control_token, load_task_submit_token,
+    load_token, load_work_config,
+};
+use credentials::{constant_time_eq, load_scoped_token};
+pub use defect_dlq::{load_coding_worker_token, DefectDlqIngress, SharedDlqStore};
 pub use github_ingest::{
     load_github_ingress_credentials, load_github_observer_credentials, GitHubObserverIngress,
 };
@@ -51,6 +60,7 @@ pub struct Services {
     pub service_stager: Option<ServiceStagerIngress>,
     pub artifact_fetch: Option<ReleaseArtifactFetchIngress>,
     pub github_observer: Option<GitHubObserverIngress>,
+    pub defect_dlq: Option<DefectDlqIngress>,
     pub workspace: forge_postgres::PgConfig,
     pub work: Option<Arc<WorkApiService>>,
     pub usage: Option<Arc<forge_usage::api::UsageService>>,
@@ -123,6 +133,7 @@ enum Api {
     Usage,
     DrivePacket,
     GitHubIngest,
+    DefectDlq,
     History,
 }
 
@@ -145,6 +156,8 @@ fn select_api(headers: &Headers) -> Api {
         .any(|value| github_ingress::handles(value))
     {
         Api::GitHubIngest
+    } else if destinations.iter().any(|value| dlq::handles(value)) {
+        Api::DefectDlq
     } else {
         Api::History
     }
@@ -189,6 +202,15 @@ fn failed(api: Api, correlation: Option<&str>, status: u16, code: &str) -> (u16,
         Api::GitHubIngest => github_ingress::failed(
             correlation,
             &GitHubIngestError::rejected(status, code_static(code), code),
+        ),
+        Api::DefectDlq => dlq::failed(
+            correlation,
+            &match status {
+                400 => DlqError::Invalid(code.to_string()),
+                403 => DlqError::Denied(code.to_string()),
+                404 => DlqError::NotFound(code.to_string()),
+                _ => DlqError::Store(code.to_string()),
+            },
         ),
         Api::History => history_failed(correlation, status, code),
     }
@@ -399,6 +421,7 @@ fn dispatch(
     control_only: bool,
     drive_packet_only: bool,
     github_observer_only: bool,
+    coding_worker_only: bool,
 ) -> (u16, Value) {
     let api = select_api(headers);
     let correlation = request_id(headers);
@@ -408,7 +431,7 @@ fn dispatch(
     let correlation = correlation.as_str();
     match api {
         Api::Work => {
-            if drive_packet_only || github_observer_only {
+            if drive_packet_only || github_observer_only || coding_worker_only {
                 return failed(api, Some(correlation), 403, "denied");
             }
             let (route, versions) = match work_api::destination(headers) {
@@ -454,7 +477,12 @@ fn dispatch(
             work_api::defect_metadata_response(response, versions.defect_metadata)
         }
         Api::Usage => {
-            if task_submit_only || control_only || drive_packet_only || github_observer_only {
+            if task_submit_only
+                || control_only
+                || drive_packet_only
+                || github_observer_only
+                || coding_worker_only
+            {
                 return failed(api, Some(correlation), 403, "denied");
             }
             let destination = match dispatch_destination(headers) {
@@ -490,7 +518,7 @@ fn dispatch(
             if !canonical_path {
                 return failed(api, Some(correlation), 404, "not_found");
             }
-            if task_submit_only || control_only || github_observer_only {
+            if task_submit_only || control_only || github_observer_only || coding_worker_only {
                 return failed(api, Some(correlation), 403, "denied");
             }
             let destination = match dispatch_destination(headers) {
@@ -531,6 +559,24 @@ fn dispatch(
                 return failed(api, Some(correlation), 403, "denied");
             };
             github_ingest::dispatch_registered(
+                ingress,
+                headers,
+                raw_body,
+                body_headers_ok,
+                correlation,
+            )
+        }
+        Api::DefectDlq => {
+            if !canonical_path {
+                return failed(api, Some(correlation), 404, "not_found");
+            }
+            if !coding_worker_only {
+                return failed(api, Some(correlation), 403, "denied");
+            }
+            let Some(ingress) = &services.defect_dlq else {
+                return failed(api, Some(correlation), 403, "denied");
+            };
+            defect_dlq::dispatch_registered(
                 ingress,
                 headers,
                 raw_body,
@@ -659,13 +705,41 @@ fn handle_connection(
             return;
         }
     }
+    let coding_worker_only = !authorized
+        && services
+            .defect_dlq
+            .as_ref()
+            .is_some_and(|ingress| ingress.matches_bearer(&authorization));
+    if coding_worker_only {
+        if request.path != CANONICAL_DISPATCH {
+            respond(&mut stream, 404, &json!({"error": "not_found"}));
+            return;
+        }
+        if request.method != "POST" {
+            respond_with_allow(
+                &mut stream,
+                405,
+                &json!({"error": "method_not_allowed"}),
+                Some("POST"),
+            );
+            return;
+        }
+        if select_api(&request.headers) != Api::DefectDlq {
+            respond(&mut stream, 403, &json!({"error": "denied"}));
+            return;
+        }
+    }
     if !authorized
         && !task_submit_only
         && !control_only
         && !drive_packet_only
         && !github_observer_only
+        && !coding_worker_only
     {
-        if select_api(&request.headers) == Api::GitHubIngest {
+        if matches!(
+            select_api(&request.headers),
+            Api::GitHubIngest | Api::DefectDlq
+        ) {
             respond(&mut stream, 403, &json!({"error": "denied"}));
             return;
         }
@@ -711,6 +785,7 @@ fn handle_connection(
             control_only,
             drive_packet_only,
             github_observer_only,
+            coding_worker_only,
         );
         if serde_json::to_string(&body)
             .map(|text| text.len())
@@ -727,18 +802,6 @@ fn handle_connection(
         return;
     }
     respond(&mut stream, 404, &json!({"error": "not_found"}));
-}
-
-fn constant_time_eq(left: &str, right: &str) -> bool {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    if left.len() != right.len() {
-        return false;
-    }
-    let mut difference = 0u8;
-    for (a, b) in left.iter().zip(right.iter()) {
-        difference |= a ^ b;
-    }
-    difference == 0
 }
 
 /// The accept loop: at most 24 in-flight connections, a refused
@@ -843,120 +906,6 @@ pub fn serve_with_scoped_credentials(
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
     }
-}
-
-/// configured_listener() from runner.py.
-pub fn configured_listener(
-    environ: &std::collections::HashMap<String, String>,
-) -> Result<(u16, bool), String> {
-    let raw_port = environ
-        .get("FORGE_RUNNER_PORT")
-        .cloned()
-        .unwrap_or_else(|| "18083".to_string());
-    if raw_port.is_empty() || !raw_port.is_ascii() || !raw_port.chars().all(|c| c.is_ascii_digit())
-    {
-        return Err("Invalid configured runner port".to_string());
-    }
-    let port: u32 = raw_port
-        .parse()
-        .map_err(|_| "Invalid configured runner port".to_string())?;
-    if !(1..=65535).contains(&port) {
-        return Err("Invalid configured runner port".to_string());
-    }
-    let api_only = environ
-        .get("FORGE_RUNNER_API_ONLY")
-        .cloned()
-        .unwrap_or_else(|| "0".to_string());
-    if api_only != "0" && api_only != "1" {
-        return Err("Invalid configured API-only mode".to_string());
-    }
-    Ok((port as u16, api_only == "1"))
-}
-
-/// The runner token: CREDENTIALS_DIRECTORY/runner.token,
-/// stripped, 32..=128 hex characters.
-pub fn load_token(environ: &std::collections::HashMap<String, String>) -> Result<String, String> {
-    let directory = environ
-        .get("CREDENTIALS_DIRECTORY")
-        .ok_or("CREDENTIALS_DIRECTORY is not set")?;
-    let raw = std::fs::read_to_string(format!("{directory}/runner.token"))
-        .map_err(|error| format!("Unable to read runner credentials: {error}"))?;
-    let token = raw.trim().to_string();
-    if token.len() < 32 || token.len() > 128 || !token.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Invalid runner credentials".to_string());
-    }
-    Ok(token)
-}
-
-/// Optional independently generated systemd credential for submitting plans only.
-pub fn load_task_submit_token(
-    env: &std::collections::HashMap<String, String>,
-    runner_token: &str,
-) -> Result<Option<String>, String> {
-    load_scoped_token(env, "task-submit.token", &[runner_token])
-}
-
-/// Keep control credentials independent of the operator and submission-only roles.
-pub fn load_task_control_token(
-    env: &std::collections::HashMap<String, String>,
-    runner: &str,
-    submit: Option<&str>,
-) -> Result<Option<String>, String> {
-    let mut reserved = vec![runner];
-    reserved.extend(submit);
-    load_scoped_token(env, "task-control.token", &reserved)
-}
-
-/// Independent least-privilege credential scoped exclusively to `POST /forge/v1/dispatch`
-/// with `Forge-Destination: drive.packet.notify`.
-pub fn load_drive_packet_token(
-    env: &std::collections::HashMap<String, String>,
-    runner: &str,
-    submit: Option<&str>,
-    control: Option<&str>,
-) -> Result<Option<String>, String> {
-    let mut reserved = vec![runner];
-    reserved.extend(submit);
-    reserved.extend(control);
-    load_scoped_token(env, "drive-packet.token", &reserved)
-}
-
-fn load_scoped_token(
-    env: &std::collections::HashMap<String, String>,
-    file: &str,
-    reserved: &[&str],
-) -> Result<Option<String>, String> {
-    let directory = env
-        .get("CREDENTIALS_DIRECTORY")
-        .ok_or("CREDENTIALS_DIRECTORY is not set")?;
-    let path = std::path::Path::new(directory).join(file);
-    let raw = match std::fs::read_to_string(path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err("Unable to read task submission credentials".into()),
-    };
-    let token = raw.trim();
-    if !(32..=128).contains(&token.len())
-        || !token.bytes().all(|b| b.is_ascii_hexdigit())
-        || reserved.iter().any(|other| constant_time_eq(token, other))
-    {
-        return Err("Invalid independent task submission credential".into());
-    }
-    Ok(Some(token.into()))
-}
-
-/// Loads and freezes one work config document (the runner's
-/// work and usage configs are independent loads of the same
-/// shape).
-pub fn load_work_config(path: &str) -> Result<forge_work::work_config::WorkApiConfig, String> {
-    let raw = std::fs::read(path)
-        .map_err(|error| format!("Unable to read work configuration: {error}"))?;
-    if raw.len() > forge_work::work_config::MAX_CONFIG_BYTES {
-        return Err("Work configuration is too large".to_string());
-    }
-    let value = forge_ci_common::strict_json::strict_parse(&raw)
-        .map_err(|_| "Invalid work configuration".to_string())?;
-    forge_work::work_config::parse_work_config(&value)
 }
 
 #[cfg(test)]

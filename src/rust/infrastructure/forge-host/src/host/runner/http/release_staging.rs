@@ -268,9 +268,14 @@ impl ReleaseArtifactFetchIngress {
                 return Err(format!("invalid artifact fetch role `{role}`"));
             }
             if !(32..=128).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(format!("invalid artifact fetch credential for role `{role}`"));
+                return Err(format!(
+                    "invalid artifact fetch credential for role `{role}`"
+                ));
             }
-            if seen.iter().any(|existing| constant_time_eq(existing, token)) {
+            if seen
+                .iter()
+                .any(|existing| constant_time_eq(existing, token))
+            {
                 return Err("artifact fetch role credentials must be pairwise distinct".into());
             }
             seen.push(token.as_str());

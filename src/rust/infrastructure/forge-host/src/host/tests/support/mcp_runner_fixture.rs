@@ -124,6 +124,7 @@ pub(super) fn connect(
         service_stager: None,
         artifact_fetch: None,
         github_observer: None,
+        defect_dlq: None,
         drive_packets: Some(drive_packets),
     });
     let token_hex = "a".repeat(64);
