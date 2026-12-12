@@ -6,9 +6,9 @@
 {{- $orch := .Values.orchestrator | default dict }}
 {{- $owned := .Values.ownedRelease | default dict }}
 {{- $services := $owned.services | default dict }}
-{{- $binary := default "current/bin/forge-release-orchestrator" $orch.binarySubPath }}
-{{- if or (hasPrefix "/" $binary) (contains ".." $binary) (ne (base $binary) "forge-release-orchestrator") }}
-{{- fail "orchestrator.binarySubPath must be a clean relative path ending in forge-release-orchestrator" }}
+{{- $binary := default "latest/bin/forge-release-orchestrator" $orch.binarySubPath }}
+{{- if or (hasPrefix "/" $binary) (contains ".." $binary) (hasPrefix "current/" $binary) (not (hasSuffix "/bin/forge-release-orchestrator" $binary)) }}
+{{- fail "orchestrator.binarySubPath must be a clean relative release path ending in /bin/forge-release-orchestrator (never mutable current/)" }}
 {{- end }}
 {{- if not (hasPrefix "nats://" (default "" $orch.natsUrl)) }}
 {{- fail "orchestrator.natsUrl must use the nats scheme" }}
@@ -80,6 +80,7 @@ spec:
       labels:
         app.kubernetes.io/name: forge-release-orchestrator
         forge.thedevex.com/role: release-orchestrator
+        forge.thedevex.com/jetstream-client: "true"
     spec:
       serviceAccountName: forge-release-orchestrator
       automountServiceAccountToken: true
@@ -94,7 +95,7 @@ spec:
         - name: stage-orchestrator
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
-          command: ["/usr/bin/install", "-m", "0555", {{ printf "/global-release/latest/bin/%s" (base $binary) | quote }}, "/run/forge-orchestrator/forge-release-orchestrator"]
+          command: ["/usr/bin/install", "-m", "0555", {{ printf "/global-release/%s" $binary | quote }}, "/run/forge-orchestrator/forge-release-orchestrator"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
