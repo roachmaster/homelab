@@ -2,7 +2,9 @@
 //! uses tag-identified `localhost/forge-base`, tracks `forge-mac-egress`, retires swept
 //! native-CI overlays/retention CronJobs, and marks pre-K3s host setup as superseded.
 
-use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
+use forge_clients::process::{
+    boot::Config as ProcessConfig, EnvPolicy, ProcessService, SystemProcessClient,
+};
 use forge_core::task::Task;
 use forge_k8s::{
     base_image::is_valid_forge_base_ref,
@@ -13,7 +15,12 @@ use forge_k8s::{
     },
     port::CliHelmClient,
 };
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const CANONICAL_BASE_TAG: &str = "localhost/forge-base:latest";
 const PRUNED_PRE_CONVERGENCE_DIGEST: &str =
@@ -133,109 +140,183 @@ fn mission_control_iac_uses_tag_identity_tracks_mac_egress_and_retires_swept_ci_
     assert!(legacy_readme.contains("../k8s/README.md"));
 }
 
+fn overlay_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("read overlays at {}: {error}", directory.display()))
+    {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(overlay_files(&path));
+        } else if matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("yaml" | "yml")
+        ) {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+fn reject_placeholder_release(path: &Path, yaml: &str, root: &Path, process: &ProcessService) {
+    for legacy in [
+        "/opt/homelab-forge/releases/",
+        "/opt/homelab-forge/mcp/releases/",
+    ] {
+        assert!(
+            !yaml.contains(legacy),
+            "{} includes legacy release path {legacy}",
+            path.display()
+        );
+    }
+    let commits: BTreeSet<_> = yaml
+        .split(|ch: char| !ch.is_ascii_hexdigit())
+        .filter(|token| token.len() == 40)
+        .collect();
+    for commit in commits {
+        let object = process
+            .call("git")
+            .cwd(root)
+            .env(EnvPolicy::InheritWith(
+                [("GIT_NO_LAZY_FETCH".into(), "1".into())].into(),
+            ))
+            .args(["cat-file", "-t", commit])
+            .execute()
+            .expect("Git is required to verify rendered release commits");
+        assert!(
+            object.status.code_or_neg_signal() == 0 && object.stdout == b"commit\n",
+            "{} includes placeholder or unknown commit {commit}: {}",
+            path.display(),
+            String::from_utf8_lossy(&object.stderr).trim(),
+        );
+    }
+}
+
+fn assert_rendered_overlay(
+    render: &HelmTemplateTask<CliHelmClient>,
+    k8s_root: &Path,
+    path: &Path,
+    root: &Path,
+    process: &ProcessService,
+) {
+    let raw = fs::read_to_string(path).unwrap();
+    let values: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
+    let name = path.file_stem().unwrap().to_str().unwrap();
+    let role = values["role"].as_str();
+    let mut release = name.to_owned();
+    let mut set_string_values = BTreeMap::new();
+    let chart = match name {
+        // These declarations are consumed by jetstream-configure and postgres-sql.
+        "forge-jetstream-streams" | "forge-release-ref-access" => {
+            reject_placeholder_release(path, &raw, root, process);
+            return;
+        }
+        // The upstream chart archive is fetched during deployment. Inspect its
+        // tracked render and the site's values without requiring a network fetch.
+        "postgres16" => {
+            reject_placeholder_release(path, &raw, root, process);
+            let rendered = k8s_root.join("charts/postgres-release/rendered.yaml");
+            let manifest = fs::read_to_string(&rendered).unwrap();
+            reject_placeholder_release(&rendered, &manifest, root, process);
+            assert!(!parse_rendered_documents(&manifest).unwrap().is_empty());
+            return;
+        }
+        "forge-base" => {
+            release = "forge-base-smoke".into();
+            "forge-base-smoke"
+        }
+        "mcp-postgres" => {
+            release = "forge-mcp-postgres".into();
+            "forge-mcp-postgres"
+        }
+        "forge-ci" => "forge-native-ci",
+        _ if name.ends_with("-workbench") => "forge-agent-workbench",
+        _ if name.ends_with("-coverage") => {
+            let phase = values["phase"].as_str().expect("coverage phase");
+            release = format!("{name}-{phase}-1");
+            if values["scope"].as_str() == Some("workspace") && values["sourceRevision"].is_null() {
+                // The deployment binds this input at launch.
+                let head = process
+                    .call("git")
+                    .cwd(root)
+                    .args(["rev-parse", "HEAD"])
+                    .execute()
+                    .expect("read fixture source revision");
+                assert_eq!(head.status.code_or_neg_signal(), 0, "git rev-parse HEAD");
+                let revision = String::from_utf8(head.stdout).unwrap();
+                set_string_values.insert("sourceRevision".into(), revision.trim().into());
+            }
+            "forge-agent-coverage"
+        }
+        _ if role.is_some() => "forge-runtime",
+        _ => name,
+    };
+    let namespace = match (role, name) {
+        (Some("pg-proxy"), _) | (_, "mcp-postgres" | "postgres-manager") => "database",
+        (Some("portal" | "mcp" | "source-agent"), _) | (_, "forge-host-firewall") => {
+            "mission-control"
+        }
+        (_, "forge-mac-egress") => "mac-egress",
+        _ => "cicd",
+    };
+
+    let out = render.run(HelmTemplateInput {
+        release,
+        namespace: namespace.into(),
+        chart_dir: chart.into(),
+        values_files: vec![path.to_owned()],
+        set_values: BTreeMap::new(),
+        set_string_values,
+    });
+    if name == "forge-ci" && values["release"].is_null() {
+        // Native CI needs an operator-supplied image and release binding.
+        let error = out.err().expect("unbound native CI unexpectedly rendered");
+        assert!(
+            error
+                .to_string()
+                .contains("pin the native CI execution image"),
+            "{error}"
+        );
+        reject_placeholder_release(path, &raw, root, process);
+        return;
+    }
+
+    let out = out.unwrap_or_else(|e| {
+        panic!(
+            "failed to render {} (Helm is required): {e}",
+            path.display()
+        )
+    });
+    reject_placeholder_release(path, &out.manifest_yaml, root, process);
+    reject_placeholder_release(path, &raw, root, process);
+    let docs = parse_rendered_documents(&out.manifest_yaml).unwrap();
+    assert!(
+        !docs.is_empty(),
+        "{} rendered zero documents",
+        path.display()
+    );
+}
+
 #[test]
-#[ignore = "requires helm binary installed on host"]
 fn helm_renders_tag_identified_mission_control_declarations_and_rejects_foreign_latest() {
-    let k8s_root = repo_root().join("src/resources/deploy/k8s");
+    let root = repo_root();
+    let k8s_root = root.join("src/resources/deploy/k8s");
     let mut helm = K8sConfig::default().helm;
     helm.chart_root = k8s_root.join("charts");
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
     )));
-    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process.clone()));
 
-    for (release, namespace, chart, env_file) in [
-        (
-            "forge-mac-egress",
-            "mac-egress",
-            "forge-mac-egress",
-            "forge-mac-egress.yaml",
-        ),
-        (
-            "forge-portal",
-            "mission-control",
-            "forge-runtime",
-            "forge-portal.yaml",
-        ),
-        (
-            "forge-mcp",
-            "mission-control",
-            "forge-runtime",
-            "forge-mcp.yaml",
-        ),
-        (
-            "forge-source-agent",
-            "mission-control",
-            "forge-runtime",
-            "forge-source-agent.yaml",
-        ),
-        (
-            "forge-pg-proxy",
-            "database",
-            "forge-runtime",
-            "forge-pg-proxy.yaml",
-        ),
-        (
-            "forge-agy-proxy-smoke",
-            "cicd",
-            "forge-runtime",
-            "forge-agy-proxy-smoke.yaml",
-        ),
-        (
-            "forge-workspace-supervisor",
-            "cicd",
-            "forge-runtime",
-            "forge-workspace-supervisor.yaml",
-        ),
-        (
-            "forge-github-observer",
-            "cicd",
-            "forge-runtime",
-            "forge-github-observer.yaml",
-        ),
-        (
-            "forge-github-ingress",
-            "cicd",
-            "forge-runtime",
-            "forge-github-ingress.yaml",
-        ),
-        (
-            "forge-codex-workbench",
-            "cicd",
-            "forge-agent-workbench",
-            "forge-codex-workbench.yaml",
-        ),
-        (
-            "forge-muse-workbench",
-            "cicd",
-            "forge-agent-workbench",
-            "forge-muse-workbench.yaml",
-        ),
-        (
-            "forge-pod-gc",
-            "cicd",
-            "forge-pod-gc",
-            "forge-pod-gc.yaml",
-        ),
-        (
-            "forge-host-firewall",
-            "mission-control",
-            "forge-host-firewall",
-            "forge-host-firewall.yaml",
-        ),
-    ] {
-        let out = render
-            .run(HelmTemplateInput {
-                release: release.into(),
-                namespace: namespace.into(),
-                chart_dir: chart.into(),
-                values_files: vec![k8s_root.join("environments/mission-control").join(env_file)],
-                set_values: BTreeMap::new(),
-                set_string_values: BTreeMap::new(),
-            })
-            .unwrap_or_else(|e| panic!("failed to render {release}: {e}"));
-        let docs = parse_rendered_documents(&out.manifest_yaml).unwrap();
-        assert!(!docs.is_empty(), "{release} rendered zero documents");
+    let mut overlays = overlay_files(&k8s_root.join("environments/mission-control"));
+    let overlays_root = k8s_root.join("overlays");
+    if overlays_root.exists() {
+        overlays.extend(overlay_files(&overlays_root));
+    }
+    assert!(!overlays.is_empty(), "no Mission Control overlays found");
+    for path in overlays {
+        assert_rendered_overlay(&render, &k8s_root, &path, &root, &process);
     }
 
     let canonical_latest = render.run(HelmTemplateInput {
