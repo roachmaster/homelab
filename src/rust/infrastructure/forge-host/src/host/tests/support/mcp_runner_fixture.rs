@@ -16,6 +16,9 @@ impl Harness {
     pub(super) fn new(drop_first_control: bool) -> Self {
         let cluster = DisposablePostgresCluster::start().unwrap();
         let work = work_config();
+        cluster
+            .enroll_kernel_principals(&work.owner, "homelab")
+            .unwrap();
         let snapshot = work
             .project_workflow("homelab")
             .unwrap()

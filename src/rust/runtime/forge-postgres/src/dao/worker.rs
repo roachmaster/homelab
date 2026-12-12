@@ -499,7 +499,9 @@ impl WorkerApi {
         request: ClaimTask,
     ) -> Result<ClaimDisposition<Lease>, AdapterError> {
         if !allowed_profiles.contains(&request.profile) {
-            return Ok(ClaimDisposition::Deferred);
+            return Err(AdapterError::Protocol(
+                "task notification does not match the selected worker profile".into(),
+            ));
         }
         let kernel_enabled = self.session.is_kernel_dual_write();
         let owner = self.session.config().owner.clone();

@@ -17,10 +17,32 @@ use serde_json::{json, Value};
 use std::fs::{self, Permissions};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+pub(super) fn create_dir_all_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    let mut missing = Vec::new();
+    let mut current = path;
+    while !current.exists() {
+        missing.push(current.to_path_buf());
+        match current.parent() {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    fs::create_dir_all(path)?;
+    for dir in missing.into_iter().rev() {
+        fs::set_permissions(&dir, Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_file_mode(path: &Path, data: &[u8], mode: u32) -> std::io::Result<()> {
+    fs::write(path, data)?;
+    fs::set_permissions(path, Permissions::from_mode(mode))
+}
 
 #[derive(Default)]
 pub(super) struct ScriptedHostProcess {
@@ -53,11 +75,13 @@ impl IoClient for ScriptedHostProcess {
         if cmd == "/usr/bin/git" {
             if let Some(pos) = req.argv.iter().position(|a| a == "init") {
                 let source = PathBuf::from(&req.argv[pos + 2]);
-                fs::create_dir_all(
-                    source.join("src/rust/applications/forge-portal-web/tests/browser"),
+                create_dir_all_mode(
+                    &source.join("src/rust/applications/forge-portal-web/tests/browser"),
+                    0o755,
                 )
                 .map_err(|e| e.to_string())?;
-                fs::create_dir_all(source.join("src/rust/sub/src")).map_err(|e| e.to_string())?;
+                create_dir_all_mode(&source.join("src/rust/sub/src"), 0o755)
+                    .map_err(|e| e.to_string())?;
                 fs::write(source.join("src/rust/Cargo.toml"), b"[workspace]\n")
                     .map_err(|e| e.to_string())?;
                 fs::write(source.join("src/rust/sub/Cargo.toml"), b"[package]\n")
@@ -145,9 +169,10 @@ impl IoClient for ScriptedHostProcess {
                 reason: self.child_setup_failed.clone(),
             };
             let status_path = spec_path.with_extension("status.json");
-            fs::write(
+            write_file_mode(
                 &status_path,
-                serde_json::to_vec(&status).map_err(|e| e.to_string())?,
+                &serde_json::to_vec(&status).map_err(|e| e.to_string())?,
+                0o644,
             )
             .map_err(|e| e.to_string())?;
             let fail = self.fail_phase_index == Some(index);
@@ -171,19 +196,21 @@ impl IoClient for ScriptedHostProcess {
                 let target_dir = PathBuf::from(&spec.env["CARGO_LLVM_COV_TARGET_DIR"]);
                 if spec.argv.iter().any(|a| a == "--no-report") {
                     let bin_dir = target_dir.join("debug");
-                    fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+                    create_dir_all_mode(&bin_dir, 0o755).map_err(|e| e.to_string())?;
                     let bin = bin_dir.join("fake-test-bin");
                     if !bin.exists() {
-                        fs::write(&bin, b"elf-or-macho").map_err(|e| e.to_string())?;
-                        fs::set_permissions(&bin, Permissions::from_mode(0o755))
-                            .map_err(|e| e.to_string())?;
+                        write_file_mode(&bin, b"elf-or-macho", 0o755).map_err(|e| e.to_string())?;
                     }
                     if !spec
                         .env
                         .contains_key("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
                     {
-                        fs::write(target_dir.join("forge-123-456_789.profraw"), b"profraw")
-                            .map_err(|e| e.to_string())?;
+                        write_file_mode(
+                            &target_dir.join("forge-123-456_789.profraw"),
+                            b"profraw",
+                            0o644,
+                        )
+                        .map_err(|e| e.to_string())?;
                     }
                 } else {
                     if self.coverage_error {
@@ -250,7 +277,7 @@ fn setup_sandbox() -> TestSandbox {
 pub(super) fn setup_sandbox_for_scope(scope: &str) -> TestSandbox {
     let base = fs::canonicalize(std::env::temp_dir()).expect("canonicalize temp_dir");
     let raw_root = base.join(format!("fci-host-test-{}", Uuid::new_v4()));
-    fs::create_dir_all(&raw_root).unwrap();
+    create_dir_all_mode(&raw_root, 0o755).unwrap();
     let root = fs::canonicalize(&raw_root).unwrap();
 
     let mut env = MemoryHostEnv::new(&root);
@@ -261,20 +288,18 @@ pub(super) fn setup_sandbox_for_scope(scope: &str) -> TestSandbox {
     let verifier_dir = env
         .opt_root
         .join(format!("native-verifier-{}", &verifier_sha[..16]));
-    fs::create_dir_all(&verifier_dir).unwrap();
-    fs::create_dir_all(&env.run_root).unwrap();
-    fs::create_dir_all(&env.tmp_root).unwrap();
+    create_dir_all_mode(&verifier_dir, 0o755).unwrap();
+    create_dir_all_mode(&env.run_root, 0o700).unwrap();
+    create_dir_all_mode(&env.tmp_root, 0o700).unwrap();
     let child_file = verifier_dir.join("forge-ci-build-child");
-    fs::write(&child_file, child_bytes).unwrap();
-    fs::set_permissions(&child_file, Permissions::from_mode(0o700)).unwrap();
+    write_file_mode(&child_file, child_bytes, 0o700).unwrap();
 
-    fs::write(&env.verifier_exe, verifier_bytes).unwrap();
-    fs::set_permissions(&env.verifier_exe, Permissions::from_mode(0o700)).unwrap();
+    write_file_mode(&env.verifier_exe, verifier_bytes, 0o700).unwrap();
     env.verifier_exe = fs::canonicalize(&env.verifier_exe).unwrap();
 
     let policy_raw = canonical(&native_policy_descriptor());
     let policy_file = verifier_dir.join("policy.json");
-    fs::write(&policy_file, &policy_raw).unwrap();
+    write_file_mode(&policy_file, &policy_raw, 0o644).unwrap();
 
     let spool_root = root.join("spool");
     let results_root = root.join("results");
@@ -290,27 +315,26 @@ pub(super) fn setup_sandbox_for_scope(scope: &str) -> TestSandbox {
         &cargo_registry,
         &node_modules,
     ] {
-        fs::create_dir_all(d).unwrap();
+        create_dir_all_mode(d, 0o755).unwrap();
     }
     let tc_bin = toolchain.join("bin");
     let tc_llvm = toolchain.join("lib/rustlib/x86_64-unknown-linux-gnu/bin");
-    fs::create_dir_all(&tc_bin).unwrap();
-    fs::create_dir_all(&tc_llvm).unwrap();
+    create_dir_all_mode(&tc_bin, 0o755).unwrap();
+    create_dir_all_mode(&tc_llvm, 0o755).unwrap();
     for tool in [
         tc_bin.join("cargo-llvm-cov"),
         tc_bin.join("cargo"),
         tc_llvm.join("llvm-cov"),
         tc_llvm.join("llvm-profdata"),
     ] {
-        fs::write(&tool, b"#!/bin/true\n").unwrap();
-        fs::set_permissions(&tool, Permissions::from_mode(0o755)).unwrap();
+        write_file_mode(&tool, b"#!/bin/true\n", 0o755).unwrap();
     }
 
     let action = Uuid::new_v4().to_string();
     let request_dir = spool_root.join(&action);
-    fs::create_dir_all(&request_dir).unwrap();
+    create_dir_all_mode(&request_dir, 0o755).unwrap();
     let bundle_bytes = b"fake-git-bundle-bytes";
-    fs::write(request_dir.join("candidate.bundle"), bundle_bytes).unwrap();
+    write_file_mode(&request_dir.join("candidate.bundle"), bundle_bytes, 0o644).unwrap();
     let request_json = canonical(&json!({
         "version": 4,
         "action_id": action,
@@ -325,7 +349,7 @@ pub(super) fn setup_sandbox_for_scope(scope: &str) -> TestSandbox {
         "correlation_id": Uuid::new_v4().to_string(),
         "branch_scope": scope,
     }));
-    fs::write(request_dir.join("request.json"), &request_json).unwrap();
+    write_file_mode(&request_dir.join("request.json"), &request_json, 0o644).unwrap();
 
     let config = Config {
         jenkins_instance: "ci-primary".into(),
@@ -538,9 +562,10 @@ fn host_run_short_circuits_failing_phase_and_records_prepare_or_lock_errors() {
     assert_eq!(lock_err, "executor_lock_cancelled_or_timed_out");
 
     sb4.env.scripted_lock_error = None;
-    fs::write(
-        sb4.config.spool_root.join(&sb4.action).join("cancelled"),
+    write_file_mode(
+        &sb4.config.spool_root.join(&sb4.action).join("cancelled"),
         b"1",
+        0o644,
     )
     .unwrap();
     let cancel_lock_err = VerificationHost::with_env(

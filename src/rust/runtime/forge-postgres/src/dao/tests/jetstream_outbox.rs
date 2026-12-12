@@ -417,6 +417,12 @@ fn max_delivery_links_only_a_confirmed_owner_event_and_survives_lost_ack() {
         reader.call_scalar::<i64>(inspect, &[&task]).unwrap(),
         Some(0)
     );
+    admin
+        .execute_count(
+            "INSERT INTO forge_agent.delivery_projects(owner_id, project_alias, repository) VALUES('fixture','homelab','fixture/homelab')",
+            &[],
+        )
+        .unwrap();
     admin.execute_count("INSERT INTO forge_agent.delivery_capability_grants VALUES('forge_coding_reconciler','fixture','homelab','observe',true)",&[]).unwrap();
     assert_eq!(
         reader.call_scalar::<i64>(inspect, &[&task]).unwrap(),
