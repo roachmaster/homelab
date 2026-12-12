@@ -173,6 +173,7 @@ fn edge_http_server_handles_large_pushes_replays_deletions_pings_and_coalesces_w
         service_stager: None,
         artifact_fetch: None,
         github_observer: Some(runner_ingress),
+        defect_dlq: None,
         workspace,
         work: None,
         usage: None,

@@ -12,12 +12,11 @@ use forge_work::publication::boot::memory::{
 use forge_work::publication::boot::{
     register, register_with, BootError, Config, PublicationFsRequest, PublicationFsResponse,
 };
-use forge_work::publication::jenkins_observer::ObserverExecute;
 use forge_work::publication::publication_clients::{
     CommandExecutor, PublicationError, PublicationResult,
 };
 use forge_work::publication::publication_config::parse_config as parse_publication_config;
-use forge_work::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use forge_work::publication::trusted_delivery::{DeliveryConfig, MemoryCiVerifier};
 use forge_work::publication::trusted_delivery_provider::TrustedDeliveryPort;
 use forge_work::publication::verifier_parity::VerifierAstPort;
 use forge_work::worker::config::WorkerConfig;
@@ -58,21 +57,6 @@ impl CommandExecutor for MergeExec {
     }
 }
 
-struct NoopMergeExec;
-
-impl CommandExecutor for NoopMergeExec {
-    fn execute(
-        &mut self,
-        _argv: &[String],
-        _env: &[(String, String)],
-        _cwd: Option<&Path>,
-        _data: Option<&[u8]>,
-        _timeout_seconds: f64,
-    ) -> PublicationResult<Vec<u8>> {
-        Ok(Vec::new())
-    }
-}
-
 #[derive(Default)]
 struct World {
     freeze_failed: bool,
@@ -106,7 +90,7 @@ fn steps() -> Steps<World> {
             |_: &mut World, _| Ok(()),
         )
         .given(
-            "the publication observer can run over an injected executor",
+            "the merge command executor can run over an injected process port",
             |_, _| Ok(()),
         )
         .given(
@@ -149,13 +133,6 @@ fn steps() -> Steps<World> {
                         let exec = up.process_exec.create().map_err(|e| e.to_string())?;
                         let store = up.store.create().map_err(|e| e.to_string())?;
                         let fs = up.fs.create().map_err(|e| e.to_string())?;
-                        let _obs = Singleton::new(
-                            pub_factories
-                                .observer_exec
-                                .bind(exec.clone())
-                                .create()
-                                .map_err(|e| e.to_string())?,
-                        );
                         let _ast = Transient::new(pub_factories.ast_port)
                             .acquire()
                             .map_err(|e| e.to_string())?;
@@ -173,11 +150,13 @@ fn steps() -> Steps<World> {
                                 mode: 0o600,
                             })
                             .map_err(|e| e.to_string())?;
-                        let _merge = pub_factories
-                            .merge
-                            .bind(store, exec)
-                            .create()
-                            .map_err(|e| e.to_string())?;
+                        let _merge = Singleton::new(
+                            pub_factories
+                                .merge
+                                .bind(store, exec)
+                                .create()
+                                .map_err(|e| e.to_string())?,
+                        );
                         w.factories_built = true;
                     }
                 }
@@ -204,7 +183,7 @@ fn steps() -> Steps<World> {
             },
         )
         .when(
-            "the observer runs a command that exits with zero status",
+            "the merge executor runs a command that exits with zero status",
             |w, _| {
                 let stub = StubExec::ok(0, b"observer-ok", b"");
                 let fs = MemoryPublicationFs::new();
@@ -218,14 +197,9 @@ fn steps() -> Steps<World> {
                     .freeze()
                     .map_err(|e| format!("{e:?}"))?;
                 let ((), factories) = frozen.into_factories();
-                let provider = Singleton::new(
-                    factories
-                        .observer_exec
-                        .create()
-                        .map_err(|e| e.to_string())?,
-                );
-                let obs = provider.acquire().unwrap();
-                match obs.execute(&["/usr/bin/jenkins-obs".into()], &[], 5.0) {
+                let provider = Singleton::new(factories.merge.create().map_err(|e| e.to_string())?);
+                let mut cmd = provider.acquire().unwrap().command_executor();
+                match cmd.execute(&["/usr/bin/forge-ci-check".into()], &[], None, None, 5.0) {
                     Ok(bytes) => w.observer_output = Some(bytes),
                     Err(err) => w.observer_error = Some(format!("{err:?}")),
                 }
@@ -272,45 +246,52 @@ fn steps() -> Steps<World> {
                     .freeze()
                     .map_err(|e| format!("{e:?}"))?;
                 let ((), factories) = frozen.into_factories();
-                let obs = factories
-                    .observer_exec
+                let mut cmd = factories
+                    .merge
                     .create()
-                    .map_err(|e| e.to_string())?;
-                if let Err(err) = obs.execute(&["/usr/bin/jenkins-obs".into()], &[], 5.0) {
-                    w.observer_error = Some(format!("{err:?}"));
+                    .map_err(|e| e.to_string())?
+                    .command_executor();
+                if let Err(err) =
+                    cmd.execute(&["/usr/bin/forge-ci-check".into()], &[], None, None, 5.0)
+                {
+                    w.observer_error = Some(err.code().to_string());
                 }
                 w.executor_calls = stub.call_count();
                 Ok(())
             },
         )
-        .when("the observer is given an empty argument list", |w, _| {
-            let stub = StubExec::ok(0, b"never-called", b"");
-            let store = Arc::new(FakeStore::new());
-            let frozen = Registry::new()
-                .register(
-                    register_with(
-                        Config::default(),
-                        stub.clone(),
-                        MemoryPublicationFs::new(),
-                        store.clone(),
-                        store,
+        .when(
+            "the merge executor is given an empty argument list",
+            |w, _| {
+                let stub = StubExec::ok(0, b"never-called", b"");
+                let store = Arc::new(FakeStore::new());
+                let frozen = Registry::new()
+                    .register(
+                        register_with(
+                            Config::default(),
+                            stub.clone(),
+                            MemoryPublicationFs::new(),
+                            store.clone(),
+                            store,
+                        )
+                        .map_err(|e| e.to_string())?,
                     )
-                    .map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| format!("{:?}", e.reason()))?
-                .freeze()
-                .map_err(|e| format!("{e:?}"))?;
-            let ((), factories) = frozen.into_factories();
-            let obs = factories
-                .observer_exec
-                .create()
-                .map_err(|e| e.to_string())?;
-            if let Err(err) = obs.execute(&[], &[], 5.0) {
-                w.observer_error = Some(format!("{err:?}"));
-            }
-            w.executor_calls = stub.call_count();
-            Ok(())
-        })
+                    .map_err(|e| format!("{:?}", e.reason()))?
+                    .freeze()
+                    .map_err(|e| format!("{e:?}"))?;
+                let ((), factories) = frozen.into_factories();
+                let mut cmd = factories
+                    .merge
+                    .create()
+                    .map_err(|e| e.to_string())?
+                    .command_executor();
+                if let Err(err) = cmd.execute(&[], &[], None, None, 5.0) {
+                    w.observer_error = Some(err.code().to_string());
+                }
+                w.executor_calls = stub.call_count();
+                Ok(())
+            },
+        )
         .when(
             "the historical policy parser reads valid source and then encounters invalid syntax",
             |w, _| {
@@ -354,19 +335,20 @@ fn steps() -> Steps<World> {
                     "spool_root": "/tmp/spool",
                     "results_root": "/tmp/results",
                     "github_config_dir": "/tmp/gh",
-                    "jenkins_binary": "/usr/bin/jenkins",
-                    "jenkins_binary_sha256": "a".repeat(64),
-                    "jenkins_config": "/tmp/jenkins.json",
+                    "ci_service": {
+                        "endpoint": "http://127.0.0.1:18084",
+                        "token_file": "/tmp/ci.token"
+                    },
                     "verifier": "/tmp/verify.py"
                 }))
                 .map_err(|e| e.to_string())?;
                 let push_calls = Arc::new(Mutex::new(0usize));
-                let jenkins = ForgeJenkinsPort::new(config.clone(), Box::new(NoopMergeExec), None);
+                let ci = Box::new(MemoryCiVerifier::new());
                 let exec = Box::new(MergeExec {
                     head_sha: head.clone(),
                     push_calls: Arc::clone(&push_calls),
                 });
-                let mut port = TrustedDeliveryPort::new(config, jenkins, exec, None);
+                let mut port = TrustedDeliveryPort::new(config, ci, exec, None);
                 let request = json!({
                     "project_alias": "homelab",
                     "workflow_id": "11111111-1111-4111-8111-111111111111",
@@ -497,12 +479,12 @@ fn steps() -> Steps<World> {
             },
         )
         .then(
-            "the observer returns the captured stdout payload",
+            "the merge executor returns the captured stdout payload",
             |w, _| {
                 let bytes = w
                     .observer_output
                     .as_ref()
-                    .ok_or("missing observer output")?;
+                    .ok_or("missing executor output")?;
                 ensure(
                     bytes == b"observer-ok",
                     format!("unexpected output: {:?}", String::from_utf8_lossy(bytes)),
@@ -513,19 +495,22 @@ fn steps() -> Steps<World> {
                 )
             },
         )
-        .then("the observer reports a timed-out command", |w, _| {
-            let err = w.observer_error.as_ref().ok_or("missing observer error")?;
-            ensure(
-                err.contains("Observer command timed out"),
-                format!("unexpected error: {err}"),
-            )
-        })
         .then(
-            "the observer refuses the command with zero executor calls",
+            "the merge executor reports an unavailable command",
             |w, _| {
-                let err = w.observer_error.as_ref().ok_or("missing observer error")?;
+                let err = w.observer_error.as_ref().ok_or("missing executor error")?;
                 ensure(
-                    err.contains("Empty observer command"),
+                    err.contains("publication_command_unavailable"),
+                    format!("unexpected error: {err}"),
+                )
+            },
+        )
+        .then(
+            "the merge executor refuses the command with zero executor calls",
+            |w, _| {
+                let err = w.observer_error.as_ref().ok_or("missing executor error")?;
+                ensure(
+                    err.contains("publication_command_unavailable"),
                     format!("unexpected error: {err}"),
                 )?;
                 ensure(

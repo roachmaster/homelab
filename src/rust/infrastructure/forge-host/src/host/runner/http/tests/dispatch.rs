@@ -126,6 +126,7 @@ fn fixture_services() -> Services {
         service_stager: None,
         artifact_fetch: None,
         github_observer: None,
+        defect_dlq: None,
         drive_packets: None,
     }
 }

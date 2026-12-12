@@ -20,10 +20,6 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
     assert_eq!(host.coding_worker_plan.daemon, DaemonKind::CodingWorker);
     assert_eq!(host.runner_plan.daemon, DaemonKind::Runner);
     assert_eq!(
-        host.publication_worker_plan.daemon,
-        DaemonKind::PublicationWorker
-    );
-    assert_eq!(
         host.external_delivery_plan.daemon,
         DaemonKind::ExternalDelivery
     );
@@ -102,15 +98,6 @@ fn normal_daemon_assemblies_freeze_and_select_owned_providers() {
             .unwrap(),
         UsageFsResponse::Bytes(b"usage fixture".to_vec())
     );
-
-    let publisher = assemble_publication_worker(config.clone()).unwrap();
-    assert_eq!(publisher.plan.daemon, DaemonKind::PublicationWorker);
-    let executor = publisher.process_exec.acquire().unwrap();
-    assert!(std::ptr::eq(
-        executor,
-        publisher.process_exec.acquire().unwrap()
-    ));
-    assert!(publisher.ast_port.acquire().is_ok());
 
     let delivery = assemble_external_delivery(config.clone()).unwrap();
     assert_eq!(delivery.plan.daemon, DaemonKind::ExternalDelivery);

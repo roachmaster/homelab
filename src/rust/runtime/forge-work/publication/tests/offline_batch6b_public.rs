@@ -32,7 +32,7 @@ use forge_work::publication::publication_clients::{
 use forge_work::publication::publication_config::{
     absolute_path, default_checks, identifier, load_config, parse_config, parse_proxy,
 };
-use forge_work::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort, PARAMETERS};
+use forge_work::publication::trusted_delivery::{CiVerifierPort, DeliveryConfig, DeliveryResult};
 use forge_work::publication::trusted_delivery_provider::{
     DeliveryProviderFactory, TrustedDeliveryPort,
 };
@@ -316,6 +316,27 @@ fn publication_config_and_validation_cover_agent_branches_and_load_config() {
     let _ = std::fs::remove_dir_all(&temp);
 }
 
+struct NoopCiVerifier;
+
+impl CiVerifierPort for NoopCiVerifier {
+    fn find(
+        &mut self,
+        _: &str,
+        _: &serde_json::Value,
+    ) -> DeliveryResult<Option<(String, serde_json::Value)>> {
+        Ok(None)
+    }
+    fn submit(&mut self, _: &serde_json::Value) -> DeliveryResult<i64> {
+        Ok(1)
+    }
+    fn stop(&mut self, _: Option<i64>, _: Option<i64>) -> DeliveryResult<serde_json::Value> {
+        Ok(json!({"stopped": true}))
+    }
+    fn queue_cancelled_without_build(&mut self, _: &str) -> DeliveryResult<bool> {
+        Ok(false)
+    }
+}
+
 #[test]
 fn cicd_parser_delivery_factory_and_postfix_proof_error_paths() {
     let (p, f, s, val) = parse_test_summary(
@@ -346,20 +367,7 @@ fn cicd_parser_delivery_factory_and_postfix_proof_error_paths() {
     let temp = std::env::temp_dir().join(format!("fpub-del-{}", Uuid::new_v4()));
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp).unwrap();
-    let jcfg = temp.join("jenkins.json");
-    let jbin = temp.join("jenkins-bin");
     let ver = temp.join("verifier");
-    std::fs::write(&jbin, b"#!/bin/sh\n").unwrap();
-    durable_json(
-        &jcfg,
-        &json!({
-            "endpoint": "http://127.0.0.1:18084/",
-            "allow_mutations": true,
-            "observed_parameters": PARAMETERS,
-        }),
-        0o600,
-    )
-    .unwrap();
     std::fs::write(&ver, b"#!/usr/bin/env python3\n").unwrap();
     let raw = json!({
         "owner": "owner-1",
@@ -370,32 +378,18 @@ fn cicd_parser_delivery_factory_and_postfix_proof_error_paths() {
         "spool_root": temp.join("spool"),
         "results_root": temp.join("results"),
         "github_config_dir": temp.join("gh"),
-        "jenkins_binary": jbin,
-        "jenkins_binary_sha256": sha_fill('e'),
-        "jenkins_config": jcfg,
+        "ci_service": {"endpoint": "http://127.0.0.1:18084", "token_file": temp.join("missing.token")},
         "verifier": ver,
     });
-    let mut dcfg = DeliveryConfig::parse(&raw).unwrap();
-    // Binary SHA mismatch fails closed before verifier read.
+    let dcfg = DeliveryConfig::parse(&raw).unwrap();
+    // Missing ci_service token file fails closed before verifier read.
     assert!(DeliveryProviderFactory {
         config: dcfg.clone(),
-        observer: None,
     }
-    .create(
-        Box::new(NoopExec),
-        Box::new(NoopExec),
-        Arc::new(StubGit::default())
-    )
+    .create(Box::new(NoopExec), Arc::new(StubGit::default()))
     .is_err());
 
-    let actual_bin = std::fs::read(&dcfg.jenkins_binary).unwrap();
-    dcfg.jenkins_binary_sha256 = forge_work::canonical::sha256_hex(&actual_bin);
-    let port = TrustedDeliveryPort::new(
-        dcfg.clone(),
-        ForgeJenkinsPort::new(dcfg, Box::new(NoopExec), None),
-        Box::new(NoopExec),
-        None,
-    );
+    let port = TrustedDeliveryPort::new(dcfg, Box::new(NoopCiVerifier), Box::new(NoopExec), None);
     let params = port
         .parameters(&json!({
             "action_id": "11111111-1111-4111-8111-111111111111",

@@ -20,7 +20,7 @@ use crate::publication::publication_clients::{
     CommandExecutor, GitRepositoryProvider, PublicationResult,
 };
 use crate::publication::publication_config::{load_config, parse_config};
-use crate::publication::trusted_delivery::{DeliveryConfig, DeliveryError, ForgeJenkinsPort};
+use crate::publication::trusted_delivery::{DeliveryConfig, DeliveryError, MemoryCiVerifier};
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 
 struct ScriptExec {
@@ -144,11 +144,19 @@ fn publication_config_and_native_jenkins_offline_queries_work() {
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("home/.config/gh"),
-        "jenkins_binary": root.join("jenkins"),
-        "jenkins_binary_sha256": "a".repeat(64),
-        "jenkins_config": root.join("jenkins.json"),
+        "ci_service": {"endpoint": "http://127.0.0.1:8792", "token_file": root.join("ci.token")},
         "verifier": root.join("verify"),
     }))
+    .unwrap();
+    std::fs::write(
+        &deliv_cfg.ci_service.token_file,
+        "0123456789abcdef0123456789abcdef\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &deliv_cfg.ci_service.token_file,
+        std::os::unix::fs::PermissionsExt::from_mode(0o600),
+    )
     .unwrap();
 
     let head = "a".repeat(40);
@@ -157,17 +165,9 @@ fn publication_config_and_native_jenkins_offline_queries_work() {
     let review_id = "20000000-0000-4000-8000-000000000002";
     let task_id = "20000000-0000-4000-8000-000000000003";
 
-    let jenkins = ForgeJenkinsPort::new(
-        deliv_cfg.clone(),
-        Box::new(ScriptExec {
-            head: head.clone(),
-            tree: tree.clone(),
-        }),
-        None,
-    );
     let delivery = TrustedDeliveryPort::new(
         deliv_cfg.clone(),
-        jenkins,
+        Box::new(MemoryCiVerifier::new()),
         Box::new(ScriptExec {
             head: head.clone(),
             tree: tree.clone(),
@@ -218,12 +218,6 @@ fn publication_config_and_native_jenkins_offline_queries_work() {
     std::fs::create_dir_all(&rev_dir).unwrap();
     let act_dir = nj.directory(action_id).unwrap();
     std::fs::create_dir_all(&act_dir).unwrap();
-    durable_json(
-        &deliv_cfg.jenkins_config,
-        &json!({"url": "http://127.0.0.1:8080"}),
-        0o600,
-    )
-    .unwrap();
     let t_digest = nj.transport_digest().unwrap();
     let binding = json!({
         "version": nj.version,
@@ -290,16 +284,12 @@ fn publication_config_and_native_jenkins_offline_queries_work() {
     let _ = nj.quiesce(&job);
 
     // TrustedDeliveryPort::prepare_candidate rejection paths (bad protocol / missing identity provider)
-    let j2 = ForgeJenkinsPort::new(
-        deliv_cfg.clone(),
-        Box::new(ScriptExec {
-            head: head.clone(),
-            tree: tree.clone(),
-        }),
+    let mut port = TrustedDeliveryPort::new(
+        deliv_cfg,
+        Box::new(MemoryCiVerifier::new()),
+        Box::new(ScriptExec { head, tree }),
         None,
     );
-    let mut port =
-        TrustedDeliveryPort::new(deliv_cfg, j2, Box::new(ScriptExec { head, tree }), None);
     let err = port
         .prepare_candidate(
             &json!({

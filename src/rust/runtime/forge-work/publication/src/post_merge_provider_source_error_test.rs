@@ -1,7 +1,6 @@
 use super::*;
-use crate::publication::durable_files::durable_json;
 use crate::publication::publication_clients::{CommandExecutor, PublicationResult};
-use crate::publication::trusted_delivery::{DeliveryConfig, ForgeJenkinsPort};
+use crate::publication::trusted_delivery::{DeliveryConfig, MemoryCiVerifier};
 use crate::publication::trusted_delivery_provider::TrustedDeliveryPort;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,15 +81,14 @@ fn post_merge_provider_prepares_replays_supersedes_verifies_and_cancels_offline(
     let seq = PM_SEQ.fetch_add(1, Ordering::Relaxed);
     let root = std::env::temp_dir().join(format!("forge-pm-7d-{}-{seq}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
-    let cfg_path = root.join("jenkins.json");
-    durable_json(&cfg_path, &json!({"url": "http://127.0.0.1:8080"}), 0o600).unwrap();
-    let bin_path = root.join("jenkins");
-    std::fs::write(&bin_path, b"jenk").unwrap();
+    let token_path = root.join("ci-token");
+    std::fs::write(&token_path, "0123456789abcdef0123456789abcdef\n").unwrap();
     std::fs::set_permissions(
-        &bin_path,
+        &token_path,
         std::os::unix::fs::PermissionsExt::from_mode(0o600),
     )
     .unwrap();
+    let ci_service = json!({"endpoint": "http://127.0.0.1:8792", "token_file": &token_path});
     let commit = "a".repeat(40);
     let tree = "b".repeat(40);
     let pm_state = PmState {
@@ -107,15 +105,17 @@ fn post_merge_provider_prepares_replays_supersedes_verifies_and_cancels_offline(
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("gh"),
-        "jenkins_binary": &bin_path,
-        "jenkins_binary_sha256": format!("{:x}", Sha256::digest(b"jenk")),
-        "jenkins_config": &cfg_path,
+        "ci_service": &ci_service,
         "verifier": "/etc/hosts",
         "verification_profile": crate::publication::ci_contract::LEGACY_PROFILE,
     }))
     .unwrap();
-    let bad_jenk = ForgeJenkinsPort::new(bad_cfg.clone(), Box::new(pm_state.clone()), None);
-    let bad_port = TrustedDeliveryPort::new(bad_cfg, bad_jenk, Box::new(pm_state.clone()), None);
+    let bad_port = TrustedDeliveryPort::new(
+        bad_cfg,
+        Box::new(MemoryCiVerifier::new()),
+        Box::new(pm_state.clone()),
+        None,
+    );
     assert!(PostMergeVerificationProvider::new(bad_port).is_err());
 
     let cfg = DeliveryConfig::parse(&json!({
@@ -127,15 +127,17 @@ fn post_merge_provider_prepares_replays_supersedes_verifies_and_cancels_offline(
         "spool_root": root.join("spool"),
         "results_root": root.join("results"),
         "github_config_dir": root.join("gh"),
-        "jenkins_binary": &bin_path,
-        "jenkins_binary_sha256": format!("{:x}", Sha256::digest(b"jenk")),
-        "jenkins_config": &cfg_path,
+        "ci_service": &ci_service,
         "verifier": "/etc/hosts",
         "verification_profile": SCOPED_PROFILE,
     }))
     .unwrap();
-    let jenk = ForgeJenkinsPort::new(cfg.clone(), Box::new(pm_state.clone()), None);
-    let port = TrustedDeliveryPort::new(cfg, jenk, Box::new(pm_state.clone()), None);
+    let port = TrustedDeliveryPort::new(
+        cfg,
+        Box::new(MemoryCiVerifier::new()),
+        Box::new(pm_state.clone()),
+        None,
+    );
     let mut provider = PostMergeVerificationProvider::new(port).unwrap();
 
     let job = json!({

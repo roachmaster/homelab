@@ -22,9 +22,9 @@ Feature: Loopback CI verifier microservice replaces Jenkins safely
     And the next run number advances monotonically without reusing prior numbers
 
   Scenario: Publisher dispatches a branch verification through the loopback service and carries run identity
-    Given composition can wire the publication Jenkins port to a live loopback verifier service
+    Given composition can wire the publication CI client to a live loopback verifier service
     When the publisher submits and polls a branch scope build through the client port
-    Then lifecycle event tracking records queue and build completion against the run number
+    Then the loopback client reports a passing build result matching the assigned run number
 
   Scenario: Publisher main build fails closed when the verifier receipt is missing
     Given composition needs to leave the main verifier receipt absent when the script exits zero

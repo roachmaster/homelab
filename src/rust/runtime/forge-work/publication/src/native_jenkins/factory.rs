@@ -29,13 +29,9 @@ use super::*;
 pub struct NativeJenkinsOptions {
     pub client: Option<GitHubPullRequestClient>,
     pub stop: Option<Arc<AtomicBool>>,
-    pub emitter: Option<Emitter>,
-    pub event_lookup: Option<Arc<SharedEventLookup>>,
     pub jenkins_instance: Option<String>,
     pub identity_provider: Option<NativeVerificationIdentityProvider>,
     pub branch_provider: Option<Box<dyn BranchProviderObject>>,
-    pub observer: Option<Box<dyn crate::publication::trusted_delivery::JenkinsObserverPort>>,
-    pub jenkins_execute: Box<dyn crate::publication::publication_clients::CommandExecutor>,
     pub execute: Box<dyn crate::publication::publication_clients::CommandExecutor>,
     pub git_port: Arc<dyn crate::publication::artifact_source::GitArtifactGitPort + Send + Sync>,
 }
@@ -117,12 +113,10 @@ pub fn create_native_jenkins(
         }
     }
     selected.state_root = config.state_root().join("native-ci");
-    let factory = crate::publication::trusted_delivery_provider::DeliveryProviderFactory {
-        config: selected,
-        observer: options.observer,
-    };
+    let factory =
+        crate::publication::trusted_delivery_provider::DeliveryProviderFactory { config: selected };
     let delivery = factory
-        .create(options.jenkins_execute, options.execute, options.git_port)
+        .create(options.execute, options.git_port)
         .map_err(|error| error.to_string())?;
     let mut verification = NativeJenkinsVerification::new(
         config.clone(),
@@ -137,8 +131,6 @@ pub fn create_native_jenkins(
     if let Some(stop) = options.stop {
         verification.stop = stop;
     }
-    verification.emitter = options.emitter;
-    verification.event_lookup = options.event_lookup;
     verification.jenkins_instance = options.jenkins_instance;
     verification
         .install_identities(options.identity_provider)

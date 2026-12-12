@@ -36,16 +36,25 @@ pub(super) fn evaluate_rc(pass: bool) -> Decision {
         source_branch: Some("refs/heads/feature/codex".to_owned()),
         defect_anchor: None,
         qualified: None,
+        open_defect: None,
     };
     let effects = RefCell::new(Vec::new());
     let store = Double::new(|request| match request {
-        StoreRequest::Claim { config, event: published } => {
+        StoreRequest::Claim {
+            config,
+            event: published,
+        } => {
             assert_eq!(config, BranchGuardianConfig::Rc);
             assert_eq!(published, event);
             effects.borrow_mut().push("claim");
             Ok(StoreResponse::Claimed(turn.clone()))
         }
-        StoreRequest::Settle { turn: claimed, event: published, decision, notifications } => {
+        StoreRequest::Settle {
+            turn: claimed,
+            event: published,
+            decision,
+            notifications,
+        } => {
             assert_eq!(claimed, turn);
             assert_eq!(published, event);
             if pass {
@@ -60,7 +69,10 @@ pub(super) fn evaluate_rc(pass: bool) -> Decision {
             } else {
                 assert_eq!(
                     decision,
-                    Decision::Quarantined { restored: healthy.clone(), failure: failure() }
+                    Decision::Quarantined {
+                        restored: healthy.clone(),
+                        failure: failure()
+                    }
                 );
                 assert_eq!(notifications.len(), 2);
                 assert_eq!(notifications[0].stream, "FORGE_DEFECTS");
@@ -85,7 +97,11 @@ pub(super) fn evaluate_rc(pass: bool) -> Decision {
         }
     });
     let git = Double::new(|request| match request {
-        GitRequest::FetchAndStage { config, event: published, healthy: anchor } => {
+        GitRequest::FetchAndStage {
+            config,
+            event: published,
+            healthy: anchor,
+        } => {
             assert_eq!(config, BranchGuardianConfig::Rc);
             assert_eq!(published, event);
             assert_eq!(anchor, healthy);
@@ -96,13 +112,19 @@ pub(super) fn evaluate_rc(pass: bool) -> Decision {
                 candidate: candidate.clone(),
             }))
         }
-        GitRequest::Promote { expected, candidate: tested } => {
+        GitRequest::Promote {
+            expected,
+            candidate: tested,
+        } => {
             assert_eq!(expected, candidate);
             assert_eq!(tested, candidate);
             effects.borrow_mut().push("promote");
             Ok(GitResponse::Observed(tested))
         }
-        GitRequest::CompareAndSwapReset { expected, healthy: anchor } => {
+        GitRequest::CompareAndSwapReset {
+            expected,
+            healthy: anchor,
+        } => {
             assert_eq!(expected, candidate);
             assert_eq!(anchor, healthy);
             effects.borrow_mut().push("cas-reset");
@@ -167,17 +189,30 @@ pub(super) fn evaluate_excise_tip() -> Decision {
         source_branch: None,
         defect_anchor: Some(healthy.clone()),
         qualified: None,
+        open_defect: None,
     };
     let effects = RefCell::new(Vec::new());
     let store = Double::new(|request| match request {
-        StoreRequest::Claim { config, event: published } => {
+        StoreRequest::Claim {
+            config,
+            event: published,
+        } => {
             assert_eq!(config, BranchGuardianConfig::Main);
             assert_eq!(published, claim_event);
             effects.borrow_mut().push("claim");
             Ok(StoreResponse::Claimed(turn.clone()))
         }
-        StoreRequest::Settle { decision, notifications, .. } => {
-            assert_eq!(decision, Decision::Excised { restored: restored.clone() });
+        StoreRequest::Settle {
+            decision,
+            notifications,
+            ..
+        } => {
+            assert_eq!(
+                decision,
+                Decision::Excised {
+                    restored: restored.clone()
+                }
+            );
             assert_eq!(notifications.len(), 1);
             assert_eq!(notifications[0].stream, "FORGE_WORKSPACES");
             assert_eq!(notifications[0].subject, "forge.workspaces.wake");
@@ -186,7 +221,9 @@ pub(super) fn evaluate_excise_tip() -> Decision {
         }
     });
     let git = Double::new(|request| match request {
-        GitRequest::FetchAndStage { event: published, .. } => {
+        GitRequest::FetchAndStage {
+            event: published, ..
+        } => {
             assert_eq!(published.after_oid, culprit.oid);
             effects.borrow_mut().push("stage");
             Ok(GitResponse::Staged(Staged {
@@ -201,7 +238,10 @@ pub(super) fn evaluate_excise_tip() -> Decision {
             effects.borrow_mut().push("commit-tree");
             Ok(GitResponse::Observed(restored.clone()))
         }
-        GitRequest::Promote { expected, candidate } => {
+        GitRequest::Promote {
+            expected,
+            candidate,
+        } => {
             assert_eq!(expected, culprit);
             assert_eq!(candidate, restored);
             effects.borrow_mut().push("promote");
@@ -247,16 +287,24 @@ pub(super) fn evaluate_release(qualified: Option<QualifyingReceipt>) -> Decision
         source_branch: None,
         defect_anchor: None,
         qualified: qualified.clone(),
+        open_defect: None,
     };
     let effects = RefCell::new(Vec::new());
     let store = Double::new(|request| match request {
-        StoreRequest::Claim { config, event: published } => {
+        StoreRequest::Claim {
+            config,
+            event: published,
+        } => {
             assert_eq!(config, BranchGuardianConfig::Release);
             assert_eq!(published, event);
             effects.borrow_mut().push("claim");
             Ok(StoreResponse::Claimed(turn.clone()))
         }
-        StoreRequest::Settle { decision, notifications, .. } => {
+        StoreRequest::Settle {
+            decision,
+            notifications,
+            ..
+        } => {
             if expect_promotion {
                 assert_eq!(decision, Decision::Promoted(candidate.clone()));
                 assert_eq!(notifications.len(), 1);
@@ -292,7 +340,10 @@ pub(super) fn evaluate_release(qualified: Option<QualifyingReceipt>) -> Decision
                 candidate: candidate.clone(),
             }))
         }
-        GitRequest::Promote { expected, candidate: tested } => {
+        GitRequest::Promote {
+            expected,
+            candidate: tested,
+        } => {
             assert!(expect_promotion, "a refused promotion must not reach git");
             assert_eq!(expected, anchor);
             assert_eq!(tested, candidate);
@@ -314,10 +365,7 @@ pub(super) fn evaluate_release(qualified: Option<QualifyingReceipt>) -> Decision
     );
     let decision = guardian.evaluate(event.clone()).unwrap();
     if expect_promotion {
-        assert_eq!(
-            *effects.borrow(),
-            ["claim", "inspect", "promote", "settle"]
-        );
+        assert_eq!(*effects.borrow(), ["claim", "inspect", "promote", "settle"]);
     } else {
         assert_eq!(*effects.borrow(), ["claim", "inspect", "settle"]);
     }
@@ -341,14 +389,17 @@ pub(super) fn evaluate_rc_unattributed() -> Result<Decision, GuardianError> {
         source_branch: None,
         defect_anchor: None,
         qualified: None,
+        open_defect: None,
     };
     let store = Double::new(|request| match request {
         StoreRequest::Claim { .. } => Ok(StoreResponse::Claimed(turn.clone())),
         StoreRequest::Settle { .. } => panic!("an unattributed turn never settles"),
     });
-    let git = Double::new(|request: GitRequest| -> Result<GitResponse, GuardianError> {
-        panic!("an unattributed turn has no git effects: {request:?}")
-    });
+    let git = Double::new(
+        |request: GitRequest| -> Result<GitResponse, GuardianError> {
+            panic!("an unattributed turn has no git effects: {request:?}")
+        },
+    );
     let suite = Double::new(|_: Verify| -> Result<Receipt, GuardianError> {
         panic!("an unattributed turn runs no suite")
     });
@@ -382,14 +433,17 @@ pub(super) fn evaluate_excise_anchor_mismatch() -> Result<Decision, GuardianErro
         source_branch: None,
         defect_anchor: Some(revision('9', '9')),
         qualified: None,
+        open_defect: None,
     };
     let store = Double::new(|request| match request {
         StoreRequest::Claim { .. } => Ok(StoreResponse::Claimed(turn.clone())),
         StoreRequest::Settle { .. } => panic!("a mismatched excise never settles"),
     });
-    let git = Double::new(|request: GitRequest| -> Result<GitResponse, GuardianError> {
-        panic!("a mismatched excise has no git effects: {request:?}")
-    });
+    let git = Double::new(
+        |request: GitRequest| -> Result<GitResponse, GuardianError> {
+            panic!("a mismatched excise has no git effects: {request:?}")
+        },
+    );
     let suite = Double::new(|_: Verify| -> Result<Receipt, GuardianError> {
         panic!("a mismatched excise runs no suite")
     });

@@ -4,7 +4,6 @@ use super::*;
 use crate::publication::boot::memory::{
     FakeStore, MemoryArtifactSource, MemoryPublicationFs, MemorySeed, StubExec,
 };
-use crate::publication::jenkins_observer::ObserverExecute;
 use crate::publication::verifier_parity::VerifierAstPort;
 use forge_core::bootstrap::{RegistrationError, Registry, ValidationError};
 use forge_core::provider::{InstanceProvider, Singleton, Transient};
@@ -60,7 +59,7 @@ fn conformance_duplicate_rejection_preserves_registry() {
         .register(
             PreparedGroup::new(
                 "forge.work_publication.conflict",
-                &[OBSERVER_EXEC_BINDING],
+                &[AST_PORT_BINDING],
                 &[],
                 (),
             )
@@ -70,7 +69,7 @@ fn conformance_duplicate_rejection_preserves_registry() {
     assert_eq!(
         conflict.reason(),
         &RegistrationError::BindingConflict {
-            binding: OBSERVER_EXEC_BINDING.into(),
+            binding: AST_PORT_BINDING.into(),
             owner: GROUP_ID.into(),
         }
     );
@@ -145,20 +144,6 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
     let store_handle = up.store.create().unwrap();
     let fs_client = up.fs.create().unwrap();
 
-    let observer_provider = Singleton::new(
-        pub_factories
-            .observer_exec
-            .bind(exec_client.clone())
-            .create()
-            .unwrap(),
-    );
-    let observer_out = observer_provider
-        .acquire()
-        .unwrap()
-        .execute(&["/usr/bin/jenkins-obs".into()], &[], 5.0)
-        .unwrap();
-    assert_eq!(observer_out, br#"{"ok":true}"#);
-
     let ast_provider = Transient::new(pub_factories.ast_port);
     let parsed = ast_provider.acquire().unwrap().parse(b"pass\n").unwrap();
     assert_eq!(parsed["_type"], "Module");
@@ -196,15 +181,6 @@ fn conformance_register_freeze_create_acquire_execute_over_memory_doubles() {
         .freeze()
         .unwrap();
     let ((), generic) = single_frozen.into_factories();
-    let obs_transient = Transient::new(generic.observer_exec);
-    assert_eq!(
-        obs_transient
-            .acquire()
-            .unwrap()
-            .execute(&["/usr/bin/jenkins-obs".into()], &[], 5.0)
-            .unwrap(),
-        br#"{"ok":true}"#
-    );
     let fs_singleton = Singleton::new(generic.fs.create().unwrap());
     assert!(matches!(
         fs_singleton

@@ -1,9 +1,9 @@
 //! Filesystem `IoClient` boundary for `forge_work::publication`.
 //!
 //! Unifies the crate's OS filesystem adapters (`durable_files`,
-//! `identity_store`, `artifact_source`, and `jenkins_observer::ImmutableReader`)
-//! behind one typed `IoClient` contract so callers and host tests can swap the
-//! real filesystem for `boot::memory::MemoryPublicationFs`.
+//! `identity_store`, and `artifact_source`) behind one typed `IoClient`
+//! contract so callers and host tests can swap the real filesystem for
+//! `boot::memory::MemoryPublicationFs`.
 
 use crate::publication::artifact_identity::ArtifactManifest;
 use crate::publication::artifact_source::{DirectoryArtifactSource, DirectorySourceConfig};
@@ -11,7 +11,6 @@ use crate::publication::durable_files::{durable_json_group, read_private};
 use crate::publication::identity_store::{
     persist_identity_snapshot_bounded, read_identity_snapshot_bounded, IdentityStoreError,
 };
-use crate::publication::jenkins_observer::{ImmutableReader, ObserverReader};
 use forge_core::io_client::IoClient;
 use serde_json::Value;
 use std::error::Error;
@@ -89,7 +88,7 @@ impl fmt::Display for PublicationFsError {
 impl Error for PublicationFsError {}
 
 /// Production filesystem `IoClient` backed by `durable_files`, `identity_store`,
-/// `DirectoryArtifactSource`, and `ImmutableReader`.
+/// and `DirectoryArtifactSource`.
 #[derive(Clone, Debug)]
 pub struct SystemPublicationFs {
     state_root: PathBuf,
@@ -180,10 +179,11 @@ impl IoClient for SystemPublicationFs {
                     .map(PublicationFsResponse::Manifest)
                     .map_err(PublicationFsError::Io)
             }
-            PublicationFsRequest::ReadImmutable { path, maximum } => ImmutableReader
-                .read(&path, maximum)
-                .map(PublicationFsResponse::Bytes)
-                .map_err(|err| PublicationFsError::Io(format!("{err:?}"))),
+            PublicationFsRequest::ReadImmutable { path, maximum } => {
+                read_private(&path, maximum, None)
+                    .map(PublicationFsResponse::Bytes)
+                    .map_err(PublicationFsError::Io)
+            }
         }
     }
 }

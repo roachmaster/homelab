@@ -1,31 +1,13 @@
-//! Offline tests for `publication_composition`, `task_delivery`,
-//! and `dao::workspace_jobs` (`SyncOrders` / `RepairOrders`).
+//! Offline tests for `task_delivery` and `dao::workspace_jobs` (`SyncOrders` / `RepairOrders`).
 
 use crate::boot::memory::{test_pg_config, FixtureRow, ScriptedReply, ScriptedSessionProvider};
-use crate::boot::publication_composition::{
-    create_publication_worker_with, PublicationCompositionDeps,
-};
 use crate::boot::task_delivery::WorkerDelivery;
 use crate::dao::workspace_jobs::{RepairOrders, SyncOrders, WorkspaceOrders};
 use crate::io_client::task_notification::{DeliveryReply, TaskNotification, TaskPull};
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use forge_work::event_delivery::{DeliveryError, DeliveryEvent, DeliveryKind};
-use forge_work::publication::artifact_source::GitArtifactGitPort;
-use forge_work::publication::jenkins_observer::JenkinsObserverError;
-use forge_work::publication::publication::PublicationListenerPort;
-use forge_work::publication::publication_clients::{CommandExecutor, PublicationResult};
-use forge_work::publication::publication_config::{
-    parse_config as parse_publication_config, PublicationConfig,
-};
-use forge_work::publication::trusted_delivery::JenkinsObserverPort;
-use forge_work::worker::config::WorkerConfig;
-use forge_work::worker::config_profile::{AccountConfig, DatabaseConfig};
-use forge_work::worker::error::WorkerError;
-use forge_work::worker::lease::Lease;
-use forge_work::worker::ports_runtime::SupervisorPort;
 use forge_work::worker::ports_store::WorkDeliveryPort;
-use forge_work::worker::types::{Invocation, StopProof};
 use forge_work::worker::workspace_sync::{
     Assignment, CheckoutReceipt, Conflict, JobError, JobOutcome, Repair, RepairLease,
     RepairObservation, RepairStage, RepairStop, SyncAttempt, SyncScope, WorkspaceJobResult,
@@ -33,8 +15,7 @@ use forge_work::worker::workspace_sync::{
 };
 use serde_json::json;
 use std::collections::VecDeque;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -60,214 +41,6 @@ impl Drop for TempDir {
 
 fn sha40(c: char) -> String {
     std::iter::repeat(c).take(40).collect()
-}
-
-fn write_priv(path: &Path, bytes: &[u8]) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).unwrap();
-    }
-    std::fs::write(path, bytes).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
-}
-
-struct StubExec;
-impl CommandExecutor for StubExec {
-    fn execute(
-        &mut self,
-        _argv: &[String],
-        _env: &[(String, String)],
-        _cwd: Option<&Path>,
-        _data: Option<&[u8]>,
-        _timeout_seconds: f64,
-    ) -> PublicationResult<Vec<u8>> {
-        Ok(Vec::new())
-    }
-}
-
-struct StubGit;
-impl GitArtifactGitPort for StubGit {
-    fn run_git(&self, _repo: &Path, _args: &[&str], _timeout: f64) -> Result<Vec<u8>, String> {
-        Ok(Vec::new())
-    }
-}
-
-struct StubSupervisor;
-impl SupervisorPort for StubSupervisor {
-    fn enforces_coding_sandbox(&self) -> bool {
-        true
-    }
-    fn argv(&mut self, _lease: &Lease, _inv: &Invocation) -> Result<Vec<String>, WorkerError> {
-        Ok(vec!["/bin/true".into()])
-    }
-    fn proof(&mut self, unit: &str) -> Result<StopProof, WorkerError> {
-        Ok(StopProof {
-            unit_name: unit.into(),
-            scope_stopped: true,
-            source: "stub".into(),
-            checked_at: "2026-12-05T12:00:00Z".into(),
-        })
-    }
-    fn stop(&mut self, unit: &str) -> Result<StopProof, WorkerError> {
-        self.proof(unit)
-    }
-}
-
-struct StubListener;
-impl PublicationListenerPort for StubListener {
-    fn wait(&mut self, _seconds: f64) -> bool {
-        false
-    }
-}
-
-struct StubObserver;
-impl JenkinsObserverPort for StubObserver {
-    fn find(
-        &mut self,
-        _job: &str,
-        _expected: &serde_json::Value,
-    ) -> Result<Option<(String, serde_json::Value)>, JenkinsObserverError> {
-        Ok(None)
-    }
-    fn assert_scope(
-        &mut self,
-        _job: &str,
-        _endpoint: &str,
-        _parameters: &[String],
-    ) -> Result<(), JenkinsObserverError> {
-        Ok(())
-    }
-}
-
-fn worker_cfg(root: &Path) -> WorkerConfig {
-    WorkerConfig {
-        worker_id: "pub-worker".into(),
-        owner: "leonardo".into(),
-        database: DatabaseConfig {
-            host: root.join("pg"),
-            port: 5432,
-            name: "forge_agent".into(),
-            user: "forge_coding_worker".into(),
-            reconciler_user: "forge_coding_reconciler".into(),
-            passfile: None,
-        },
-        account: AccountConfig {
-            user: "forge".into(),
-            uid: 1000,
-            gid: 1000,
-            home: root.join("home"),
-        },
-        workspace_root: root.join("workspaces"),
-        state_root: root.join("state"),
-        projects: vec![("homelab".into(), root.join("repo"))],
-        autonomous_projects: vec!["homelab".into()],
-        profiles: Vec::new(),
-        binaries: Vec::new(),
-        allow_implement: false,
-        usage: None,
-        codex_session_ttl_seconds: 3600,
-        usage_only_profiles: Vec::new(),
-        external_reviews: false,
-        grok_transport: "headless-v1".into(),
-        resource_profile: "forge-native".into(),
-        build_results_root: None,
-        source_path: None,
-    }
-}
-
-fn base_pub_cfg(root: &Path) -> PublicationConfig {
-    let worker = worker_cfg(root);
-    let raw = json!({
-        "worker_config": root.join("worker.json"),
-        "repositories": {"homelab": "example/homelab"},
-        "github_config_dir": worker.account.home.join(".config/gh"),
-    });
-    parse_publication_config(&raw, &worker, None).unwrap()
-}
-
-#[test]
-fn publication_composition_runs_offline() {
-    let tmp = TempDir::new("pub-compose");
-    let sp = ScriptedSessionProvider::new();
-    let pg = test_pg_config("leonardo");
-    let deps = PublicationCompositionDeps {
-        sessions: sp.session_factory(&pg),
-        make_executor: Arc::new(|| Box::new(StubExec)),
-        make_supervisor: Arc::new(|_| Ok(Box::new(StubSupervisor))),
-        git_port: Arc::new(StubGit),
-        make_listener: Arc::new(|_| Box::new(StubListener)),
-    };
-
-    // 1. GitHub mode + merge_enabled = true
-    let mut cfg = base_pub_cfg(&tmp.0);
-    cfg.merge_enabled = true;
-    let w =
-        create_publication_worker_with(&cfg, Arc::new(AtomicBool::new(false)), None, deps.clone())
-            .unwrap();
-    assert!(w.merger.is_some());
-
-    // 2. Jenkins + branch-first-v1 mode in create_publication_worker_with
-    let delivery_cfg_path = tmp.0.join("jenkins-delivery.json");
-    let jenkins_bin = tmp.0.join("jenkins-bin");
-    write_priv(&jenkins_bin, b"abc");
-    let params: Vec<serde_json::Value> = forge_work::publication::trusted_delivery::PARAMETERS
-        .iter()
-        .map(|s| json!(s))
-        .collect();
-    write_priv(
-        &tmp.0.join("jenkins.json"),
-        &serde_json::to_vec(&json!({
-            "endpoint": "http://127.0.0.1:18084/",
-            "allow_mutations": true,
-            "observed_parameters": params,
-        }))
-        .unwrap(),
-    );
-    write_priv(
-        &delivery_cfg_path,
-        &serde_json::to_vec(&json!({
-            "owner": "leonardo",
-            "worker_id": "deliv-1",
-            "jenkins_job": "forge-native-candidate",
-            "database": {"host": "/var/run/postgresql", "port": 5432, "name": "forge_agent", "user": "forge_coding_reconciler"},
-            "projects": {"homelab": {"repository": "example/homelab", "canonical_repo": tmp.0.join("repo")}},
-            "state_root": tmp.0.join("deliv-state"),
-            "spool_root": tmp.0.join("spool"),
-            "results_root": tmp.0.join("results"),
-            "github_config_dir": tmp.0.join("home/.config/gh"),
-            "jenkins_binary": jenkins_bin,
-            "jenkins_binary_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-            "jenkins_config": tmp.0.join("jenkins.json"),
-            "verifier": tmp.0.join("verify.py"),
-        }))
-        .unwrap(),
-    );
-
-    let mut w_jpub = worker_cfg(&tmp.0);
-    w_jpub.state_root = tmp.0.join("jpub-state");
-    let mut jcfg_pub = parse_publication_config(
-        &json!({
-            "worker_config": tmp.0.join("worker.json"),
-            "repositories": {"homelab": "example/homelab"},
-            "github_config_dir": w_jpub.account.home.join(".config/gh"),
-            "hosted_provider": "jenkins",
-            "jenkins_delivery_config": delivery_cfg_path,
-            "merge_enabled": true,
-            "native_delivery_mode": "branch-first-v1",
-        }),
-        &w_jpub,
-        None,
-    )
-    .unwrap();
-    jcfg_pub.merge_enabled = true;
-    jcfg_pub.native_delivery_mode = "branch-first-v1".into();
-    let w2 = create_publication_worker_with(
-        &jcfg_pub,
-        Arc::new(AtomicBool::new(false)),
-        Some(Box::new(StubObserver)),
-        deps,
-    )
-    .unwrap();
-    assert!(w2.native_ci.is_some());
 }
 
 struct MockMsg {

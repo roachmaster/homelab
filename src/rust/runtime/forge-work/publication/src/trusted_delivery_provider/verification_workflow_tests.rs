@@ -53,21 +53,12 @@ fn lost_submission_acknowledgment_reuses_the_action_and_never_submits_twice() {
     let mut fixture = DeliveryFixture::new();
     let request = stage_verification(&mut fixture);
     let expected = parameters();
-    let mut arguments: Vec<String> = expected
-        .as_object()
-        .unwrap()
-        .iter()
-        .map(|(key, value)| format!("{key}={}", value.as_str().unwrap()))
-        .collect();
-    arguments.sort();
-    arguments.insert(0, fixture.port.config.jenkins_job.clone());
-    let command: Vec<&str> = arguments.iter().map(String::as_str).collect();
     fixture.observation(vec![], vec![]);
-    fixture.jenkins(
-        "build",
-        &command,
-        Err(PublicationError::new("fixture_post_acknowledgment_lost")),
-    );
+    fixture
+        .ci
+        .push_submit(Err(DeliveryError::Publication(PublicationError::new(
+            "fixture_post_acknowledgment_lost",
+        ))));
 
     let outcome = fixture.port.verify(&request, &lease_ok).unwrap();
     assert_eq!(outcome["status"], "pending");

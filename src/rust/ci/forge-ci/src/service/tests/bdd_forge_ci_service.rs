@@ -20,11 +20,7 @@ use forge_core::bootstrap::Registry;
 use forge_core::ingress::{Envelope, Header, RouteKey};
 use forge_core::provider::Factory;
 use forge_scene::bdd::{ensure, verify, Steps};
-use forge_work::publication::jenkins_lifecycle::LifecycleTracker;
-use forge_work::publication::publication_clients::{CommandExecutor, PublicationError};
-use forge_work::publication::trusted_delivery::{
-    CiServiceConfig, DeliveryConfig, ForgeJenkinsPort,
-};
+use forge_work::publication::trusted_delivery::{CiServiceClient, CiServiceConfig, DeliveryConfig};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -59,23 +55,6 @@ struct CiServiceWorld {
     pub_delivery_cfg: Option<DeliveryConfig>,
     pub_run_number: Option<i64>,
     pub_observed: Option<(String, Value)>,
-    pub_lifecycle_build: Option<i64>,
-    pub_lifecycle_kinds: Vec<String>,
-}
-
-struct UnusedCommandExec;
-
-impl CommandExecutor for UnusedCommandExec {
-    fn execute(
-        &mut self,
-        _argv: &[String],
-        _env: &[(String, String)],
-        _cwd: Option<&std::path::Path>,
-        _input: Option<&[u8]>,
-        _timeout_seconds: f64,
-    ) -> Result<Vec<u8>, PublicationError> {
-        Err(PublicationError::new("legacy CLI must not be called"))
-    }
 }
 
 fn start_live_loopback_fixture(
@@ -142,9 +121,6 @@ fn start_live_loopback_fixture(
         spool_root: base.join("spool"),
         results_root: results_dir,
         github_config_dir: base.join("gh"),
-        jenkins_binary: PathBuf::new(),
-        jenkins_binary_sha256: String::new(),
-        jenkins_config: PathBuf::new(),
         verifier: script,
         policy_path: None,
         policy_sha256: None,
@@ -152,27 +128,28 @@ fn start_live_loopback_fixture(
         jenkins_job: "forge-native-candidate".into(),
         verification_profile: NATIVE_PROFILE.into(),
         jenkins_instance: Some("primary".into()),
-        ci_service: Some(CiServiceConfig {
+        ci_service: CiServiceConfig {
             endpoint: format!("http://{}", svc.bound_addr()),
             token_file: token_path,
-        }),
+        },
     };
     Ok((base, svc, delivery_cfg))
 }
 
-fn poll_jenkins_terminal(
-    port: &mut ForgeJenkinsPort,
+fn poll_ci_terminal(
+    client: &CiServiceClient,
+    job: &str,
     params: &Value,
 ) -> Result<(String, Value), String> {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some((kind, val)) = port.find(params).map_err(|e| e.to_string())? {
+        if let Some((kind, val)) = client.find(job, params).map_err(|e| e.to_string())? {
             if kind == "build" && val["building"] != Value::Bool(true) {
                 return Ok((kind, val));
             }
         }
         if Instant::now() >= deadline {
-            return Err("timed out polling ForgeJenkinsPort over forge-ci-service".into());
+            return Err("timed out polling CiServiceClient over forge-ci-service".into());
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -506,7 +483,7 @@ fn bdd_forge_ci_service_scenarios() {
             },
         )
         .given(
-            "composition can wire the publication Jenkins port to a live loopback verifier service",
+            "composition can wire the publication CI client to a live loopback verifier service",
             |w, _| {
                 let (base, svc, cfg) = start_live_loopback_fixture("branch", true)?;
                 w.pub_tmp = Some(base);
@@ -519,8 +496,6 @@ fn bdd_forge_ci_service_scenarios() {
             "the publisher submits and polls a branch scope build through the client port",
             |w, _| {
                 let cfg = w.pub_delivery_cfg.as_ref().ok_or("delivery cfg missing")?.clone();
-                let action_dir = cfg.state_root.join("actions").join(ACTION_1);
-                std::fs::create_dir_all(&action_dir).map_err(|e| e.to_string())?;
                 let params = json!({
                     "FORGE_ACTION_ID": ACTION_1,
                     "FORGE_WORKFLOW_ID": "00000000-0000-4000-8000-000000000201",
@@ -530,32 +505,9 @@ fn bdd_forge_ci_service_scenarios() {
                     "FORGE_GATE_MANIFEST": format!("{NATIVE_PROFILE}:branch/feature-agy"),
                     "FORGE_CORRELATION_ID": "00000000-0000-4000-8000-000000000202",
                 });
-                let mut port = ForgeJenkinsPort::new(cfg, Box::new(UnusedCommandExec), None);
-                let run_num = port.submit(&params).map_err(|e| e.to_string())?;
-                let (kind, val) = poll_jenkins_terminal(&mut port, &params)?;
-
-                let mut tracker = LifecycleTracker::new(
-                    action_dir,
-                    ACTION_1,
-                    "homelab",
-                    "primary",
-                    "forge-native-candidate",
-                    &"a".repeat(40),
-                    None,
-                    Some("00000000-0000-4000-8000-000000000202".into()),
-                    Some("feature/agy".into()),
-                    Some("branch/feature-agy".into()),
-                );
-                let obs = json!({
-                    "status": "passed",
-                    "receipt": {
-                        "queue_id": val["queue_id"],
-                        "build_number": val["number"],
-                        "result": val["result"],
-                    }
-                });
-                w.pub_lifecycle_kinds = tracker.observe(&obs);
-                w.pub_lifecycle_build = val["number"].as_i64();
+                let client = CiServiceClient::new(cfg.ci_service.clone());
+                let run_num = client.submit(&params).map_err(|e| e.to_string())?;
+                let (kind, val) = poll_ci_terminal(&client, &cfg.jenkins_job, &params)?;
                 w.pub_run_number = Some(run_num);
                 w.pub_observed = Some((kind, val));
                 if let Some(mut svc) = w.pub_service.take() {
@@ -568,19 +520,18 @@ fn bdd_forge_ci_service_scenarios() {
             },
         )
         .then(
-            "lifecycle event tracking records queue and build completion against the run number",
+            "the loopback client reports a passing build result matching the assigned run number",
             |w, _| {
                 let (kind, val) = w.pub_observed.as_ref().ok_or("observed missing")?;
                 ensure(
                     kind == "build"
                         && val["result"] == "SUCCESS"
                         && w.pub_run_number == Some(1)
-                        && w.pub_lifecycle_build == Some(1)
-                        && w.pub_lifecycle_kinds
-                            == vec!["build_queued", "build_started", "build_completed"],
+                        && val["number"].as_i64() == Some(1)
+                        && val["queue_id"].as_i64() == Some(1),
                     format!(
-                        "unexpected branch lifecycle: run={:?}, kinds={:?}, val={val:?}",
-                        w.pub_run_number, w.pub_lifecycle_kinds
+                        "unexpected branch build: run={:?}, val={val:?}",
+                        w.pub_run_number
                     ),
                 )
             },
@@ -608,9 +559,9 @@ fn bdd_forge_ci_service_scenarios() {
                     "FORGE_GATE_MANIFEST": format!("{NATIVE_PROFILE}:main"),
                     "FORGE_CORRELATION_ID": "00000000-0000-4000-8000-000000000302",
                 });
-                let mut port = ForgeJenkinsPort::new(cfg, Box::new(UnusedCommandExec), None);
-                let run_num = port.submit(&params).map_err(|e| e.to_string())?;
-                let (kind, val) = poll_jenkins_terminal(&mut port, &params)?;
+                let client = CiServiceClient::new(cfg.ci_service.clone());
+                let run_num = client.submit(&params).map_err(|e| e.to_string())?;
+                let (kind, val) = poll_ci_terminal(&client, &cfg.jenkins_job, &params)?;
                 w.pub_run_number = Some(run_num);
                 w.pub_observed = Some((kind, val));
                 if let Some(mut svc) = w.pub_service.take() {

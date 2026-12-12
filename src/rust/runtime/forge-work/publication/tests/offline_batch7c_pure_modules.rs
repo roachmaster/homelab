@@ -8,18 +8,12 @@ use forge_work::publication::cicd_artifacts::{
     logical_stage_for_v3_phase, parse_test_summary, redact_console_str, redact_console_text,
     split_log_spans_from_bytes, StageEvidenceParams,
 };
-use forge_work::publication::jenkins_observer::{
-    JenkinsReadObserver, JenkinsReadObserverConfig, ObserverClock, ObserverExecute, ObserverReader,
-    OBSERVER_ENDPOINT, PUBLIC_PARAMETERS,
-};
 use forge_work::publication::native_ci_proofs::root_read;
 use forge_work::publication::publication_config::{
     absolute_path, default_checks, identifier, parse_config, parse_proxy,
 };
 use forge_work::worker::config::parse_config as parse_worker_config;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -217,109 +211,8 @@ fn artifact_source_config_factory_and_git_acquire_work_offline() {
     let _ = prov.acquire(PathBuf::from("/repo"), "a".repeat(40));
 }
 
-struct MockExec {
-    replies: std::sync::Mutex<Vec<Vec<u8>>>,
-}
-impl ObserverExecute for MockExec {
-    fn execute(
-        &self,
-        argv: &[String],
-        _env: &[(String, String)],
-        _timeout_seconds: f64,
-    ) -> Result<Vec<u8>, forge_work::publication::jenkins_observer::JenkinsObserverError> {
-        let cmd = argv.get(3).map(String::as_str).unwrap_or("");
-        let mut guard = self.replies.lock().unwrap();
-        if cmd == "jenkins.queue-list" {
-            Ok(json!({"items": [], "truncated": false})
-                .to_string()
-                .into_bytes())
-        } else if !guard.is_empty() {
-            Ok(guard.remove(0))
-        } else {
-            Ok(json!({
-                "job": "forge-exact-candidate",
-                "offset": 0,
-                "builds": [],
-                "truncated": false,
-                "next_offset": null
-            })
-            .to_string()
-            .into_bytes())
-        }
-    }
-}
-
-struct MockReader(HashMap<PathBuf, Vec<u8>>);
-impl ObserverReader for MockReader {
-    fn read(
-        &self,
-        path: &Path,
-        _max: usize,
-    ) -> Result<Vec<u8>, forge_work::publication::jenkins_observer::JenkinsObserverError> {
-        self.0.get(path).cloned().ok_or_else(|| {
-            forge_work::publication::jenkins_observer::JenkinsObserverError::Io("missing".into())
-        })
-    }
-}
-
-struct MockClock;
-impl ObserverClock for MockClock {
-    fn now(&self) -> f64 {
-        100.0
-    }
-}
-
 #[test]
-fn jenkins_observer_and_publication_config_validate_inputs() {
-    let hex_of = |b: &[u8]| -> String {
-        Sha256::digest(b)
-            .iter()
-            .map(|x| format!("{x:02x}"))
-            .collect()
-    };
-    let sidecar = PathBuf::from("/etc/homelab-forge/sidecar");
-    let bin = PathBuf::from("/usr/local/bin/jenkins-cli");
-    let jcfg = PathBuf::from("/etc/homelab-forge/jenkins.json");
-    let mut files = HashMap::new();
-    files.insert(sidecar.clone(), b"sidecar".to_vec());
-    files.insert(bin.clone(), b"bin".to_vec());
-    files.insert(jcfg.clone(), b"{}".to_vec());
-
-    let cfg = JenkinsReadObserverConfig {
-        binary: bin.clone(),
-        binary_sha256: hex_of(b"bin"),
-        jenkins_config: jcfg.clone(),
-        jenkins_config_sha256: hex_of(b"{}"),
-        jobs: vec!["forge-exact-candidate".into()],
-        page_size: 25,
-        max_pages: 4,
-        timeout_seconds: 10,
-    };
-    let obs = JenkinsReadObserver::new(
-        cfg,
-        sidecar,
-        hex_of(b"sidecar"),
-        MockExec {
-            replies: std::sync::Mutex::new(vec![]),
-        },
-        MockReader(files),
-        MockClock,
-        "/tmp/home",
-    );
-    let params: Vec<String> = PUBLIC_PARAMETERS.iter().map(|s| (*s).to_string()).collect();
-    assert!(obs
-        .assert_scope("forge-exact-candidate", OBSERVER_ENDPOINT, &params)
-        .is_ok());
-    assert!(obs
-        .assert_scope("wrong-job", OBSERVER_ENDPOINT, &params)
-        .is_err());
-    let expected = json!({"FORGE_ACTION_ID": "act-1"});
-    assert!(obs
-        .find("forge-exact-candidate", &expected)
-        .unwrap()
-        .is_none());
-    assert!(obs.find("bad-job", &expected).is_err());
-
+fn publication_config_validates_inputs() {
     // Publication config & root_read helpers
     assert_eq!(identifier(&json!("abc_1")).unwrap(), "abc_1");
     assert!(identifier(&json!("bad id!")).is_err());

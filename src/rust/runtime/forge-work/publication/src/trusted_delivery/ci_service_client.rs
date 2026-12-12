@@ -131,7 +131,7 @@ impl CiServiceClient {
         Self::for_policy(config, None)
     }
 
-    pub(super) fn for_policy(config: CiServiceConfig, policy: Option<&str>) -> Self {
+    pub fn for_policy(config: CiServiceConfig, policy: Option<&str>) -> Self {
         Self {
             config,
             policy_sha256: policy

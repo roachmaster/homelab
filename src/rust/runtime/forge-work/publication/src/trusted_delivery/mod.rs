@@ -519,9 +519,10 @@ mod ci_service_client;
 mod config_and_ports;
 
 pub use ci_service_client::{CiServiceClient, CiServiceConfig};
+#[cfg(any(test, feature = "test-doubles"))]
+pub use config_and_ports::MemoryCiVerifier;
 pub use config_and_ports::{
-    owner_uid, verifier_maximum, DeliveryConfig, DeliveryProject, ForgeJenkinsPort,
-    JenkinsObserverPort,
+    owner_uid, verifier_maximum, CiVerifierPort, DeliveryConfig, DeliveryProject,
 };
 
 #[cfg(test)]

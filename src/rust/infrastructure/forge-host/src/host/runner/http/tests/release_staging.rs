@@ -161,8 +161,11 @@ fn front_door_enforces_restart_request_and_role_bound_bounded_artifact_fetch() {
         Some(web_root.clone()),
     ));
     let reader_port: Arc<
-        dyn IoClient<Request = ReleaseFileLookup, Response = ReleaseFileSlice, Error = ArtifactFetchError>
-            + Send
+        dyn IoClient<
+                Request = ReleaseFileLookup,
+                Response = ReleaseFileSlice,
+                Error = ArtifactFetchError,
+            > + Send
             + Sync,
     > = dir_reader.clone();
 
@@ -186,6 +189,7 @@ fn front_door_enforces_restart_request_and_role_bound_bounded_artifact_fetch() {
             ReleaseArtifactFetchIngress::with_reader_roles(reader_port, role_tokens).unwrap(),
         ),
         github_observer: None,
+        defect_dlq: None,
         workspace: forge_postgres::PgConfig::new("mission-control"),
         work: None,
         usage: None,

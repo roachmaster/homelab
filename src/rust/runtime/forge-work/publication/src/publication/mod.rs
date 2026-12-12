@@ -22,7 +22,6 @@ use crate::worker::review_worker::ReviewWorker;
 
 use crate::publication::delivery_ops::SourceObserver;
 use crate::publication::delivery_worker::ReleaseWorker;
-use crate::publication::jenkins_lifecycle::IntentDrain;
 use crate::publication::merge::MergeWorker;
 use crate::publication::native_jenkins::{BranchProviderObject, SharedNativeCi};
 use crate::publication::post_merge::PostMergeWorker;
@@ -144,15 +143,6 @@ pub trait PublicationClaimPort: Send + Sync {
     ) -> Result<Value, ProviderError>;
 }
 
-/// Optional queue-notification surface (WorkerDB.listen/wait):
-/// the host composition supplies a dedicated LISTEN connection;
-/// run_forever waits on it when idle instead of polling blind.
-pub trait PublicationListenerPort: Send {
-    /// Wait up to `seconds` for a queue notification; true when
-    /// one arrived (notifications are hints — claims re-check).
-    fn wait(&mut self, seconds: f64) -> bool;
-}
-
 /// The full pull-request surface PublicationWorker drives (the
 /// publication clients trait carries list_open only).
 pub trait PublicationPullRequestsFull: Send {
@@ -235,11 +225,9 @@ pub struct PublicationWorker {
     pub reviewer: Option<ReviewWorker>,
     pub merger: Option<MergeWorker>,
     pub native_ci: Option<SharedNativeCi>,
-    pub listener: Option<Box<dyn PublicationListenerPort>>,
     pub post_merge: Option<PostMergeWorker>,
     pub source_observer: Option<SourceObserver>,
     pub release: Option<ReleaseWorker>,
-    pub jenkins_drain: Option<IntentDrain>,
     pub branch_provider: Option<Box<dyn BranchProviderObject>>,
     pub stop: Arc<AtomicBool>,
     pub(super) automation: Vec<&'static str>,

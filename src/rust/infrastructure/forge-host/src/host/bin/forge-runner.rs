@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use forge_host::runner_http::{
-    configured_listener, load_artifact_fetch_role_tokens, load_drive_packet_token,
-    load_github_ingress_credentials, load_github_observer_credentials, load_release_publish_token,
-    load_service_stager_token, load_task_control_token, load_task_submit_token, load_token,
-    load_work_config, serve_with_scoped_credentials, GitHubObserverIngress,
-    ReleaseArtifactFetchIngress, ReleasePublisher, ServiceStagerIngress, Services,
+    configured_listener, load_artifact_fetch_role_tokens, load_coding_worker_token,
+    load_drive_packet_token, load_github_ingress_credentials, load_github_observer_credentials,
+    load_release_publish_token, load_service_stager_token, load_task_control_token,
+    load_task_submit_token, load_token, load_work_config, serve_with_scoped_credentials,
+    DefectDlqIngress, GitHubObserverIngress, ReleaseArtifactFetchIngress, ReleasePublisher,
+    ServiceStagerIngress, Services,
 };
 use forge_postgres::runner_composition::{
     create_drive_packet_service, create_usage_service, create_work_service, runner_pg_config,
@@ -213,6 +214,20 @@ fn main() {
             .unwrap_or_else(|error| fail(&error)),
         )
     };
+    let coding_worker_token = load_coding_worker_token(
+        &environ,
+        &[
+            Some(token.as_str()),
+            task_submit_token.as_deref().map(String::as_str),
+            control_token.as_deref().map(String::as_str),
+            drive_packet_token.as_deref().map(String::as_str),
+            release_publish_token.as_deref(),
+            github_obs_tok.as_deref(),
+            github_ing_tok.as_deref(),
+            service_stager_token.as_deref(),
+        ],
+    )
+    .unwrap_or_else(|error| fail(&error));
     let service_stager = service_stager_token
         .map(|credential| ServiceStagerIngress::for_postgres(workspace.clone(), credential));
     let global_release_root = environ
@@ -235,6 +250,8 @@ fn main() {
             .unwrap_or_else(|error| fail(&error)),
         )
     };
+    let defect_dlq = coding_worker_token
+        .map(|credential| DefectDlqIngress::for_postgres(workspace.clone(), credential));
     let release_publisher = release_publish_token
         .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
     let ready = Arc::new(AtomicBool::new(true));
@@ -250,6 +267,7 @@ fn main() {
         service_stager,
         artifact_fetch,
         github_observer,
+        defect_dlq,
         workspace,
         work: work_service,
         usage: usage_service,

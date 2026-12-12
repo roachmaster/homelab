@@ -8,8 +8,7 @@ use forge_core::bootstrap::{PreparedGroup, RegistrationError, Registry, Validati
 use forge_core::provider::{Factory, Singleton, Transient};
 use forge_postgres::boot as postgres_boot;
 use forge_postgres::boot::{
-    DeliveryStoreFactory, GpuStoreFactory, PublicationStoreFactory, SessionFactory,
-    UsageStoreFactory, WorkStoreFactory,
+    DeliveryStoreFactory, GpuStoreFactory, SessionFactory, UsageStoreFactory, WorkStoreFactory,
     RECONCILER_SESSION_BINDING as PG_RECONCILER_SESSION_BINDING,
     WORKER_SESSION_BINDING as PG_WORKER_SESSION_BINDING,
 };
@@ -19,10 +18,9 @@ use forge_work::boot as work_boot;
 use forge_work::boot::SERVICE_BINDING as WORK_SERVICE_BINDING;
 use forge_work::publication::boot as publication_boot;
 use forge_work::publication::boot::{
-    AstPortFactory, SystemPublicationFs, DELIVERY_BINDING as PUBLICATION_DELIVERY_BINDING,
+    SystemPublicationFs, DELIVERY_BINDING as PUBLICATION_DELIVERY_BINDING,
     MERGE_BINDING as PUBLICATION_MERGE_BINDING,
 };
-use forge_work::publication::jenkins_observer::IoClientObserverExecute;
 use forge_work::worker::boot as worker_boot;
 use forge_work::worker::boot::{
     SystemWorkspaceFs, GPU_HTTP_BINDING as WORKER_GPU_HTTP_BINDING,
@@ -36,7 +34,6 @@ use std::fmt;
 pub const GROUP_ID: &str = "forge.host";
 pub const CODING_WORKER_BINDING: &str = "forge.host.coding_worker";
 pub const RUNNER_BINDING: &str = "forge.host.runner";
-pub const PUBLICATION_WORKER_BINDING: &str = "forge.host.publication_worker";
 pub const EXTERNAL_DELIVERY_BINDING: &str = "forge.host.external_delivery";
 pub const GPU_WORKER_BINDING: &str = "forge.host.gpu_worker";
 
@@ -45,7 +42,6 @@ pub const GPU_WORKER_BINDING: &str = "forge.host.gpu_worker";
 pub enum DaemonKind {
     CodingWorker,
     Runner,
-    PublicationWorker,
     ExternalDelivery,
     GpuWorker,
 }
@@ -55,7 +51,6 @@ impl DaemonKind {
         match self {
             Self::CodingWorker => CODING_WORKER_BINDING,
             Self::Runner => RUNNER_BINDING,
-            Self::PublicationWorker => PUBLICATION_WORKER_BINDING,
             Self::ExternalDelivery => EXTERNAL_DELIVERY_BINDING,
             Self::GpuWorker => GPU_WORKER_BINDING,
         }
@@ -73,15 +68,9 @@ impl DaemonKind {
                 WORK_SERVICE_BINDING,
                 USAGE_COLLECTOR_BINDING,
             ],
-            Self::PublicationWorker => &[
-                PG_RECONCILER_SESSION_BINDING,
-                PUBLICATION_DELIVERY_BINDING,
-                PUBLICATION_MERGE_BINDING,
-            ],
-            Self::ExternalDelivery => &[
-                PG_RECONCILER_SESSION_BINDING,
-                PUBLICATION_DELIVERY_BINDING,
-            ],
+            Self::ExternalDelivery => {
+                &[PG_RECONCILER_SESSION_BINDING, PUBLICATION_DELIVERY_BINDING]
+            }
             Self::GpuWorker => &[PG_WORKER_SESSION_BINDING, WORKER_GPU_HTTP_BINDING],
         }
     }
@@ -183,12 +172,11 @@ impl Factory<DaemonPlan> for DaemonPlanFactory {
 pub struct Factories {
     pub coding_worker: DaemonPlanFactory,
     pub runner: DaemonPlanFactory,
-    pub publication_worker: DaemonPlanFactory,
     pub external_delivery: DaemonPlanFactory,
     pub gpu_worker: DaemonPlanFactory,
 }
 
-/// Effect-free registrar for all five `forge-host` daemon bindings requiring all
+/// Effect-free registrar for the `forge-host` daemon bindings requiring all
 /// upstream PostgreSQL, work, worker, publication, and usage bindings.
 pub fn register(config: &Config) -> Result<PreparedGroup<Factories>, BootError> {
     config.validate()?;
@@ -197,7 +185,6 @@ pub fn register(config: &Config) -> Result<PreparedGroup<Factories>, BootError> 
         &[
             CODING_WORKER_BINDING,
             RUNNER_BINDING,
-            PUBLICATION_WORKER_BINDING,
             EXTERNAL_DELIVERY_BINDING,
             GPU_WORKER_BINDING,
         ],
@@ -219,10 +206,6 @@ pub fn register(config: &Config) -> Result<PreparedGroup<Factories>, BootError> 
             runner: DaemonPlanFactory {
                 owner: config.owner.clone(),
                 daemon: DaemonKind::Runner,
-            },
-            publication_worker: DaemonPlanFactory {
-                owner: config.owner.clone(),
-                daemon: DaemonKind::PublicationWorker,
             },
             external_delivery: DaemonPlanFactory {
                 owner: config.owner.clone(),
@@ -275,23 +258,11 @@ pub struct RunnerHost {
     pub usage_fs: Singleton<SystemUsageFs>,
 }
 
-/// Assembled L4 `forge-publication-worker` host providers (Singleton/Transient scoped).
-pub struct PublicationWorkerHost {
-    pub plan: DaemonPlan,
-    pub publication_store: Transient<PublicationStoreFactory>,
-    pub delivery_store: Transient<DeliveryStoreFactory>,
-    pub process_exec: Singleton<SystemProcessExec>,
-    pub observer_exec: Singleton<IoClientObserverExecute<SystemProcessExec>>,
-    pub ast_port: Transient<AstPortFactory>,
-    pub publication_fs: Singleton<SystemPublicationFs>,
-}
-
 /// Assembled L4 `forge-external-delivery` host providers (Singleton/Transient scoped).
 pub struct ExternalDeliveryHost {
     pub plan: DaemonPlan,
     pub delivery_store: Transient<DeliveryStoreFactory>,
     pub process_exec: Singleton<SystemProcessExec>,
-    pub observer_exec: Singleton<IoClientObserverExecute<SystemProcessExec>>,
     pub publication_fs: Singleton<SystemPublicationFs>,
 }
 
@@ -408,66 +379,6 @@ pub fn assemble_runner(config: Config) -> Result<RunnerHost, BootError> {
     })
 }
 
-/// L4 composition root for `forge-publication-worker`.
-pub fn assemble_publication_worker(config: Config) -> Result<PublicationWorkerHost, BootError> {
-    config.validate()?;
-    let host_group = register_daemon(DaemonKind::PublicationWorker, &config)?;
-    let frozen = Registry::new()
-        .register(
-            postgres_boot::register(config.postgres)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
-            usage_boot::register(config.usage)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
-            worker_boot::register(config.worker)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(
-            publication_boot::register(config.publication)
-                .map_err(|err| BootError::Configuration(err.to_string()))?,
-        )
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .register(host_group)
-        .map_err(|err| BootError::Registration(err.reason().clone()))?
-        .freeze()
-        .map_err(|err| BootError::Validation(err.reason().clone()))?;
-
-    let ((((((), pg), _usage), worker), publication), host) = frozen.into_factories();
-    let exec_client = worker
-        .process_exec
-        .create()
-        .map_err(|err| BootError::Construction(err.to_string()))?;
-    let observer_exec = Singleton::new(
-        publication
-            .observer_exec
-            .bind(exec_client)
-            .create()
-            .map_err(|err| BootError::Construction(err.to_string()))?,
-    );
-    let publication_fs = Singleton::new(
-        publication
-            .fs
-            .create()
-            .map_err(|err| BootError::Construction(err.to_string()))?,
-    );
-    let plan = host.create()?;
-    Ok(PublicationWorkerHost {
-        plan,
-        publication_store: Transient::new(pg.publication_store),
-        delivery_store: Transient::new(pg.delivery_store),
-        process_exec: Singleton::new(exec_client),
-        observer_exec,
-        ast_port: Transient::new(publication.ast_port),
-        publication_fs,
-    })
-}
-
 /// L4 composition root for `forge-external-delivery`.
 pub fn assemble_external_delivery(config: Config) -> Result<ExternalDeliveryHost, BootError> {
     config.validate()?;
@@ -503,13 +414,6 @@ pub fn assemble_external_delivery(config: Config) -> Result<ExternalDeliveryHost
         .process_exec
         .create()
         .map_err(|err| BootError::Construction(err.to_string()))?;
-    let observer_exec = Singleton::new(
-        publication
-            .observer_exec
-            .bind(exec_client)
-            .create()
-            .map_err(|err| BootError::Construction(err.to_string()))?,
-    );
     let publication_fs = Singleton::new(
         publication
             .fs
@@ -521,7 +425,6 @@ pub fn assemble_external_delivery(config: Config) -> Result<ExternalDeliveryHost
         plan,
         delivery_store: Transient::new(pg.delivery_store),
         process_exec: Singleton::new(exec_client),
-        observer_exec,
         publication_fs,
     })
 }

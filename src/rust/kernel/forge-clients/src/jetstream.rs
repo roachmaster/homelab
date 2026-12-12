@@ -138,6 +138,8 @@ impl IoClient for PullClient<'_> {
                 | WORKSPACE_STREAM
                 | ADVISORY_STREAM
                 | ORCHESTRATOR_STREAM
+                | GUARDIAN_STREAM
+                | DEFECT_STREAM
         ) || request.wait.is_zero()
             || request.wait > TIMEOUT
         {

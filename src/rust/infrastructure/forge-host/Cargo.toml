@@ -86,11 +86,6 @@ path = "src/host/bin/forge-mac-drive-worker.rs"
 required-features = ["host"]
 
 [[bin]]
-name = "forge-publication-worker"
-path = "src/host/bin/forge-publication-worker.rs"
-required-features = ["host"]
-
-[[bin]]
 name = "forge-runner"
 path = "src/host/bin/forge-runner.rs"
 required-features = ["host"]

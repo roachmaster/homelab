@@ -1,13 +1,12 @@
 //! Publication and delivery for Forge work (the S4 slice:
 //! work_ci_contract, work_verification, work_publication_*,
 //! work_merge, work_post_merge, work_hosted_checks,
-//! work_external_delivery, work_jenkins_lifecycle,
-//! work_native_jenkins, work_delivery_*).
+//! work_external_delivery, work_native_ci, work_delivery_*).
 //!
 //! Increment P1 (foundations): artifact/verification identities,
 //! the closed v3 CI phase plan, the verification report
-//! projection, the PID-1 verification launcher recipe, the
-//! content identity contract and the read-only Jenkins observer.
+//! projection, the PID-1 verification launcher recipe, and the
+//! content identity contract.
 
 pub mod artifact_identity;
 pub mod artifact_source;
@@ -27,8 +26,6 @@ mod historical_ast;
 pub mod hosted_checks;
 pub mod identity_contract;
 pub mod identity_store;
-pub mod jenkins_lifecycle;
-pub mod jenkins_observer;
 pub mod merge;
 pub mod native_ci_proofs;
 pub mod native_identity_provider;

@@ -232,6 +232,7 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
         service_stager: None,
         artifact_fetch: None,
         github_observer: Some(ingress),
+        defect_dlq: None,
         workspace,
         work: None,
         usage: None,
@@ -461,10 +462,8 @@ fn independent_observer_and_edge_ingress_callers_cannot_substitute_paired_hmac_s
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "forge-gh-dual-cred-{nanos}-{}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("forge-gh-dual-cred-{nanos}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut env = HashMap::new();
     env.insert("CREDENTIALS_DIRECTORY".into(), dir.display().to_string());
@@ -484,10 +483,9 @@ fn independent_observer_and_edge_ingress_callers_cannot_substitute_paired_hmac_s
     );
 
     std::fs::write(dir.join("github-ingress.token"), EDGE_TOKEN).unwrap();
-    let edge =
-        load_github_ingress_credentials(&env, &[Some(OPERATOR_TOKEN), Some(obs.0.as_str())])
-            .unwrap()
-            .unwrap();
+    let edge = load_github_ingress_credentials(&env, &[Some(OPERATOR_TOKEN), Some(obs.0.as_str())])
+        .unwrap()
+        .unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 
     let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
@@ -509,6 +507,7 @@ fn independent_observer_and_edge_ingress_callers_cannot_substitute_paired_hmac_s
         service_stager: None,
         artifact_fetch: None,
         github_observer: Some(ingress),
+        defect_dlq: None,
         workspace,
         work: None,
         usage: None,

@@ -1,71 +1,36 @@
 use serde_json::{json, Value};
 
 use crate::publication::ci_contract::SCOPED_PROFILE;
-use crate::publication::durable_files::{effective_uid, read_private};
+use crate::publication::durable_files::read_private;
 use crate::publication::external_delivery::{
     BranchUpsert, ExternalDeliveryLease, ExternalDeliveryStorePort,
 };
 use crate::publication::external_identity::ExternalCandidateIdentityProvider;
 use crate::publication::publication_clients::CommandExecutor;
 use crate::publication::trusted_delivery::{
-    contract_for_config, DeliveryConfig, DeliveryError, DeliveryResult, ForgeJenkinsPort,
-    PARAMETERS,
+    contract_for_config, CiServiceClient, CiVerifierPort, DeliveryConfig, DeliveryError,
+    DeliveryResult,
 };
 use crate::publication::verifier_parity::RustAstPort;
 
 use super::*;
 
-/// The delivery provider factory: validates the Jenkins
-/// client contract and the pinned binary, verifies verifier
-/// policy parity where required, asserts the observer
-/// scope, and composes the trusted port with its content
-/// identity provider.
+/// The delivery provider factory: validates the `forge-ci-service` token,
+/// verifies verifier policy parity where required, and composes the trusted
+/// port with its content identity provider.
 pub struct DeliveryProviderFactory {
     pub config: DeliveryConfig,
-    pub observer: Option<Box<dyn crate::publication::trusted_delivery::JenkinsObserverPort>>,
 }
 
 impl DeliveryProviderFactory {
     pub fn create(
         self,
-        jenkins_execute: Box<dyn CommandExecutor>,
         execute: Box<dyn CommandExecutor>,
         git_port: std::sync::Arc<
             dyn crate::publication::artifact_source::GitArtifactGitPort + Send + Sync,
         >,
     ) -> DeliveryResult<TrustedDeliveryPort> {
-        let mut expected_endpoint = "http://127.0.0.1:18084/".to_string();
-        if let Some(ci_service) = &self.config.ci_service {
-            let _ = ci_service.read_token()?;
-            expected_endpoint = ci_service.endpoint.clone();
-        } else {
-            let selected = parse_json(&read_private(
-                &self.config.jenkins_config,
-                65536,
-                Some(effective_uid()),
-            )?)?;
-            let parameters: Vec<Value> = PARAMETERS.iter().map(|item| json!(item)).collect();
-            if selected["endpoint"].as_str() != Some("http://127.0.0.1:18084/")
-                || selected["allow_mutations"] != Value::Bool(true)
-                || selected["observed_parameters"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-                    != parameters
-            {
-                return value_error(
-                    "Jenkins must explicitly expose the complete public correlation contract",
-                );
-            }
-            if sha256_hex(&read_private(
-                &self.config.jenkins_binary,
-                64 * 1024 * 1024,
-                None,
-            )?) != self.config.jenkins_binary_sha256
-            {
-                return value_error("Pinned Jenkins executable changed");
-            }
-        }
+        let _ = self.config.ci_service.read_token()?;
         let contract = contract_for_config(&self.config)?;
         let verifier_exists = self.config.verifier.exists()
             || self
@@ -108,27 +73,6 @@ impl DeliveryProviderFactory {
                 &RustAstPort,
             )?;
         }
-        let mut observer = self.observer;
-        if let Some(observer) = observer.as_mut() {
-            observer
-                .assert_scope(
-                    &self.config.jenkins_job,
-                    &expected_endpoint,
-                    &PARAMETERS
-                        .iter()
-                        .map(|item| item.to_string())
-                        .collect::<Vec<_>>(),
-                )
-                .map_err(|error| {
-                    let message = match error {
-                        crate::publication::jenkins_observer::JenkinsObserverError::Unavailable(message)
-                        | crate::publication::jenkins_observer::JenkinsObserverError::Invalid(message)
-                        | crate::publication::jenkins_observer::JenkinsObserverError::Execute(message)
-                        | crate::publication::jenkins_observer::JenkinsObserverError::Io(message) => message,
-                    };
-                    DeliveryError::value(message)
-                })?;
-        }
         {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new()
@@ -137,8 +81,11 @@ impl DeliveryProviderFactory {
                 .create(&self.config.state_root)
                 .map_err(|error| DeliveryError::value(error.to_string()))?;
         }
-        let jenkins = ForgeJenkinsPort::new(self.config.clone(), jenkins_execute, observer);
-        let mut delivery = TrustedDeliveryPort::new(self.config, jenkins, execute, None);
+        let ci: Box<dyn CiVerifierPort> = Box::new(CiServiceClient::for_policy(
+            self.config.ci_service.clone(),
+            self.config.policy_sha256.as_deref(),
+        ));
+        let mut delivery = TrustedDeliveryPort::new(self.config, ci, execute, None);
         delivery.identities = Some(ExternalCandidateIdentityProvider {
             artifacts: Box::new(
                 crate::publication::external_identity::GitArtifactsProvider {

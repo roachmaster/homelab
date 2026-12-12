@@ -38,7 +38,6 @@ fn host_daemon_kinds_and_config_validation_cover_errors() {
     for kind in [
         DaemonKind::CodingWorker,
         DaemonKind::Runner,
-        DaemonKind::PublicationWorker,
         DaemonKind::ExternalDelivery,
         DaemonKind::GpuWorker,
     ] {
@@ -90,6 +89,7 @@ fn runner_http_rejects_bad_headers_methods_tokens_and_bodies() {
         service_stager: None,
         artifact_fetch: None,
         github_observer: None,
+        defect_dlq: None,
         drive_packets: None,
     });
 

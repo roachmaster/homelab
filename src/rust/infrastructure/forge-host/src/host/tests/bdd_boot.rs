@@ -47,7 +47,6 @@ fn steps() -> Steps<World> {
                     .is_some();
                 w.all_daemons_ok = host.coding_worker_plan.daemon == DaemonKind::CodingWorker
                     && host.runner_plan.daemon == DaemonKind::Runner
-                    && host.publication_worker_plan.daemon == DaemonKind::PublicationWorker
                     && host.external_delivery_plan.daemon == DaemonKind::ExternalDelivery
                     && host.gpu_worker_plan.daemon == DaemonKind::GpuWorker;
                 Ok(())

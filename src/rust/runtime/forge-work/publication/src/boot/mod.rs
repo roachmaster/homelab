@@ -19,9 +19,7 @@ pub use registration::{
     register_native_pass_proof_with, register_with, register_with_facade, AstPortFactory,
     BootError, Config, DeliveryFactory, DeliveryHandle, DeliveryRecipe, Factories, FsFactory,
     GenericFactories, InjectedClientFactory, IoClientCommandExecutor, MergeFactory, MergeHandle,
-    MergeRecipe, NativePostfixPassFactory, ObserverExecFactory, ObserverExecRecipe,
-    PublicationFsError, PublicationFsRequest, PublicationFsResponse, SystemPublicationFs,
-    AST_PORT_BINDING, DELIVERY_BINDING, FS_BINDING, GROUP_ID, MERGE_BINDING,
-    NATIVE_PASS_PROOF_BINDING, NATIVE_PASS_PROOF_GROUP_ID, OBSERVER_EXEC_BINDING,
-    STORE_BINDING,
+    MergeRecipe, NativePostfixPassFactory, PublicationFsError, PublicationFsRequest,
+    PublicationFsResponse, SystemPublicationFs, AST_PORT_BINDING, DELIVERY_BINDING, FS_BINDING,
+    GROUP_ID, MERGE_BINDING, NATIVE_PASS_PROOF_BINDING, NATIVE_PASS_PROOF_GROUP_ID, STORE_BINDING,
 };

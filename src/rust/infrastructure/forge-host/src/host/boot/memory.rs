@@ -43,7 +43,6 @@ pub struct InMemoryHost {
     pub work_catalog: Singleton<WorkCatalog>,
     pub coding_worker_plan: DaemonPlan,
     pub runner_plan: DaemonPlan,
-    pub publication_worker_plan: DaemonPlan,
     pub external_delivery_plan: DaemonPlan,
     pub gpu_worker_plan: DaemonPlan,
 }
@@ -106,7 +105,6 @@ pub fn assemble_in_memory(config: Config, seed: MemorySeed) -> Result<InMemoryHo
         work_catalog,
         coding_worker_plan: host.coding_worker.create()?,
         runner_plan: host.runner.create()?,
-        publication_worker_plan: host.publication_worker.create()?,
         external_delivery_plan: host.external_delivery.create()?,
         gpu_worker_plan: host.gpu_worker.create()?,
     })
