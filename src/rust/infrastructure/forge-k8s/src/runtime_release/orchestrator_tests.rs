@@ -1,14 +1,20 @@
 use super::{
-    parse_restart_payload, validate_request, DefectRecord, DeployRequest, DeployResponse,
-    FsOwnedPointer, OrchestratorOutcome, PointerRequest, PointerResponse, ReleaseOrchestrator,
-    RestartRequest, Settlement, RELEASE_RESTART_BOUND,
+    parse_readiness_bound, parse_restart_payload, validate_request, DefectRecord, DeployRequest,
+    DeployResponse, FsOwnedPointer, OrchestratorOutcome, PointerRequest, PointerResponse,
+    ReleaseOrchestrator, RestartRequest, Settlement, ORCHESTRATOR_READY_TIMEOUT_ENV,
+    RELEASE_RESTART_BOUND,
 };
 use crate::error::K8sError;
-use forge_clients::fs::{FsOps, FsRequest, FsResponse, FsService, MemoryFsClient};
+use forge_clients::fs::{
+    FsConfig, FsOps, FsRequest, FsResponse, FsService, MemoryFsClient, SystemFsClient,
+};
 use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const TEST_RESTART_BOUND: Duration = Duration::from_secs(1);
 
 fn version(seq: u64) -> String {
     format!("{seq:06}-abcdef01")
@@ -43,6 +49,7 @@ impl Log {
 struct ScriptedDeploy {
     log: Log,
     ready: bool,
+    expected_bound: Duration,
 }
 
 impl IoClient for ScriptedDeploy {
@@ -59,7 +66,7 @@ impl IoClient for ScriptedDeploy {
             DeployRequest::WatchReadiness {
                 deployment, bound, ..
             } => {
-                assert_eq!(bound, RELEASE_RESTART_BOUND);
+                assert_eq!(bound, self.expected_bound);
                 self.log.push(format!("watch:{deployment}"));
                 Ok(DeployResponse::Readiness {
                     ready: self.ready,
@@ -127,16 +134,18 @@ struct Harness {
 fn harness(ready: bool) -> Harness {
     let log = Log::default();
     let defects = Arc::new(Mutex::new(Vec::new()));
-    let orchestrator = ReleaseOrchestrator::new(
+    let orchestrator = ReleaseOrchestrator::with_readiness_bound(
         ScriptedDeploy {
             log: log.clone(),
             ready,
+            expected_bound: TEST_RESTART_BOUND,
         },
         ScriptedPointer { log: log.clone() },
         ScriptedDefects {
             log: log.clone(),
             records: Arc::clone(&defects),
         },
+        TEST_RESTART_BOUND,
     );
     Harness {
         log,
@@ -419,4 +428,306 @@ fn filesystem_pointer_rewrites_latest_onto_previous_and_prunes() {
             removed: vec![version(9)],
         }
     );
+}
+
+struct RecordingDeploy {
+    log: Log,
+    observed_bounds: Arc<Mutex<Vec<Duration>>>,
+    ready: bool,
+}
+
+impl IoClient for RecordingDeploy {
+    type Request = DeployRequest;
+    type Response = DeployResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: DeployRequest) -> Result<DeployResponse, K8sError> {
+        match request {
+            DeployRequest::Restart { deployment, .. } => {
+                self.log.push(format!("restart:{deployment}"));
+                Ok(DeployResponse::Restarted)
+            }
+            DeployRequest::WatchReadiness {
+                deployment, bound, ..
+            } => {
+                self.observed_bounds.lock().expect("bounds").push(bound);
+                self.log.push(format!("watch:{deployment}"));
+                Ok(DeployResponse::Readiness {
+                    ready: self.ready,
+                    startup_log: if self.ready {
+                        "ready".into()
+                    } else {
+                        "probe timed out".into()
+                    },
+                })
+            }
+        }
+    }
+}
+
+struct SpyPointer<P> {
+    log: Log,
+    inner: P,
+}
+
+impl<P> IoClient for SpyPointer<P>
+where
+    P: IoClient<Request = PointerRequest, Response = PointerResponse, Error = K8sError>,
+{
+    type Request = PointerRequest;
+    type Response = PointerResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: PointerRequest) -> Result<PointerResponse, K8sError> {
+        match &request {
+            PointerRequest::RevertLatestToPrevious { role } => {
+                self.log.push(format!("revert:{role}"));
+            }
+            PointerRequest::PruneExcept { role, .. } => {
+                self.log.push(format!("prune:{role}"));
+            }
+        }
+        self.inner.execute(request)
+    }
+}
+
+#[test]
+fn default_readiness_bound_is_120_seconds() {
+    assert_eq!(RELEASE_RESTART_BOUND, Duration::from_secs(120));
+    assert_eq!(
+        ORCHESTRATOR_READY_TIMEOUT_ENV,
+        "FORGE_ORCHESTRATOR_READY_TIMEOUT_SECS"
+    );
+    let log = Log::default();
+    let observed_bounds = Arc::new(Mutex::new(Vec::new()));
+    let defects = Arc::new(Mutex::new(Vec::new()));
+    let mut orchestrator = ReleaseOrchestrator::new(
+        RecordingDeploy {
+            log: log.clone(),
+            observed_bounds: Arc::clone(&observed_bounds),
+            ready: true,
+        },
+        ScriptedPointer { log: log.clone() },
+        ScriptedDefects {
+            log,
+            records: defects,
+        },
+    );
+    assert_eq!(orchestrator.readiness_bound(), Duration::from_secs(120));
+    orchestrator
+        .drive(vec![request("mcp", "mission-control", "forge-mcp", 2, 4)])
+        .unwrap();
+    assert_eq!(
+        *observed_bounds.lock().unwrap(),
+        vec![Duration::from_secs(120)]
+    );
+}
+
+#[test]
+fn readiness_bound_config_parses_override_and_defaults_invalid_values_to_120s() {
+    assert_eq!(parse_readiness_bound(None), Duration::from_secs(120));
+    assert_eq!(parse_readiness_bound(Some("")), Duration::from_secs(120));
+    assert_eq!(parse_readiness_bound(Some("   ")), Duration::from_secs(120));
+    assert_eq!(parse_readiness_bound(Some("abc")), Duration::from_secs(120));
+    assert_eq!(parse_readiness_bound(Some("-5")), Duration::from_secs(120));
+    assert_eq!(parse_readiness_bound(Some("0")), Duration::from_secs(120));
+    assert_eq!(parse_readiness_bound(Some("45")), Duration::from_secs(45));
+    assert_eq!(
+        parse_readiness_bound(Some(" 300 ")),
+        Duration::from_secs(300)
+    );
+
+    let configured = parse_readiness_bound(Some("45"));
+    let log = Log::default();
+    let observed_bounds = Arc::new(Mutex::new(Vec::new()));
+    let defects = Arc::new(Mutex::new(Vec::new()));
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        RecordingDeploy {
+            log: log.clone(),
+            observed_bounds: Arc::clone(&observed_bounds),
+            ready: true,
+        },
+        ScriptedPointer { log: log.clone() },
+        ScriptedDefects {
+            log,
+            records: defects,
+        },
+        configured,
+    );
+    assert_eq!(orchestrator.readiness_bound(), Duration::from_secs(45));
+    orchestrator
+        .drive(vec![request("mcp", "mission-control", "forge-mcp", 2, 4)])
+        .unwrap();
+    assert_eq!(
+        *observed_bounds.lock().unwrap(),
+        vec![Duration::from_secs(45)]
+    );
+}
+
+fn seed_latest_only<F: FsOps>(fs: &F, root: &std::path::Path, target: &str) {
+    fs.execute(FsRequest::CreateDirAll(root.join("versions").join(target)))
+        .unwrap();
+    fs.execute(FsRequest::SymlinkDir {
+        target: PathBuf::from(format!("versions/{target}")),
+        link: root.join("latest"),
+    })
+    .unwrap();
+}
+
+fn assert_latest_link<F: FsOps>(fs: &F, root: &std::path::Path, target: &str) {
+    match fs
+        .execute(FsRequest::ReadLink(root.join("latest")))
+        .unwrap()
+    {
+        FsResponse::Path(link_target) => {
+            assert_eq!(link_target, PathBuf::from(format!("versions/{target}")))
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn first_cutover_rollback_without_from_version_skips_revert_and_records_unreverted_defect() {
+    let log = Log::default();
+    let observed_bounds = Arc::new(Mutex::new(Vec::new()));
+    let defects = Arc::new(Mutex::new(Vec::new()));
+    let fs = FsService::from_io(MemoryFsClient::new());
+    let root = PathBuf::from("/owned/pg-proxy");
+    let target = version(1);
+    seed_latest_only(&fs, &root, &target);
+    let roots = BTreeMap::from([("pg-proxy".into(), root.clone())]);
+
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        RecordingDeploy {
+            log: log.clone(),
+            observed_bounds: Arc::clone(&observed_bounds),
+            ready: false,
+        },
+        SpyPointer {
+            log: log.clone(),
+            inner: FsOwnedPointer::new(fs.clone(), roots),
+        },
+        ScriptedDefects {
+            log: log.clone(),
+            records: Arc::clone(&defects),
+        },
+        TEST_RESTART_BOUND,
+    );
+    let first_cutover = request("pg-proxy", "database", "forge-pg-proxy", 1, 5);
+    assert_eq!(first_cutover.from_version, None);
+
+    let outcomes = orchestrator.drive(vec![first_cutover]).unwrap();
+    assert_eq!(
+        outcomes,
+        vec![OrchestratorOutcome {
+            service_role: "pg-proxy".into(),
+            settlement: Settlement::RolledBack {
+                previous_version: None,
+            },
+        }]
+    );
+    assert_eq!(
+        log.entries(),
+        vec![
+            "restart:forge-pg-proxy",
+            "watch:forge-pg-proxy",
+            "defect:forge.defects.release.pg-proxy",
+        ]
+    );
+    assert_eq!(*observed_bounds.lock().unwrap(), vec![TEST_RESTART_BOUND]);
+    assert_latest_link(&fs, &root, &target);
+    let defects = defects.lock().unwrap();
+    assert_eq!(defects.len(), 1);
+    assert_eq!(defects[0].stream, "FORGE_DEFECTS");
+    let body: serde_json::Value = serde_json::from_slice(&defects[0].payload).unwrap();
+    assert_eq!(body["failed_tier"], "release");
+    assert_eq!(body["reverted"], false);
+    assert!(body["previous_version"].is_null());
+    assert_eq!(body["startup_log"], "probe timed out");
+    assert!(!orchestrator.is_pending("pg-proxy"));
+}
+
+#[test]
+fn rollback_with_from_version_some_and_missing_previous_pointer_completes_ok_without_revert() {
+    let log = Log::default();
+    let observed_bounds = Arc::new(Mutex::new(Vec::new()));
+    let defects = Arc::new(Mutex::new(Vec::new()));
+    let fs = FsService::from_io(MemoryFsClient::new());
+    let root = PathBuf::from("/owned/pg-proxy");
+    let target = version(2);
+    seed_latest_only(&fs, &root, &target);
+    let roots = BTreeMap::from([("pg-proxy".into(), root.clone())]);
+
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        RecordingDeploy {
+            log: log.clone(),
+            observed_bounds: Arc::clone(&observed_bounds),
+            ready: false,
+        },
+        FsOwnedPointer::new(fs.clone(), roots),
+        ScriptedDefects {
+            log: log.clone(),
+            records: Arc::clone(&defects),
+        },
+        TEST_RESTART_BOUND,
+    );
+    let req = request("pg-proxy", "database", "forge-pg-proxy", 2, 5);
+    assert_eq!(req.from_version, Some(version(1)));
+
+    let outcomes = orchestrator.drive(vec![req]).unwrap();
+    assert_eq!(
+        outcomes,
+        vec![OrchestratorOutcome {
+            service_role: "pg-proxy".into(),
+            settlement: Settlement::RolledBack {
+                previous_version: None,
+            },
+        }]
+    );
+    assert_eq!(
+        log.entries(),
+        vec![
+            "restart:forge-pg-proxy",
+            "watch:forge-pg-proxy",
+            "defect:forge.defects.release.pg-proxy",
+        ]
+    );
+    assert_eq!(*observed_bounds.lock().unwrap(), vec![TEST_RESTART_BOUND]);
+    assert_latest_link(&fs, &root, &target);
+    let defects = defects.lock().unwrap();
+    assert_eq!(defects.len(), 1);
+    let body: serde_json::Value = serde_json::from_slice(&defects[0].payload).unwrap();
+    assert_eq!(body["failed_tier"], "release");
+    assert_eq!(body["reverted"], false);
+    assert!(body["previous_version"].is_null());
+    assert!(!orchestrator.is_pending("pg-proxy"));
+}
+
+#[cfg(unix)]
+#[test]
+fn system_fs_pointer_returns_no_previous_without_mutating_latest_when_previous_is_absent() {
+    let dir = std::env::temp_dir().join(format!(
+        "forge-orchestrator-no-prev-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let target = version(2);
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    seed_latest_only(&fs, &dir, &target);
+    let pointer = FsOwnedPointer::new(
+        fs.clone(),
+        BTreeMap::from([("pg-proxy".into(), dir.clone())]),
+    );
+
+    let response = pointer
+        .execute(PointerRequest::RevertLatestToPrevious {
+            role: "pg-proxy".into(),
+        })
+        .unwrap();
+    assert_eq!(response, PointerResponse::NoPrevious);
+    assert_latest_link(&fs, &dir, &target);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -14,11 +14,23 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Readiness watch and mechanical rollback budget from the release proposal.
-pub const RELEASE_RESTART_BOUND: Duration = Duration::from_secs(1);
+/// Default rollout readiness watch and mechanical rollback budget.
+pub const RELEASE_RESTART_BOUND: Duration = Duration::from_secs(120);
+/// Startup environment variable overriding [`RELEASE_RESTART_BOUND`] in the binary.
+pub const ORCHESTRATOR_READY_TIMEOUT_ENV: &str = "FORGE_ORCHESTRATOR_READY_TIMEOUT_SECS";
 pub const ORCHESTRATOR_CONSUMER: &str = "forge-release-orchestrator";
 pub const DEFECT_STREAM: &str = "FORGE_DEFECTS";
 pub const DEFECT_TIER: &str = "release";
+
+/// Parse an injected `FORGE_ORCHESTRATOR_READY_TIMEOUT_SECS` value into a
+/// rollout readiness watch bound, defaulting to [`RELEASE_RESTART_BOUND`]
+/// (120 seconds) when unset, empty, zero, or unparsable.
+pub fn parse_readiness_bound(raw: Option<&str>) -> Duration {
+    raw.and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|&secs| secs > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(RELEASE_RESTART_BOUND)
+}
 
 /// `pg-proxy`, then `event-relay`, then core workers, then `mcp` / `portal`.
 pub const RESTART_ORDER: [&str; 8] = [
@@ -87,8 +99,14 @@ pub enum PointerRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PointerResponse {
-    Reverted { previous_version: String },
-    Pruned { removed: Vec<String> },
+    Reverted {
+        previous_version: String,
+    },
+    /// `/owned/previous` is absent, so no symlink revert was performed.
+    NoPrevious,
+    Pruned {
+        removed: Vec<String>,
+    },
 }
 
 /// Defect filed on `FORGE_DEFECTS` after a failed boot.
@@ -122,6 +140,7 @@ pub struct ReleaseOrchestrator<D, P, N> {
     deploy: D,
     pointers: P,
     defects: N,
+    readiness_bound: Duration,
     pending: BTreeMap<String, RestartRequest>,
     activated: BTreeMap<String, Activated>,
 }
@@ -133,13 +152,27 @@ where
     N: IoClient<Request = DefectRecord, Response = (), Error = K8sError>,
 {
     pub fn new(deploy: D, pointers: P, defects: N) -> Self {
+        Self::with_readiness_bound(deploy, pointers, defects, RELEASE_RESTART_BOUND)
+    }
+
+    pub fn with_readiness_bound(
+        deploy: D,
+        pointers: P,
+        defects: N,
+        readiness_bound: Duration,
+    ) -> Self {
         Self {
             deploy,
             pointers,
             defects,
+            readiness_bound,
             pending: BTreeMap::new(),
             activated: BTreeMap::new(),
         }
+    }
+
+    pub fn readiness_bound(&self) -> Duration {
+        self.readiness_bound
     }
 
     pub fn is_pending(&self, role: &str) -> bool {
@@ -281,7 +314,7 @@ where
         match self.deploy.execute(DeployRequest::WatchReadiness {
             namespace: request.namespace.clone(),
             deployment: request.deployment.clone(),
-            bound: RELEASE_RESTART_BOUND,
+            bound: self.readiness_bound,
         })? {
             DeployResponse::Readiness { ready, startup_log } => {
                 Ok(Readiness { ready, startup_log })
@@ -322,17 +355,21 @@ where
         request: &RestartRequest,
         startup_log: &str,
     ) -> Result<OrchestratorOutcome, K8sError> {
-        let reverted = self
-            .pointers
-            .execute(PointerRequest::RevertLatestToPrevious {
-                role: request.service_role.clone(),
-            })?;
-        let previous_version = match reverted {
-            PointerResponse::Reverted { previous_version } => Some(previous_version),
-            PointerResponse::Pruned { .. } => {
-                return Err(K8sError::Validation(
-                    "owned pointer revert returned a prune result".into(),
-                ))
+        let previous_version = if request.from_version.is_none() {
+            None
+        } else {
+            match self
+                .pointers
+                .execute(PointerRequest::RevertLatestToPrevious {
+                    role: request.service_role.clone(),
+                })? {
+                PointerResponse::Reverted { previous_version } => Some(previous_version),
+                PointerResponse::NoPrevious => None,
+                PointerResponse::Pruned { .. } => {
+                    return Err(K8sError::Validation(
+                        "owned pointer revert returned a prune result".into(),
+                    ))
+                }
             }
         };
         if previous_version.is_some() {
@@ -582,7 +619,13 @@ where
         match request {
             PointerRequest::RevertLatestToPrevious { role } => {
                 let root = self.root(&role)?;
-                let previous = read_link(&self.fs, &root.join("previous"))?;
+                let previous_link = root.join("previous");
+                if !is_symlink(&self.fs, &previous_link)? && !exists(&self.fs, &previous_link)? {
+                    return Ok(PointerResponse::NoPrevious);
+                }
+                let Some(previous) = read_link_optional(&self.fs, &previous_link)? else {
+                    return Ok(PointerResponse::NoPrevious);
+                };
                 let version = previous
                     .file_name()
                     .and_then(|name| name.to_str())
@@ -593,12 +636,7 @@ where
                         )
                     })?;
                 let latest = root.join("latest");
-                if self
-                    .fs
-                    .execute(FsRequest::Exists(latest.clone()))
-                    .map_err(fs_err)?
-                    == FsResponse::Bool(true)
-                {
+                if is_symlink(&self.fs, &latest)? || exists(&self.fs, &latest)? {
                     self.fs
                         .execute(FsRequest::RemoveFile(latest.clone()))
                         .map_err(fs_err)?;
@@ -642,16 +680,41 @@ where
     }
 }
 
-fn read_link<F: FsOps>(fs: &F, path: &Path) -> Result<PathBuf, K8sError> {
+fn is_symlink<F: FsOps>(fs: &F, path: &Path) -> Result<bool, K8sError> {
     match fs
-        .execute(FsRequest::ReadLink(path.to_path_buf()))
+        .execute(FsRequest::IsSymlink(path.to_path_buf()))
         .map_err(fs_err)?
     {
-        FsResponse::Path(target) => Ok(target),
+        FsResponse::Bool(flag) => Ok(flag),
         _ => Err(K8sError::Io(format!(
+            "is_symlink {} returned non-boolean",
+            path.display()
+        ))),
+    }
+}
+
+fn exists<F: FsOps>(fs: &F, path: &Path) -> Result<bool, K8sError> {
+    match fs
+        .execute(FsRequest::Exists(path.to_path_buf()))
+        .map_err(fs_err)?
+    {
+        FsResponse::Bool(flag) => Ok(flag),
+        _ => Err(K8sError::Io(format!(
+            "exists {} returned non-boolean",
+            path.display()
+        ))),
+    }
+}
+
+fn read_link_optional<F: FsOps>(fs: &F, path: &Path) -> Result<Option<PathBuf>, K8sError> {
+    match fs.execute(FsRequest::ReadLink(path.to_path_buf())) {
+        Ok(FsResponse::Path(target)) => Ok(Some(target)),
+        Ok(_) => Err(K8sError::Io(format!(
             "read_link {} returned no path",
             path.display()
         ))),
+        Err(FsError::NotFound(_)) => Ok(None),
+        Err(err) => Err(fs_err(err)),
     }
 }
 

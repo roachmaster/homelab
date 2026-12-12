@@ -12,8 +12,9 @@ mod orchestrator_bin {
     use forge_core::io_client::IoClient;
     use forge_k8s::error::K8sError;
     use forge_k8s::runtime_release::orchestrator::{
-        parse_restart_payload, DefectRecord, DeployRequest, DeployResponse, FsOwnedPointer,
-        ReleaseOrchestrator, ORCHESTRATOR_CONSUMER, RESTART_ORDER,
+        parse_readiness_bound, parse_restart_payload, DefectRecord, DeployRequest, DeployResponse,
+        FsOwnedPointer, ReleaseOrchestrator, ORCHESTRATOR_CONSUMER, ORCHESTRATOR_READY_TIMEOUT_ENV,
+        RESTART_ORDER,
     };
     use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
@@ -263,11 +264,17 @@ mod orchestrator_bin {
             "_INBOX.orchestrator",
         )
         .map_err(|err| err.to_string())?;
+        let readiness_bound = parse_readiness_bound(
+            std::env::var(ORCHESTRATOR_READY_TIMEOUT_ENV)
+                .ok()
+                .as_deref(),
+        );
         let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
-        let mut orchestrator = ReleaseOrchestrator::new(
+        let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
             kube_client()?,
             FsOwnedPointer::new(fs, owned_roots()?),
             JetDefects { session: &session },
+            readiness_bound,
         );
         loop {
             let mut deliveries = Vec::new();
