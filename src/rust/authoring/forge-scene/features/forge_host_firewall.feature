@@ -22,3 +22,9 @@ Feature: Host firewall reconciler keeps the declared forge_k3s table
     And nftables can report shadow tables beside kube-proxy and flannel tables
     When the reconciler compares the live ruleset with the declaration
     Then the shadow tables are deleted and the kube-proxy and flannel tables stay
+
+  Scenario: Base chain priority change deletes and recreates the declared table atomically
+    Given the host firewall reconciler can read the declared forge_k3s policy
+    And nftables can report a live forge_k3s table whose input chain has priority -5
+    When the reconciler compares the live ruleset with the declaration
+    Then the transaction deletes the old table before defining the declared table

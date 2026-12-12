@@ -129,6 +129,21 @@ fn host_firewall_reconciler_scenarios() {
                 Ok(())
             },
         )
+        .given(
+            "nftables can report a live forge_k3s table whose input chain has priority -5",
+            |world: &mut World, _| {
+                let policy = world.policy.as_ref().expect("policy");
+                let mut priority_drifted = policy.table.clone();
+                let chain = priority_drifted
+                    .chains
+                    .iter_mut()
+                    .find(|chain| chain.hook == "input")
+                    .expect("input");
+                chain.priority = -5;
+                world.live = vec![priority_drifted];
+                Ok(())
+            },
+        )
         .when(
             "the reconciler compares the live ruleset with the declaration",
             |world, _| {
@@ -234,7 +249,37 @@ fn host_firewall_reconciler_scenarios() {
                 )?;
                 Ok(())
             },
+        )
+        .then(
+            "the transaction deletes the old table before defining the declared table",
+            |world, _| {
+                let report = world.report.as_ref().expect("report");
+                ensure(
+                    report.outcome == Outcome::Applied,
+                    format!("outcome {:?}", report.outcome),
+                )?;
+                ensure(world.requests.len() == 2, "list plus one atomic apply")?;
+                let script = apply_script(world);
+                let policy = world.policy.as_ref().expect("policy");
+                let delete_stmt =
+                    format!("delete table {} {}", policy.table.family, policy.table.name);
+                let delete_at = script
+                    .find(&delete_stmt)
+                    .ok_or_else(|| format!("missing `{delete_stmt}` in script: {script}"))?;
+                let ruleset_at = script
+                    .find(policy.ruleset.trim())
+                    .ok_or_else(|| format!("missing declared ruleset in script: {script}"))?;
+                ensure(
+                    delete_at < ruleset_at,
+                    "delete table must precede the declared ruleset",
+                )?;
+                ensure(
+                    !script.contains("flush table"),
+                    "priority replacement must delete-first instead of flush table",
+                )?;
+                Ok(())
+            },
         );
     let report = verify(FEATURE, &steps).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(report.scenarios, 4);
+    assert_eq!(report.scenarios, 5);
 }
