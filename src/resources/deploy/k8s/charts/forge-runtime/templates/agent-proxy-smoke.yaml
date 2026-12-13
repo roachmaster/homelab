@@ -52,6 +52,10 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
           podSelector: {matchLabels: {k8s-app: kube-dns}}
       ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - to:
+        - ipBlock: {cidr: 140.82.112.0/20}
+        - ipBlock: {cidr: 192.30.252.0/22}
+      ports: [{port: 443, protocol: TCP}]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -134,6 +138,8 @@ spec:
             limits: {cpu: 250m, memory: 128Mi}
           volumeMounts:
             - {name: tools, mountPath: /run/forge-tools, readOnly: true}
+            - {name: workspace, mountPath: /workspace, readOnly: true}
+            - {name: github-token, mountPath: /run/forge-github, readOnly: true}
             - {name: workspace-broker, mountPath: /run/forge-workspace-nats, readOnly: true}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
             - {name: verification-results, mountPath: /run/forge-verification-results, readOnly: true}
@@ -162,6 +168,12 @@ spec:
           persistentVolumeClaim: {claimName: {{ $name }}-workspace}
         - name: distribution
           persistentVolumeClaim: {claimName: {{ include "forge-runtime.distributionClaim" . | quote }}, readOnly: true}
+        - name: github-token
+          secret:
+            secretName: forge-{{ $agent }}-github-token
+            optional: true
+            defaultMode: 288 # 0440
+            items: [{key: token, path: token}]
         - name: workspace-broker
           secret:
             secretName: forge-jetstream-workspace-{{ $agent }}

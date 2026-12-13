@@ -29,6 +29,9 @@ release_consumers:
   - event-relay
   - branch-guardian
   - github-observer
+# Each workspace gets a wake durable and an agent-scoped PVC-ready durable.
+# The main-pr-ready guardian durable receives notifications sourced from
+# FORGE_WORKSPACES when guardian_streams is enabled.
 workspace_consumers:
   - codex
   - agy

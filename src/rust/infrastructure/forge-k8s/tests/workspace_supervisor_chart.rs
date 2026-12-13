@@ -96,10 +96,14 @@ fn policy_matches_pod(agent: &str, pod: &Value) -> bool {
                             != Some(true))
             })
         });
+    let own_github_token = format!("forge-{agent}-github-token");
     let secret_match = pod_spec_secret_refs(spec)
         .iter()
-        .any(|name| name == &own_secret);
-    volume_match || secret_match
+        .any(|name| name == &own_secret || name == &own_github_token);
+    let proxy_label = format!("forge-{agent}-proxy-smoke");
+    let proxy = pod["metadata"]["labels"]["app.kubernetes.io/instance"].as_str()
+        == Some(proxy_label.as_str());
+    volume_match || secret_match || proxy
 }
 
 /// Evaluate the rendered `forge-<agent>-workspace-pods` writer validation rule
@@ -214,12 +218,12 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
     for rel in [
         "charts/forge-agent-coverage/templates/implementation.yaml",
         "charts/forge-agent-coverage/templates/job.yaml",
-        "charts/forge-runtime/templates/agent-proxy-smoke.yaml",
     ] {
         let raw = fs::read_to_string(k8s_root.join(rel)).unwrap();
         assert!(
             !raw.contains("forge-workspace-git-writer")
                 && !raw.contains("-git-writer")
+                && !raw.contains("-github-token")
                 && !raw.contains("forge-workspace-git-reader")
                 && !raw.contains(".netrc")
                 && !raw.contains("id_ed25519")
@@ -412,11 +416,36 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         }
         // Check cache, workbench, and proxy validations all guard all 4 secret vectors.
         let validations = pod_policy["spec"]["validations"].as_array().unwrap();
-        for idx in [0usize, 3, 4] {
+        for idx in [1usize, 2, 5, 6] {
             assert_all_four_secret_vectors_guarded(
                 validations[idx]["expression"].as_str().unwrap(),
                 &format!("forge-{name}-workspace-pods.validations[{idx}]"),
             );
+        }
+
+        let own_github_token = format!("forge-{name}-github-token");
+        assert!(match_expr.contains(&format!("'{own_github_token}'")));
+        let proxy_identity_rule = validations[0]["expression"].as_str().unwrap();
+        for clause in ["!variables.writer", "!variables.cache", "!variables.workbench"] {
+            assert!(proxy_identity_rule.contains(clause));
+        }
+        let token_rule = validations[1]["expression"].as_str().unwrap();
+        assert!(token_rule.contains("variables.proxy"));
+        let proxy_rule = validations[6]["expression"].as_str().unwrap();
+        assert!(proxy_rule.contains(&format!("v.secret.secretName == '{own_github_token}'")));
+        for clause in [
+            "v.secret.defaultMode == 288",
+            "c.name == 'workspace-control'",
+            "c.securityContext.runAsUser == 994",
+            "c.securityContext.runAsGroup == 1000",
+            "m.mountPath == '/run/forge-github'",
+            "has(m.readOnly) && m.readOnly",
+            "c.name == 'stage-verified-bundle'",
+            "m.subPath == 'binaries' && m.mountPath == '/workspace/binaries'",
+            "!c.env.exists(e,has(e.valueFrom) && has(e.valueFrom.secretKeyRef))",
+            "!c.envFrom.exists(e,has(e.secretRef))",
+        ] {
+            assert!(proxy_rule.contains(clause), "missing proxy admission clause {clause}");
         }
 
         for policy in [

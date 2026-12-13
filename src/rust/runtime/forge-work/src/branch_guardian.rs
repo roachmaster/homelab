@@ -9,6 +9,7 @@ use forge_core::ingress::{Envelope, Header, Payload};
 use forge_core::io_client::IoClient;
 
 pub mod dlq;
+pub mod feature_merge;
 #[cfg(feature = "worker")]
 pub mod git_objects;
 pub mod git_ref;

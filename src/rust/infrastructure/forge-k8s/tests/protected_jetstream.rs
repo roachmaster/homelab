@@ -354,3 +354,72 @@ fn a_release_service_can_only_pull_and_settle_its_own_durable() {
     .execute(())
     .unwrap();
 }
+
+#[test]
+#[ignore = "dedicated disposable JetStream in protected main"]
+fn agent_publish_events_follow_scoped_durables_and_broker_source() {
+    use forge_clients::jetstream::{guardian_pr_ready_subject, GUARDIAN_PR_READY_CONSUMER, GUARDIAN_STREAM};
+
+    let mut broker = Broker::start();
+    let endpoint = broker.endpoint();
+    SystemJetStream
+        .execute(ConfigureRequest {
+            endpoint: endpoint.clone(),
+            credentials: broker.credentials("admin"),
+            topology: Topology {
+                guardian_streams: true,
+                task_max_bytes: 8 << 20,
+                task_max_deliver: Some(2),
+                task_max_age: Duration::from_secs(600),
+                release_max_bytes: 8 << 20,
+                release_max_age: Duration::from_secs(600),
+                task_pools: vec!["codex-primary".into()],
+                retire_empty_task_consumers: vec![],
+                release_consumers: vec![],
+                workspace_consumers: vec!["codex".into(), "grok".into()],
+            },
+        })
+        .unwrap();
+
+    let connect = |role: &str, inbox: &str| {
+        JetStreamSession::connect(&endpoint, broker.credentials(role), inbox).unwrap()
+    };
+    let codex = connect("workspace-codex", "_INBOX.FORGE.WORKSPACE.CODEX");
+    let guardian = connect("guardian", "_INBOX.FORGE.GUARDIAN");
+    let relay = connect("publisher", "_INBOX.FORGE.PUBLISHER");
+    let publish = |session: &JetStreamSession, stream: &str, subject: &str| {
+        session.execute(PublishRequest {
+            stream: stream.into(),
+            subject: subject.into(),
+            message_id: subject.into(),
+            payload: subject.as_bytes().to_vec(),
+        })
+    };
+    let pull = |session: &JetStreamSession, stream, consumer: &str| {
+        PullClient(session).execute(PullRequest {
+            stream,
+            consumer: consumer.into(),
+            wait: Duration::from_secs(2),
+        })
+    };
+
+    for kind in ["pvc-ready", "pr-ready"] {
+        let subject = format!("forge.workspaces.{kind}.grok");
+        assert!(publish(&codex, WORKSPACE_STREAM, &subject).is_err());
+    }
+    assert!(pull(&codex, WORKSPACE_STREAM, "pvc-ready-grok").is_err());
+    let pvc = "forge.workspaces.pvc-ready.codex";
+    publish(&codex, WORKSPACE_STREAM, pvc).unwrap();
+    let delivered = pull(&codex, WORKSPACE_STREAM, "pvc-ready-codex").unwrap().unwrap();
+    assert_eq!(delivered.subject(), pvc);
+    AcknowledgeClient { session: &codex, delivery: &delivered }.execute(()).unwrap();
+
+    let transformed = guardian_pr_ready_subject("codex");
+    assert!(publish(&relay, GUARDIAN_STREAM, &transformed).is_err());
+    let pr = "forge.workspaces.pr-ready.codex";
+    publish(&codex, WORKSPACE_STREAM, pr).unwrap();
+    let delivered = pull(&guardian, GUARDIAN_STREAM, GUARDIAN_PR_READY_CONSUMER).unwrap().unwrap();
+    assert_eq!(delivered.subject(), transformed);
+    assert_eq!(delivered.payload(), pr.as_bytes());
+    AcknowledgeClient { session: &guardian, delivery: &delivered }.execute(()).unwrap();
+}

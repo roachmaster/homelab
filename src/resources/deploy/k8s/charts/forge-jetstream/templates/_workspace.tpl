@@ -4,7 +4,7 @@
   user: "workspace-{{ $agent }}"
   password: $FORGE_JS_WORKSPACE_{{ upper $agent }}_PASSWORD
   permissions: {
-    publish: ["$JS.API.STREAM.INFO.FORGE_WORKSPACES", "$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.{{ $agent }}", "$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.{{ $agent }}", "$JS.ACK.FORGE_WORKSPACES.{{ $agent }}.>"]
+    publish: ["$JS.API.STREAM.INFO.FORGE_WORKSPACES", "$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.{{ $agent }}", "$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.{{ $agent }}", "$JS.ACK.FORGE_WORKSPACES.{{ $agent }}.>", "$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.pvc-ready-{{ $agent }}", "$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.pvc-ready-{{ $agent }}", "$JS.ACK.FORGE_WORKSPACES.pvc-ready-{{ $agent }}.>", "forge.workspaces.pvc-ready.{{ $agent }}", "forge.workspaces.pr-ready.{{ $agent }}"]
     subscribe: ["_INBOX.FORGE.WORKSPACE.{{ upper $agent }}.>"]
   }
 }
