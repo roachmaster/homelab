@@ -400,17 +400,35 @@ fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_exte
     let runner = create_work_service(&work_cfg, &agent_pg).unwrap();
     let external_reader = PgKernelStore::new(agent_pg, VisibilityBoundary::External);
 
+    let base_rev = "c885d26dcf16cf59aa7bf14229971d537f5a09c9";
+    let digest = "a".repeat(64);
     let ext_recipe = json!({
         "version": 2,
         "backend": "muse",
         "model": "external-runner",
         "resource_profile": "forge-external-db-v2",
-        "mode": "implement"
+        "mode": "implement",
+        "generation_token_limit": null,
+        "policy_digest": digest
     });
-    let base_rev = "c885d26dcf16cf59aa7bf14229971d537f5a09c9";
-    let digest = "a".repeat(64);
+    let ext_attempt_recipe = json!({
+        "version": 2,
+        "backend": "muse",
+        "model": "external-runner",
+        "resource_profile": "forge-coding-v10",
+        "mode": "implement",
+        "generation_token_limit": null,
+        "policy_digest": digest
+    });
     let task_review_id = Uuid::new_v4();
     let attempt_id = Uuid::new_v4();
+    let attempt_unit_name = format!("forge-coding-{}", attempt_id.simple());
+    let attempt_stop_proof = json!({
+        "unit_name": attempt_unit_name,
+        "scope_stopped": true,
+        "source": "systemd",
+        "checked_at": Utc::now().to_rfc3339_opts(SecondsFormat::Micros, true)
+    });
     let receipt_id = Uuid::new_v4();
     let review_id = Uuid::new_v4();
     let task_cancel_id = Uuid::new_v4();
@@ -438,11 +456,21 @@ fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_exte
                     owner_id, project_alias, task_id, attempt_id, attempt_no, attempt_token, \
                     agent_profile, pinned_recipe, recipe_digest, worker_role, worker_id, \
                     worker_incarnation, unit_name, phase, reservation_active, lease_expires_at, \
-                    deadline_at, published_at, result_sha256 \
+                    deadline_at, outcome, outcome_digest, publish_receipt, published_at, \
+                    result_sha256, result_byte_count, result_chunk_count \
                  ) VALUES ($1, 'homelab', $2, $3, 1, $4, 'retired-muse-v1', $5, $6, \
-                           'forge_coding_worker', 'ext-w1', $4, 'unit-legacy-ext', 'stopped', \
-                           false, NULL, clock_timestamp() + interval '1 hour', clock_timestamp(), $6)",
-                &[&owner, &task_review_id, &attempt_id, &Uuid::new_v4(), &ext_recipe, &digest],
+                           'forge_coding_worker', 'ext-w1', $4, $7, 'stopped', \
+                           false, NULL, clock_timestamp() + interval '1 hour', \
+                           'awaiting_review', $6, '{}'::jsonb, clock_timestamp(), $6, 32, 1)",
+                &[
+                    &owner,
+                    &task_review_id,
+                    &attempt_id,
+                    &Uuid::new_v4(),
+                    &ext_attempt_recipe,
+                    &digest,
+                    &attempt_unit_name,
+                ],
             )
             .await
             .unwrap();
@@ -450,9 +478,16 @@ fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_exte
             .execute(
                 "INSERT INTO forge_agent.coding_reconciliation_receipts ( \
                     receipt_id, owner_id, project_alias, task_id, attempt_id, task_revision, \
-                    workspace_digest, stop_proof \
-                 ) VALUES ($1, $2, 'homelab', $3, $4, 2, $5, '{}'::jsonb)",
-                &[&receipt_id, &owner, &task_review_id, &attempt_id, &digest],
+                    workspace_digest, stop_proof, reconciled_by \
+                 ) VALUES ($1, $2, 'homelab', $3, $4, 2, $5, $6, 'forge-reconciler')",
+                &[
+                    &receipt_id,
+                    &owner,
+                    &task_review_id,
+                    &attempt_id,
+                    &digest,
+                    &attempt_stop_proof,
+                ],
             )
             .await
             .unwrap();
@@ -487,6 +522,15 @@ fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_exte
                            'retired-muse-v1', 'Legacy retired task', 'Visible externally', \
                            $5, $3, 'queued', 1, true)",
                 &[&owner, &task_cancel_id, &digest, &base_rev, &ext_recipe],
+            )
+            .await
+            .unwrap();
+        admin
+            .execute(
+                "INSERT INTO forge_agent.coding_events ( \
+                    owner_id, project_alias, task_id, sequence, event_kind, payload \
+                 ) VALUES ($1, 'homelab', $2, 1, 'queued', '{\"revision\":1,\"status\":\"queued\"}'::jsonb)",
+                &[&owner, &task_cancel_id],
             )
             .await
             .unwrap();
