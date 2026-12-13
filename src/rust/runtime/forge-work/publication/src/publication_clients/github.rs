@@ -1,3 +1,6 @@
+use crate::event_delivery::{
+    DeliveryEvent, StageOneArtifactRef, WorkspacePrReady, WorkspacePvcReady,
+};
 use crate::publication::publication_config::PublicationConfig;
 use crate::worker::review_ports::{ReviewError, SnapshotPort};
 use serde_json::{json, Value};
@@ -238,6 +241,135 @@ impl GitHubPullRequestClient {
             Some(value) => Ok(Some(self.validated(job, head, value)?)),
             None => Ok(None),
         }
+    }
+
+    /// Build the PR-ready notification for an admitted, pushed candidate.
+    /// The caller must durably enqueue the returned event before settling.
+    pub fn prepare_workspace_pr_ready(
+        &mut self,
+        workspace: WorkspacePvcReady,
+        work_item_id: ::uuid::Uuid,
+        candidate_tree_sha: String,
+        unit_test_run: StageOneArtifactRef,
+        component_test_report: StageOneArtifactRef,
+    ) -> PublicationResult<DeliveryEvent> {
+        let mut ready = WorkspacePrReady {
+            workspace,
+            work_item_id,
+            pr_number: 0,
+            candidate_tree_sha,
+            unit_test_run,
+            component_test_report,
+        };
+        ready
+            .validate_candidate()
+            .map_err(|_| PublicationError::new("invalid_publication_identity"))?;
+        ready.pr_number = self.reconcile_workspace_pr(&ready.workspace, work_item_id)?;
+        ready
+            .into_event()
+            .map_err(|_| PublicationError::new("invalid_pull_request_response"))
+    }
+
+    /// Reconcile the PR for an already-pushed workspace candidate. The caller
+    /// must first admit the Job completion and verify the pushed head.
+    pub fn reconcile_workspace_pr(
+        &mut self,
+        workspace: &WorkspacePvcReady,
+        work_item_id: ::uuid::Uuid,
+    ) -> PublicationResult<u64> {
+        workspace
+            .validate()
+            .map_err(|_| PublicationError::new("invalid_publication_identity"))?;
+        if work_item_id.is_nil() {
+            return failed("invalid_publication_identity");
+        }
+        let repository = self
+            .config
+            .repositories
+            .get(&workspace.project)
+            .ok_or_else(|| PublicationError::new("invalid_publication_identity"))?
+            .clone();
+        let (owner, _) = repository
+            .split_once('/')
+            .ok_or_else(|| PublicationError::new("invalid_publication_identity"))?;
+        let path = format!("repos/{repository}/pulls");
+        let job = json!({
+            "project_alias": workspace.project,
+            "branch_name": workspace.branch,
+        });
+        let head = &workspace.head_sha;
+        let find = |client: &mut Self| {
+            let mut candidate = None;
+            let mut complete = false;
+            for page in 1..=10 {
+                let query = urlencode(&[
+                    ("state", "all".into()),
+                    ("head", format!("{owner}:{}", workspace.branch)),
+                    ("base", "main".into()),
+                    ("per_page", "100".into()),
+                    ("page", page.to_string()),
+                ]);
+                let values = client.api("GET", &format!("{path}?{query}"), None)?;
+                let Value::Array(values) = values else {
+                    return failed("invalid_pull_request_response");
+                };
+                complete = values.len() < 100;
+                for value in values.into_iter().filter(|value| {
+                    value.get("state").and_then(Value::as_str) == Some("open")
+                        || value.pointer("/head/sha").and_then(Value::as_str) == Some(head)
+                }) {
+                    if candidate.replace(value).is_some() {
+                        return failed("pull_request_identity_changed");
+                    }
+                }
+                if complete {
+                    break;
+                }
+            }
+            if !complete {
+                return failed("incomplete_pull_request_listing");
+            }
+            candidate
+                .as_ref()
+                .map(|value| {
+                    match value.get("state").and_then(Value::as_str) {
+                        Some("open") => {}
+                        Some("closed")
+                            if value.get("merged_at").and_then(Value::as_str).is_some() => {}
+                        _ => return failed("pull_request_closed_without_merge"),
+                    }
+                    client.workspace_pr_number(&job, head, value)
+                })
+                .transpose()
+        };
+        if let Some(number) = find(self)? {
+            return Ok(number);
+        }
+        let request = json!({
+            "title": format!("Forge implementation {work_item_id}"),
+            "head": workspace.branch,
+            "base": "main",
+            "draft": false,
+            "maintainer_can_modify": false,
+        });
+        match self.api("POST", &path, Some(&request)) {
+            Ok(value) => self.workspace_pr_number(&job, head, &value),
+            // GitHub may have accepted the POST before the response was lost.
+            Err(error) => find(self)?.ok_or(error),
+        }
+    }
+
+    fn workspace_pr_number(
+        &self,
+        job: &Value,
+        head: &str,
+        value: &Value,
+    ) -> PublicationResult<u64> {
+        self.validated(job, head, value)?;
+        value
+            .get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| PublicationError::new("invalid_pull_request_response"))
     }
 
     pub fn create(&mut self, job: &Value, head: &str) -> PublicationResult<String> {

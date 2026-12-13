@@ -610,3 +610,125 @@ fn prepared_candidate_replays_or_preserves_conflict_evidence() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[test]
+fn workspace_pr_reconciles_a_lost_create_response_and_replay() {
+    use std::collections::VecDeque;
+
+    struct GitHub(VecDeque<(&'static str, PublicationResult<Value>)>);
+
+    impl CommandExecutor for GitHub {
+        fn execute(
+            &mut self,
+            argv: &[String],
+            _env: &[(String, String)],
+            _cwd: Option<&Path>,
+            data: Option<&[u8]>,
+            _timeout_seconds: f64,
+        ) -> PublicationResult<Vec<u8>> {
+            let (method, result) = self.0.pop_front().expect("unexpected GitHub request");
+            assert_eq!(argv[5], method);
+            if method == "POST" {
+                assert_eq!(argv[8], "repos/fixture/project/pulls");
+                let body: Value = serde_json::from_slice(data.unwrap()).unwrap();
+                assert_eq!(body["head"], "feature/codex");
+                assert_eq!(body["base"], "main");
+                assert_eq!(body["draft"], false);
+            } else {
+                assert!(argv[8].contains("state=all&head=fixture%3Afeature%2Fcodex&base=main"));
+                assert!(data.is_none());
+            }
+            result.map(|body| serde_json::to_vec(&body).unwrap())
+        }
+    }
+
+    let worker = crate::worker::config::parse_config(&json!({
+        "worker_id": "fixture-worker",
+        "owner": "fixture-owner",
+        "database": {"host": "/run/postgresql", "port": 5432, "name": "forge", "user": "fixture"},
+        "account": {"user": "fixture", "uid": 1000, "gid": 1000, "home": "/srv/home"},
+        "workspace_root": "/srv/workspaces",
+        "state_root": "/srv/state",
+        "projects": {"homelab": "/srv/source"},
+        "profiles": {"codex-primary": {"backend": "codex", "model": "fixture", "modes": ["plan"]}},
+        "binaries": {"codex": "/usr/bin/false"},
+        "autonomous_projects": ["homelab"],
+    }))
+    .unwrap();
+    let config = crate::publication::publication_config::parse_config(
+        &json!({
+            "worker_config": "/srv/worker.json",
+            "repositories": {"homelab": "fixture/project"},
+            "github_config_dir": "/srv/home/.config/gh",
+        }),
+        &worker,
+        None,
+    )
+    .unwrap();
+
+    let workspace = crate::event_delivery::WorkspacePvcReady {
+        owner: "fixture-owner".into(),
+        project: "homelab".into(),
+        agent: "codex".into(),
+        namespace: "cicd".into(),
+        claim: "forge-codex-proxy-smoke-workspace".into(),
+        lease: ::uuid::Uuid::new_v4(),
+        branch: "feature/codex".into(),
+        head_sha: "a".repeat(40),
+    };
+    let item = ::uuid::Uuid::new_v4();
+    let open = json!({
+        "number": 24,
+        "state": "open",
+        "html_url": "https://github.com/fixture/project/pull/24",
+        "head": {"ref": workspace.branch, "sha": workspace.head_sha, "repo": {"full_name": "fixture/project"}},
+        "base": {"ref": "main", "repo": {"full_name": "fixture/project"}},
+    });
+    let mut merged = open.clone();
+    merged["state"] = json!("closed");
+    merged["merged_at"] = json!("2026-12-13T00:00:00Z");
+    let mut stale = open.clone();
+    stale["head"]["sha"] = json!("b".repeat(40));
+
+    let mut client = GitHubPullRequestClient::new(
+        config,
+        Box::new(GitHub(VecDeque::from([
+            ("GET", Ok(json!([]))),
+            ("POST", Err(PublicationError::new("lost_response"))),
+            ("GET", Ok(json!([open]))),
+            ("GET", Ok(json!([merged]))),
+            ("GET", Ok(json!([stale]))),
+        ]))),
+    );
+    let prepare = |client: &mut GitHubPullRequestClient| {
+        use crate::event_delivery::StageOneArtifactRef;
+        client.prepare_workspace_pr_ready(
+            workspace.clone(),
+            item,
+            "c".repeat(40),
+            StageOneArtifactRef {
+                locator: "artifact/unit".into(),
+                sha256: "d".repeat(64),
+            },
+            StageOneArtifactRef {
+                locator: "artifact/component".into(),
+                sha256: "e".repeat(64),
+            },
+        )
+    };
+    let first = prepare(&mut client).unwrap();
+    let replay = prepare(&mut client).unwrap();
+    assert_eq!(first.to_payload().unwrap(), replay.to_payload().unwrap());
+    assert_eq!(first.subject(), "forge.workspaces.pr-ready.codex");
+    let crate::event_delivery::DeliveryKind::WorkspacePrReady(ready) = first.kind else {
+        panic!("expected PR-ready");
+    };
+    assert_eq!(ready.pr_number, 24);
+    assert_eq!(
+        client
+            .reconcile_workspace_pr(&workspace, item)
+            .unwrap_err()
+            .code(),
+        "pull_request_identity_changed"
+    );
+}

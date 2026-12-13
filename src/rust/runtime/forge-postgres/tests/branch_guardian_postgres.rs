@@ -645,3 +645,130 @@ fn kernel_enrollment_is_idempotent_with_zero_drift_and_gates_drive_packet_notify
     assert!(!accepted.replayed);
     assert_eq!(accepted.sequence, 1);
 }
+
+#[test]
+fn stage_one_denial_and_merge_fact_use_production_transactions() {
+    use forge_work::branch_guardian::feature_merge::{MergedMain, TransitionBlockDecision};
+    use forge_work::event_delivery::{StageOneArtifactRef, WorkspacePrReady, WorkspacePvcReady};
+
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    cluster
+        .enroll_kernel_principals("mission-control", "homelab")
+        .unwrap();
+    let store = PgGuardianStore::new(
+        PgConfig {
+            host: cluster.root.display().to_string(),
+            user: "forge_coding_reconciler".into(),
+            ..PgConfig::new("mission-control")
+        },
+        "homelab",
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let work_item_id = Uuid::new_v4();
+    runtime
+        .block_on(cluster.admin_exec(
+            &[&format!(
+                "INSERT INTO forge_kernel.work_items (
+                 work_item_id, owner_id, project_alias, title, work_state, owner_agent,
+                 candidate_commit_oid, candidate_tree_sha
+             ) VALUES ('{work_item_id}', 'mission-control', 'homelab', 'Stage 1 fixture',
+                       'stage1_verify', 'codex', '{}', '{}')",
+                sha40('1'),
+                sha40('2'),
+            )],
+            false,
+        ))
+        .unwrap();
+    let ready = WorkspacePrReady {
+        workspace: WorkspacePvcReady {
+            owner: "mission-control".into(),
+            project: "homelab".into(),
+            agent: "codex".into(),
+            namespace: "cicd".into(),
+            claim: "forge-codex-proxy-smoke-workspace".into(),
+            lease: Uuid::new_v4(),
+            branch: "feature/codex".into(),
+            head_sha: sha40('1'),
+        },
+        work_item_id,
+        pr_number: 13,
+        candidate_tree_sha: sha40('2'),
+        unit_test_run: StageOneArtifactRef {
+            locator: "artifact/unit".into(),
+            sha256: "1".repeat(64),
+        },
+        component_test_report: StageOneArtifactRef {
+            locator: "artifact/component".into(),
+            sha256: "2".repeat(64),
+        },
+    };
+    let denied_event = Uuid::new_v4();
+    let decision = TransitionBlockDecision {
+        transition: "feature-to-main",
+        rule_id: "stage1.unit-test-run",
+        policy_version: "stage1-1".into(),
+        evidence_ref: ready.unit_test_run.locator.clone(),
+        resolution: "Supply the exact bounded artifact identified by the digest.",
+    };
+    for _ in 0..2 {
+        store
+            .record_feature_merge_block(denied_event, &ready, &decision)
+            .unwrap();
+    }
+    runtime.block_on(async {
+        let client = cluster.connect("postgres").await.unwrap();
+        let blocks: i64 = client.query_one(
+            "SELECT count(*) FROM forge_kernel.transition_block_decisions WHERE work_item_id = $1",
+            &[&work_item_id],
+        ).await.unwrap().get(0);
+        assert_eq!(blocks, 1);
+    });
+
+    let merged_event = Uuid::new_v4();
+    let main = MergedMain {
+        previous_oid: sha40('3'),
+        revision: rev('4', '5'),
+    };
+    let wrong_main = MergedMain {
+        previous_oid: sha40('3'),
+        revision: rev('4', 'z'),
+    };
+    assert_eq!(
+        store.record_feature_merge(merged_event, &ready, "stage1-1", &wrong_main),
+        Err(GuardianError::InvalidEvent),
+    );
+    for _ in 0..2 {
+        store
+            .record_feature_merge(merged_event, &ready, "stage1-1", &main)
+            .unwrap();
+    }
+    runtime.block_on(async {
+        let client = cluster.connect("postgres").await.unwrap();
+        let fact = client
+            .query_one(
+                "SELECT candidate_commit_oid, candidate_tree_sha, metadata->>'main_commit_oid'
+             FROM forge_kernel.stage_facts WHERE work_item_id = $1 AND stage_fact = 'merged'",
+                &[&work_item_id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(fact.get::<_, String>(0), ready.workspace.head_sha);
+        assert_eq!(fact.get::<_, String>(1), ready.candidate_tree_sha);
+        assert_eq!(fact.get::<_, String>(2), main.revision.oid);
+        let state = client
+            .query_one(
+                "SELECT work_state, version FROM forge_kernel.work_items WHERE work_item_id = $1",
+                &[&work_item_id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(state.get::<_, String>(0), "stage2_main");
+        assert_eq!(state.get::<_, i64>(1), 2);
+    });
+}

@@ -8,6 +8,9 @@
 //! to `charts/forge-rc-smoke` through the runner front door. Order-2 verification
 //! dispatches the exact main candidate to the CI service.
 
+#[path = "branch_guardian/github_feature_merge.rs"]
+mod github_feature_merge;
+
 use forge_ci_common::order2::{Candidate, Outcome, Receipt, DESTINATION, KIND};
 use forge_clients::jetstream::{
     AcknowledgeClient, Credentials, JetStreamSession, PullClient, PullRequest, GUARDIAN_STREAM,
@@ -87,24 +90,31 @@ impl UreqGitHubRefApiClient {
     }
 
     fn post_json(&self, path: &str, payload: &Value) -> Result<(u16, Value), String> {
+        self.send_json("POST", path, payload)
+    }
+
+    fn send_json(&self, method: &str, path: &str, payload: &Value) -> Result<(u16, Value), String> {
         let url = format!("{}/{}", self.base_url, path.trim_start_matches('/'));
         let raw = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
-        let mut resp = self
-            .agent
-            .post(&url)
+        let request = match method {
+            "POST" => self.agent.post(&url),
+            "PUT" => self.agent.put(&url),
+            _ => return Err("unsupported GitHub request method".into()),
+        };
+        let mut resp = request
             .header("Accept", "application/vnd.github+json")
             .header("Content-Type", "application/json")
             .header("User-Agent", "forge-branch-guardian/1")
             .header("Authorization", format!("Bearer {}", self.token))
             .send(raw.as_slice())
-            .map_err(|e| format!("github POST {path} failed: {e}"))?;
+            .map_err(|e| format!("github {method} {path} failed: {e}"))?;
         let status = resp.status().as_u16();
         let body = resp
             .body_mut()
             .with_config()
             .limit(1024 * 1024)
             .read_to_vec()
-            .map_err(|e| format!("github POST {path} read failed: {e}"))?;
+            .map_err(|e| format!("github {method} {path} read failed: {e}"))?;
         let parsed = if body.is_empty() {
             Value::Null
         } else {
