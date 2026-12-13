@@ -70,6 +70,10 @@ pub mod worker;
 
 pub mod worker_context;
 
+pub mod work_queue;
+mod work_queue_rows;
+#[cfg(test)]
+mod work_queue_tests;
 pub mod work_read_scope;
 
 pub(crate) mod schema_admission;
