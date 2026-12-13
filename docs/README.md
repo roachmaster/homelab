@@ -7,6 +7,8 @@ direction and build commands.
 
 ## Browse
 
+- [Test strategies](../README.md#test-strategies) covers unit tests and black-box in-memory component tests.
+
 - [Architecture](architecture/README.md) covers contracts, workflow, verification and release.
 - [Design](design/README.md) covers the Portal, Workbench and documentation tooling.
 - [Operations](operations/forge-mac-node-macos26-bringup.md) records the macOS node bring-up.

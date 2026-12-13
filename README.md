@@ -20,6 +20,52 @@ for a grouped view of request paths, event flow, and PVC totals. The
 [Forge Portal zoom](docs/diagrams/mission-control-k3s/portal.svg) isolates the
 browser, Portal, and source agent path.
 
+## Test strategies
+
+![Live Forge Portal beside the component test. The browser becomes a driver that invokes the Portal controller directly, and the source agent becomes a harness of in-memory IoClient fixtures.](docs/diagrams/mission-control-k3s/forge-portal-live-and-test.svg)
+
+### In-memory component tests
+
+A component test exercises the real component as a black box. The **Forge Portal
+Driver** invokes the exposed controller or entry point directly with typed input.
+The **Forge Portal Harness** supplies injected implementations of the component’s
+outbound `IoClient` contracts. It returns seeded values or errors and records
+outgoing requests and events. Both boundaries run inside the test process,
+eliminating HTTP servers, network calls, and live dependencies from the fixture.
+
+Assert what goes in and what comes out. Check the typed response or error and
+the effects visible at the outbound ports. For work that crosses a thread or
+task boundary, capture the observable requests, events, or completion through
+the harness and assert ordering or counts when the contract requires them.
+Keep assertions on public behavior so the component’s internals can be refactored
+without rewriting the scenarios.
+
+**Unit tests** cover individual rules and edge cases. **Component tests** show
+how those rules work together through the component’s public API. Together they
+verify that the component behaves as intended. Integration suites cover HTTP
+serialization, network transport, and live dependency wiring at their own
+boundaries. [Four-stage SDLC](AGENTS.md#2-four-stage-sdlc)
+
+### Black-box BDD
+
+Use Given to set up a reachable state and configure the harness, When to invoke
+one public operation through the driver, and Then to assert the result and the
+outbound effects. For example, seed the report the source agent would return
+and test the Portal inspection contract with a direct call.
+
+```gherkin
+Scenario: Inspect an authorized workspace
+  Given the Portal can inspect a workspace with a seeded project report
+  When the driver submits a typed inspection request
+  Then the caller receives the report and the harness records one outbound call
+```
+
+For the denied case, seed a workspace outside the caller’s grant, submit the
+same kind of request, and assert a typed denial and zero inspection calls.
+Bind scenarios with `forge_scene::bdd` and inject the fixtures when assembling
+the real component. [Write Forge BDD tests](.agents/skills/write-forge-bdd-tests/SKILL.md) ·
+[Pinpoint scenarios](.agents/skills/pinpoint-scenarios/SKILL.md)
+
 ## Mission Control K3s workload snapshot
 
 [![Mission Control K3s workload diagram by namespace](docs/diagrams/mission-control-k3s/workloads.svg)](docs/diagrams/mission-control-k3s/workloads.svg)

@@ -25,6 +25,11 @@ The [Portal topology](portal-topology.json) selects the browser, Portal, and
 source agent nodes and their two edges from the full DAG. Both views use
 the same cluster snapshot.
 
+![Live Forge Portal beside its in-memory component test, showing the browser operator as the driver and the source agent as the IoClient harness.](forge-portal-live-and-test.svg)
+
+The driver invokes the Portal controller directly and the harness supplies
+seeded responses at the outbound ports. [Homelab test strategies](../../../README.md#test-strategies)
+
 ## Components
 
 [![Mission Control K3s components and architecture paths](components.svg)](components.svg)

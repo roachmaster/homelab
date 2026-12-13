@@ -109,6 +109,11 @@ where applicable. Do not rewrite an approved requirement to excuse a defect.
 
 ## 4. Build and evidence
 
+Follow the [Homelab test strategies](README.md#test-strategies) when writing
+or reviewing component tests. Drive the public typed entry point in process
+and use injected in-memory `IoClient` fixtures at the outbound ports.
+Assert the public result and observable effects with black-box BDD scenarios.
+
 Use the root Makefile and [peer workspace index](src/rust/README.md).
 There is no root Cargo workspace at src/rust. Select the owning manifest
 or Make SET/PACKAGE; inspect actual feature and gate requirements.

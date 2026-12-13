@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="557" viewBox="0 0 1160 557" role="img" aria-labelledby="title description">
+  <title id="title">Forge Portal live and component test</title>
+  <desc id="description">Two paths side by side. In the live path a browser operator reaches the Forge Portal host, which reaches the source agent. In the component test the Forge Portal Driver directly invokes the controller and uses the Forge Portal Harness as its in-memory IoClient fixture.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #182c41; }
+    .heading { font-size: 30px; font-weight: 700; }
+    .sub { font-size: 14px; fill: #506982; }
+    .section { font-size: 20px; font-weight: 700; }
+    .role { font-size: 11px; font-weight: 700; letter-spacing: .35px; fill: #466481; }
+    .name { font-size: 18px; font-weight: 700; }
+    .detail { font-size: 13px; fill: #38536e; }
+    .connector { font-size: 12px; font-weight: 600; fill: #385d80; }
+    .map { font-size: 12px; font-weight: 600; fill: #5b7189; }
+    .flow { stroke: #4678a2; stroke-width: 1.8; fill: none; }
+    .tip { fill: #4678a2; }
+    .card { fill: #fff; stroke: #c4d6e6; }
+    .portal { fill: #dfedff; stroke: #83afdf; }
+  </style>
+  <rect width="1160" height="557" rx="16" fill="#f7faff"/>
+  <text x="32" y="48" class="heading">Forge Portal · live and component test</text>
+  <text x="33" y="72" class="sub">The test drives the same Portal functionality through an in-process entry point.</text>
+
+  <rect x="32" y="98" width="462" height="426" rx="12" fill="#eaf2fb" stroke="#c9daeb"/>
+  <rect x="666" y="98" width="462" height="426" rx="12" fill="#e9f5f0" stroke="#c0ddcf"/>
+  <text x="55" y="130" class="section">Live Forge Portal</text>
+  <text x="689" y="130" class="section">In-memory component test</text>
+
+  <rect x="55" y="153" width="416" height="82" rx="9" class="card"/>
+  <text x="72" y="175" class="role">CALLER</text>
+  <text x="72" y="199" class="name">Browser operator</text>
+  <text x="72" y="220" class="detail">Opens Workbench and requests an inspection</text>
+
+  <rect x="689" y="153" width="416" height="82" rx="9" class="card"/>
+  <text x="706" y="175" class="role">TEST CALLER</text>
+  <text x="706" y="199" class="name">Forge Portal Driver</text>
+  <text x="706" y="220" class="detail">Supplies typed input and asserts the outcome</text>
+
+  <rect x="55" y="276" width="416" height="82" rx="9" class="portal"/>
+  <text x="72" y="298" class="role">LIVE COMPONENT</text>
+  <text x="72" y="322" class="name">Forge Portal Host</text>
+  <text x="72" y="343" class="detail">Runs Portal functionality through its web entry point</text>
+
+  <rect x="689" y="276" width="416" height="82" rx="9" class="portal"/>
+  <text x="706" y="298" class="role">COMPONENT UNDER TEST</text>
+  <text x="706" y="322" class="name">Forge Portal Controller</text>
+  <text x="706" y="343" class="detail">Runs real Portal functionality and returns a typed result</text>
+
+  <rect x="55" y="399" width="416" height="96" rx="9" class="card"/>
+  <text x="72" y="423" class="role">LIVE DEPENDENCY</text>
+  <text x="72" y="448" class="name">Source agent</text>
+  <text x="72" y="471" class="detail">Inspects the configured project and returns a report</text>
+
+  <rect x="689" y="399" width="416" height="96" rx="9" class="card"/>
+  <text x="706" y="423" class="role">INJECTED TEST DEPENDENCY</text>
+  <text x="706" y="448" class="name">Forge Portal Harness</text>
+  <text x="706" y="471" class="detail">Implements IoClient ports with seeded in-memory fixtures</text>
+
+  <path class="flow" d="M263 235v34 M897 235v34 M263 358v34 M897 358v34"/>
+  <path class="tip" d="M263 276l-4 -8h8Z M897 276l-4 -8h8Z M263 399l-4 -8h8Z M897 399l-4 -8h8Z"/>
+  <text x="275" y="258" class="connector">HTTPS dispatch</text>
+  <text x="909" y="258" class="connector">Direct invocation</text>
+  <text x="275" y="381" class="connector">Inspection over mTLS</text>
+  <text x="909" y="381" class="connector">Typed IoClient calls</text>
+
+  <text x="580" y="189" text-anchor="middle" class="map">Caller becomes driver</text>
+  <text x="580" y="211" text-anchor="middle" class="connector">⟶</text>
+  <text x="580" y="315" text-anchor="middle" class="map">Same Portal logic</text>
+  <text x="580" y="337" text-anchor="middle" class="connector">⟶</text>
+  <text x="580" y="442" text-anchor="middle" class="map">Agent becomes harness</text>
+  <text x="580" y="464" text-anchor="middle" class="connector">⟶</text>
+</svg>
