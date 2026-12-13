@@ -647,6 +647,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=90) A
 \ir migrations/0090_sdlc_febok_kernel.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(90,'sdlc_febok_kernel');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=91) AS apply_0091
+\gset
+\if :apply_0091
+\ir migrations/0091_work_queue_claiming.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(91,'work_queue_claiming');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

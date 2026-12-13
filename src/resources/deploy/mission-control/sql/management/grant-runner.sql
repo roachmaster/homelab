@@ -408,6 +408,15 @@ GRANT SELECT ON
     forge_kernel.defect_escape_distribution_v
     TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy, forge_event_relay;
 \endif
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=91 AND name='work_queue_claiming') AS has_work_queue_claiming
+\gset
+\if :has_work_queue_claiming
+REVOKE ALL ON TABLE forge_kernel.project_claim_sequences FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON forge_kernel.project_claim_sequences
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy;
+GRANT SELECT ON forge_kernel.project_claim_sequences
+    TO forge_event_relay;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in
