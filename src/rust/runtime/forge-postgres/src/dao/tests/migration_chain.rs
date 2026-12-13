@@ -1,5 +1,5 @@
 //! Offline cryptographic checks for the historical SQL migration chain
-//! (`0028`, `0029`, `0031`, `0056`, `0059`) and their management verifiers.
+//! (`0028`, `0029`, `0031`, `0056`, `0059`, `0093`) and their management verifiers.
 //!
 //! Applied migrations are immutable once executed on the live `forge_agent`
 //! database. Repo-wide refactors must never rewrite historical SQL bodies
@@ -136,7 +136,7 @@ fn m28_and_m29_preserve_applied_historical_backend_suites_path() {
 }
 
 #[test]
-fn m31_to_m56_to_m59_prosrc_hash_chain_is_intact_from_empty() {
+fn m31_to_m56_to_m59_to_m93_prosrc_hash_chain_is_intact_from_empty() {
     let dir = sql_dir();
     let f31 = std::fs::read_to_string(dir.join("fragments/0031_ci_stage_receipts.sql"))
         .expect("read 0031 fragment");
@@ -227,10 +227,38 @@ fn m31_to_m56_to_m59_prosrc_hash_chain_is_intact_from_empty() {
         2,
         "M59 expects exactly 2 script-tests occurrences in _native_ci_v4_main_receipt_valid"
     );
-    let post_m59_sha = sha256_hex(&v4_body.replace(old_cmd, new_cmd));
+    let post_m59_body = v4_body.replace(old_cmd, new_cmd);
+    let post_m59_sha = sha256_hex(&post_m59_body);
     assert_eq!(
         &post_m59_sha,
         m59_pins.get(v4_sig).expect("m59 pin"),
         "post-M59 _native_ci_v4_main_receipt_valid prosrc drifted from verify-native-ci-v4-script-tests.sql"
+    );
+
+    // M93 pins the installed M59 body and changes only the four system-node argv entries.
+    let m93 =
+        std::fs::read_to_string(dir.join("migrations/0093_native_ci_v4_system_node_package.sql"))
+            .expect("read 0093");
+    let verify_m93 =
+        std::fs::read_to_string(dir.join("management/verify-native-ci-v4-system-node-package.sql"))
+            .expect("read verify-native-ci-v4-system-node-package");
+    let m93_pins = parse_verify_sha_table(&verify_m93);
+    let m93_expected_marker = "FROM pg_proc WHERE oid=signature::regprocedure) IS DISTINCT FROM '";
+    let m93_sha_pos =
+        m93.find(m93_expected_marker).expect("M93 sha check") + m93_expected_marker.len();
+    assert_eq!(
+        post_m59_sha,
+        &m93[m93_sha_pos..m93_sha_pos + 64],
+        "M59 prosrc drifted from M93 predecessor expectation"
+    );
+
+    let old_arg = m93.split("$m93_old$").nth(1).expect("m93 old_arg");
+    let new_arg = m93.split("$m93_new$").nth(1).expect("m93 new_arg");
+    assert_eq!(post_m59_body.matches(old_arg).count(), 4);
+    let post_m93_body = post_m59_body.replace(old_arg, new_arg);
+    assert_eq!(
+        &sha256_hex(&post_m93_body),
+        m93_pins.get(v4_sig).expect("m93 pin"),
+        "post-M93 prosrc drifted from verify-native-ci-v4-system-node-package.sql"
     );
 }

@@ -659,6 +659,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=92) A
 \ir migrations/0092_stage1_evidence_authority.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(92,'stage1_evidence_authority');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=93) AS apply_0093
+\gset
+\if :apply_0093
+\ir migrations/0093_native_ci_v4_system_node_package.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(93,'native_ci_v4_system_node_package');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

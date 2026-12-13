@@ -1,3 +1,9 @@
+-- The standalone M59 verification entry point follows the installed successor.
+SELECT EXISTS(SELECT FROM forge_agent.schema_migrations WHERE version=93) AS native_ci_v4_m93
+\gset
+\if :native_ci_v4_m93
+\ir verify-native-ci-v4-system-node-package.sql
+\else
 -- M59 pins the aligned native CI v4 main receipt validator; M56/M58 predecessor verifiers stay valid.
 DO $m59_verify$
 DECLARE item record;actual text;
@@ -22,3 +28,4 @@ BEGIN
  END LOOP;
 END;
 $m59_verify$;
+\endif
