@@ -1,5 +1,9 @@
 \set ON_ERROR_STOP on
 
+-- Use the migration lock across the grant batches and included scripts.
+-- The session lock survives their commits and is released if psql exits on error.
+SELECT pg_catalog.pg_advisory_lock(20261111, 1);
+
 BEGIN;
 GRANT USAGE ON SCHEMA forge_agent TO forge_agent;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
@@ -591,3 +595,5 @@ BEGIN
  END LOOP;
 END;
 $revoke_post_m59_optional_readers$;
+
+SELECT pg_catalog.pg_advisory_unlock(20261111, 1);

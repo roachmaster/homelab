@@ -86,7 +86,9 @@ fn pending_main_denies_both_roots_and_failed_main_admits_only_its_recorded_repai
         FROM forge_agent.coding_tasks WHERE title='first'"#);
     let mut store = f.store.create();
     assert!(store.claim("worker").unwrap().is_none());
-    f.seed("UPDATE forge_agent.post_merge_verifications SET status='failed',receipt='{}' WHERE owner_id='fixture'");
+    // Model a verifier's terminal write with its owner scope.
+    f.seed("SET LOCAL forge.coding_owner='fixture';
+        UPDATE forge_agent.post_merge_verifications SET status='failed',receipt='{}' WHERE owner_id='fixture'");
     assert!(store.claim("worker").unwrap().is_none());
     f.seed("UPDATE forge_agent.delivery_operations SET status='admitted',task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='second') WHERE owner_id='fixture' AND kind='repair'");
     let repair = store.claim("worker").unwrap().unwrap();
@@ -258,11 +260,23 @@ fn mixed_workers_and_main_holds_fence_reobservation_before_the_same_action_can_w
             &json!({"status":"pending","summary":"uncertain","receipt":{}}),
         )
         .unwrap();
+    // The confirmed native merge advances the registered baseline from its frozen expected Main.
     f.seed("UPDATE forge_external_workflow.actions SET poll_after=clock_timestamp();
+        WITH workflow AS (
+            INSERT INTO forge_agent.coding_workflows(owner_id,project_alias,root_task_id,policy_digest,snapshot,phase)
+            SELECT owner_id,project_alias,id,repeat('a',64),'{}','merging'
+            FROM forge_agent.coding_tasks WHERE title='first'
+            RETURNING workflow_id,owner_id,project_alias,root_task_id
+        ), merge_action AS (
+            INSERT INTO forge_agent.coding_workflow_actions(workflow_id,owner_id,project_alias,kind,source_key,status,intent)
+            SELECT workflow_id,owner_id,project_alias,'merge','confirmed-native','completed',
+                jsonb_build_object('expected_main',repeat('b',40)) FROM workflow
+            RETURNING action_id,workflow_id
+        )
         INSERT INTO forge_agent.post_merge_verifications(owner_id,project_alias,source_kind,workflow_id,source_action_id,
-        root_task_id,merge_commit,merge_tree,merge_receipt)
-        SELECT owner_id,project_alias,'native',gen_random_uuid(),gen_random_uuid(),id,repeat('a',40),repeat('b',40),'{}'
-        FROM forge_agent.coding_tasks WHERE title='first'");
+            root_task_id,merge_commit,merge_tree,merge_receipt)
+        SELECT w.owner_id,w.project_alias,'native',w.workflow_id,a.action_id,w.root_task_id,repeat('a',40),repeat('b',40),'{}'
+        FROM workflow w JOIN merge_action a USING(workflow_id)");
     assert!(old_claim().is_none());
     let observation = current.claim("observer").unwrap().unwrap();
     assert_eq!(observation.action_id, lease.action_id);
@@ -276,7 +290,8 @@ fn mixed_workers_and_main_holds_fence_reobservation_before_the_same_action_can_w
     f.seed("UPDATE forge_external_workflow.actions SET poll_after=clock_timestamp()");
     assert!(old_claim().is_none());
     assert!(current.claim("premature-writer").unwrap().is_none());
-    f.seed("UPDATE forge_agent.post_merge_verifications SET status='failed',receipt='{}' WHERE owner_id='fixture';
+    f.seed("SET LOCAL forge.coding_owner='fixture';
+        UPDATE forge_agent.post_merge_verifications SET status='failed',receipt='{}' WHERE owner_id='fixture';
         UPDATE forge_agent.delivery_operations SET status='admitted',task_id=(SELECT id FROM forge_agent.coding_tasks WHERE title='first')
         WHERE owner_id='fixture' AND kind='repair'");
     assert!(
