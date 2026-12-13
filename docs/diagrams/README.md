@@ -10,6 +10,10 @@ The [Workbench schematics](../design/forge-ide-wireframes/README.md) are design
 artifacts. Current layouts and interaction entry points live with
 [Portal](../../src/rust/applications/forge-portal-web/README.md).
 
+## Mission Control K3s snapshot
+
+See the [workload diagram and refresh instructions](mission-control-k3s/README.md).
+
 <!-- catalog:start -->
 ## Catalog
 
@@ -130,6 +134,9 @@ artifacts. Current layouts and interaction entry points live with
 - [mermaid/package.json](mermaid/package.json)
 - [mermaid/render-manifest.json](mermaid/render-manifest.json)
 - [mermaid/validate.mjs](mermaid/validate.mjs)
+- [mission-control-k3s/README.md](mission-control-k3s/README.md)
+- [mission-control-k3s/report.json](mission-control-k3s/report.json)
+- [mission-control-k3s/workloads.svg](mission-control-k3s/workloads.svg)
 - [mission-control-sagas/01-mission-control.mmd](mission-control-sagas/01-mission-control.mmd)
 - [mission-control-sagas/02-mcp-task-saga.mmd](mission-control-sagas/02-mcp-task-saga.mmd)
 - [mission-control-sagas/03-workspace-sync.mmd](mission-control-sagas/03-workspace-sync.mmd)

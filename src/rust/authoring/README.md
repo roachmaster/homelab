@@ -14,7 +14,7 @@ paths; it is not an exhaustive audit of every command or scenario binding.
 | Package | Responsibility | Normal Forge dependencies |
 | --- | --- | --- |
 | [forge-agent](forge-agent/src/lib.rs) | Native agent/client composition and optional driver benchmark | forge-core, forge-macros, forge-clients, forge-ide, forge-remote, forge-remote-https |
-| [forge-doc-tools](forge-doc-tools/src/lib.rs) | Diagram, capture, wireframe and PDF tooling; design-generation prototype | forge-core, forge-clients |
+| [forge-doc-tools](forge-doc-tools/src/lib.rs) | Diagram, capture, wireframe and PDF tooling; design-generation prototype | forge-core, forge-clients, forge-template |
 | [forge-repo-tools](forge-repo-tools/src/lib.rs) | Architecture guards, affected planning, QA and repository operations | forge-core, forge-macros, forge-clients |
 | [forge-scene](forge-scene/src/lib.rs) | Schema/template/data code generation and typed BDD | forge-template |
 
@@ -74,6 +74,10 @@ ports into the service; into_singleton and into_transient select acquisition
 scope. Registration is effect-free; rendering and export are explicit
 operations. The renderer and filesystem must be available to the selected
 implementation.
+
+The `forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg` command validates and
+renders an allowlisted K3s workload report through a Forge schema and SVG
+template. [Saved report and regeneration commands](../../../docs/diagrams/mission-control-k3s/README.md)
 
 ### Design Forge prototype
 

@@ -6,6 +6,7 @@ pub mod assembly;
 pub mod boot;
 pub mod captures;
 pub mod design_forge;
+mod k3s;
 #[path = "mermaid/mod.rs"]
 pub mod mermaid;
 pub mod pdf;

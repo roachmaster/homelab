@@ -1,26 +1,22 @@
 # Homelab
 
-Forge combines a small Rust application-assembly framework with a concrete software-delivery system: an Agents portal, isolated coding workers, independent review, Jenkins verification and trusted publication. Workbench, game/runtime and Studio capabilities are additional consumers of the same explicit contracts.
+Forge combines a small Rust application-assembly framework with a concrete software-delivery system: an Agents portal, isolated coding workers, independent review, native CI verification and trusted publication. Workbench, game/runtime and Studio capabilities are additional consumers of the same explicit contracts.
 
 ## Current implementation
 
-[Current system picture and deployment status](docs/design/implementation-status.md)
-is the starting point; [the roadmap](docs/roadmap/forge-framework.md) gives the
-next acceptance steps. The active navigation is Agents, Workbench, Home and
-Design. Chat/Mail history is retained behind inactive portal views.
+The [current implementation overview](docs/design/implementation-status.md)
+maps the Portal, workers, CI and delivery services to their Rust workspaces.
+Portal navigation exposes Agents, Workbench, Home and Design. The design references
+retain historical Chat and Mail documentation.
 
-As checked on 26 November 2026, Mission Control has database schema40 and active
-web, source-agent, worker, publication, external-delivery and Jenkins services.
-The event/API runner is deliberately **stopped and disabled at boot**; this is
-not a shutdown of the other workers. Service state alone does not prove healthy
-end-to-end operation.
+## Mission Control K3s workload snapshot
 
-[Draft PR29](https://github.com/roachmaster/homelab/pull/29), `backup/main` → `main`,
-consolidates persistent agent branches, CI stage/log inspection, Agents triage
-and recovery helpers. Its source contract is **ABI16/schema41**; it has not been
-promoted or deployed by the consolidation. Historical source-fingerprint checks,
-actual-browser acceptance and final scoped CI qualification remain open. The
-portal's Design reader reflects its installed release until a separate rollout.
+[![Mission Control K3s workload diagram by namespace](docs/diagrams/mission-control-k3s/workloads.svg)](docs/diagrams/mission-control-k3s/workloads.svg)
+
+The diagram shows deployment readiness and pod phases across all namespaces
+at the capture time printed in the image. View the
+[resource report](docs/diagrams/mission-control-k3s/report.json) or
+[render and refresh it from the Mac](docs/diagrams/mission-control-k3s/README.md).
 
 ## Forge framework portfolio
 

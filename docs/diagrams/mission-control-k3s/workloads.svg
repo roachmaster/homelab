@@ -1,0 +1,260 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1192" height="941" viewBox="0 0 1192 941" role="img" aria-labelledby="title description">
+  <title id="title">Mission Control | K3s workloads</title>
+  <desc id="description">8 namespaces   /   19 of 19 deployments meet ready target   /   30 pods. Kubernetes workload list snapshot at 2026-12-13T13:14:59Z UTC. Each card lists deployment replica readiness, named stateful or standalone pods, and pod exceptions.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; }
+    .title { font-size: 32px; font-weight: 700; fill: #f0f5fc; }
+    .date { font-size: 14px; fill: #a5b7cb; }
+    .summary { font-size: 17px; font-weight: 600; fill: #cce8ff; }
+    .namespace { font-size: 19px; font-weight: 700; fill: #182a3f; }
+    .counts { font-size: 12px; font-weight: 500; fill: #445d75; }
+    .label { font-family: ui-monospace, Menlo, monospace; font-size: 12px; fill: #182a3f; }
+    .status { font-size: 10px; font-weight: 700; letter-spacing: .4px; }
+    .pill-ready { fill: #d8f4e7; }
+    .ink-ready { fill: #14553c; }
+    .pill-attention { fill: #ffebd7; }
+    .ink-attention { fill: #883917; }
+    .pill-neutral { fill: #e1ecfc; }
+    .ink-neutral { fill: #244c83; }
+    .footer { font-size: 13px; fill: #a5b7cb; }
+  </style>
+  <rect width="1192" height="941" rx="18" fill="#0f1d2e"/>
+  <text x="32" y="55" class="title">Mission Control · K3s workloads</text>
+  <text x="33" y="83" class="date">Captured 2026-12-13T13:14:59Z</text>
+  <rect x="32" y="104" width="1128" height="33" rx="7" fill="#1d3650"/>
+  <text x="46" y="126" class="summary">8 namespaces   /   19 of 19 deployments meet ready target   /   30 pods</text>
+
+  <g transform="translate(32 152)">
+    <rect width="556" height="402" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">cicd</text>
+    <text x="15" y="50" class="counts">Pods   12 running   7 succeeded   1 failed   0 pending   0 unknown</text>
+
+    <g transform="translate(0 69)">
+      <title>forge-agy-proxy-smoke · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-agy-proxy-smoke</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 96)">
+      <title>forge-branch-guardian · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-branch-guardian</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 123)">
+      <title>forge-ci-planner · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-ci-planner</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 150)">
+      <title>forge-codex-proxy-smoke · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-codex-proxy-smoke</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 177)">
+      <title>forge-codex-workbench · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-codex-workbench</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 204)">
+      <title>forge-event-relay · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-event-relay</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 231)">
+      <title>forge-grok-proxy-smoke · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-grok-proxy-smoke</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 258)">
+      <title>forge-muse-proxy-smoke · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-muse-proxy-smoke</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 285)">
+      <title>forge-muse-workbench · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-muse-workbench</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 312)">
+      <title>forge-release-orchestrator · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-release-orchestrator</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 339)">
+      <title>forge-jetstream-0 · STATEFUL POD</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-jetstream-0</text>
+      <rect class="pill-neutral" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-neutral">STATEFUL POD</text>
+    </g>
+
+    <g transform="translate(0 366)">
+      <title>forge-agy-q15-workstate-queue-02-d6csk · POD FAILED</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-agy-q15-workstate-queue-02-d6csk</text>
+      <rect class="pill-attention" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-attention">POD FAILED</text>
+    </g>
+
+  </g>
+
+  <g transform="translate(604 152)">
+    <rect width="556" height="159" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">database</text>
+    <text x="15" y="50" class="counts">Pods   3 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+    <g transform="translate(0 69)">
+      <title>forge-pg-proxy · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-pg-proxy</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 96)">
+      <title>postgres-manager · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">postgres-manager</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 123)">
+      <title>postgres16-0 · STATEFUL POD</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">postgres16-0</text>
+      <rect class="pill-neutral" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-neutral">STATEFUL POD</text>
+    </g>
+
+  </g>
+
+  <g transform="translate(604 327)">
+    <rect width="556" height="78" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">default</text>
+    <text x="15" y="50" class="counts">Pods   0 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+  </g>
+
+  <g transform="translate(604 421)">
+    <rect width="556" height="78" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">kube-node-lease</text>
+    <text x="15" y="50" class="counts">Pods   0 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+  </g>
+
+  <g transform="translate(604 515)">
+    <rect width="556" height="78" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">kube-public</text>
+    <text x="15" y="50" class="counts">Pods   0 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+  </g>
+
+  <g transform="translate(32 570)">
+    <rect width="556" height="159" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">kube-system</text>
+    <text x="15" y="50" class="counts">Pods   3 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+    <g transform="translate(0 69)">
+      <title>coredns · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">coredns</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 96)">
+      <title>local-path-provisioner · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">local-path-provisioner</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 123)">
+      <title>metrics-server · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">metrics-server</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+  </g>
+
+  <g transform="translate(604 609)">
+    <rect width="556" height="78" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">mac-egress</text>
+    <text x="15" y="50" class="counts">Pods   0 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+  </g>
+
+  <g transform="translate(604 703)">
+    <rect width="556" height="186" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">mission-control</text>
+    <text x="15" y="50" class="counts">Pods   4 running   0 succeeded   0 failed   0 pending   0 unknown</text>
+
+    <g transform="translate(0 69)">
+      <title>forge-host-firewall · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-host-firewall</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 96)">
+      <title>forge-mcp · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-mcp</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 123)">
+      <title>forge-portal · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-portal</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+    <g transform="translate(0 150)">
+      <title>forge-source-agent · DEPLOY  1/1</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">forge-source-agent</text>
+      <rect class="pill-ready" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-ready">DEPLOY  1/1</text>
+    </g>
+
+  </g>
+
+  <text x="32" y="915" class="footer">DEPLOY shows ready / desired replicas. Pod phases include jobs. The report lists every observed pod.</text>
+</svg>

@@ -73,6 +73,33 @@ where
         export_captures(&self.fs, run_dir, &self.config.repo_root, reviewed_on)
     }
 
+    /// Render a consolidated report without contacting the cluster.
+    pub fn render_k3s_diagram(&self, report: &Path, output: &Path) -> Result<(), DocError> {
+        if report == output {
+            return Err(DocError::Config(
+                "K3s report and SVG must have different paths".into(),
+            ));
+        }
+        let DocFsResponse::Bytes(bytes) =
+            self.fs.execute(DocFsRequest::ReadBytes(report.into()))?
+        else {
+            return Err(DocError::Io(
+                "K3s report read returned an unexpected response".into(),
+            ));
+        };
+        let svg = crate::k3s::render(&bytes)?;
+        let result = self.fs.execute(DocFsRequest::WriteBytes {
+            path: output.into(),
+            bytes: svg.into_bytes(),
+        })?;
+        match result {
+            DocFsResponse::Unit => Ok(()),
+            _ => Err(DocError::Io(
+                "K3s SVG write returned an unexpected response".into(),
+            )),
+        }
+    }
+
     pub fn build_wireframes(
         &self,
         output_dir: &Path,

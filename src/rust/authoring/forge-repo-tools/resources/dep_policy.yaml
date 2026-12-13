@@ -27,6 +27,7 @@ allowed_edges:
   - { source: forge-doc-tools, target: forge-clients, kind: normal }
   - { source: forge-doc-tools, target: forge-core, kind: normal }
   - { source: forge-doc-tools, target: forge-scene, kind: dev }
+  - { source: forge-doc-tools, target: forge-template, kind: normal }
   - { source: forge-foundation, target: forge-core, kind: normal }
   - { source: forge-game-scout, target: forge-asset-pipeline, kind: normal }
   - { source: forge-game-scout, target: forge-core, kind: normal }

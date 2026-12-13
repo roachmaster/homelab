@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1192" height="{{height}}" viewBox="0 0 1192 {{height}}" role="img" aria-labelledby="title description">
+  <title id="title">Mission Control | K3s workloads</title>
+  <desc id="description">{{summary}}. Kubernetes workload list snapshot at {{captured}} UTC. Each card lists deployment replica readiness, named stateful or standalone pods, and pod exceptions.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; }
+    .title { font-size: 32px; font-weight: 700; fill: #f0f5fc; }
+    .date { font-size: 14px; fill: #a5b7cb; }
+    .summary { font-size: 17px; font-weight: 600; fill: #cce8ff; }
+    .namespace { font-size: 19px; font-weight: 700; fill: #182a3f; }
+    .counts { font-size: 12px; font-weight: 500; fill: #445d75; }
+    .label { font-family: ui-monospace, Menlo, monospace; font-size: 12px; fill: #182a3f; }
+    .status { font-size: 10px; font-weight: 700; letter-spacing: .4px; }
+    .pill-ready { fill: #d8f4e7; }
+    .ink-ready { fill: #14553c; }
+    .pill-attention { fill: #ffebd7; }
+    .ink-attention { fill: #883917; }
+    .pill-neutral { fill: #e1ecfc; }
+    .ink-neutral { fill: #244c83; }
+    .footer { font-size: 13px; fill: #a5b7cb; }
+  </style>
+  <rect width="1192" height="{{height}}" rx="18" fill="#0f1d2e"/>
+  <text x="32" y="55" class="title">Mission Control · K3s workloads</text>
+  <text x="33" y="83" class="date">Captured {{captured}}</text>
+  <rect x="32" y="104" width="1128" height="33" rx="7" fill="#1d3650"/>
+  <text x="46" y="126" class="summary">{{summary}}</text>
+{{#namespaces}}
+  <g transform="translate({{x}} {{y}})">
+    <rect width="556" height="{{height}}" rx="10" fill="#f3f7fc"/>
+    <text x="15" y="27" class="namespace">{{name}}</text>
+    <text x="15" y="50" class="counts">{{pod_counts}}</text>
+{{#rows}}
+    <g transform="translate(0 {{y}})">
+      <title>{{name}} · {{detail}}</title>
+      <path d="M15 -8H541" stroke="#dbe6f1"/>
+      <text x="15" y="7" class="label">{{label}}</text>
+      <rect class="pill-{{tone}}" x="414" y="-6" width="127" height="19" rx="6"/>
+      <text x="477" y="7" text-anchor="middle" class="status ink-{{tone}}">{{detail}}</text>
+    </g>
+{{/rows}}
+  </g>
+{{/namespaces}}
+  <text x="32" y="{{footer_y}}" class="footer">DEPLOY shows ready / desired replicas. Pod phases include jobs. The report lists every observed pod.</text>
+</svg>

@@ -30,7 +30,7 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!(
-            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
+            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
         );
         return Ok(());
     }
@@ -150,6 +150,29 @@ fn run() -> Result<(), String> {
                 "Exported {} reviewed fixture captures",
                 report.captures.len()
             );
+        }
+        "k3s-diagram" => {
+            let [report, output] = args.as_slice() else {
+                return Err("usage: forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg".into());
+            };
+            let config = DocToolsConfig {
+                repo_root: PathBuf::from("."),
+                mermaid_renderer: "mmdr".to_string(),
+            };
+            let frozen = Registry::new()
+                .register(register_doc_tools(config).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
+                .freeze()
+                .map_err(|e| e.to_string())?;
+            let ((), factories) = frozen.into_factories();
+            let singleton = factories
+                .service
+                .into_singleton()
+                .map_err(|e| e.to_string())?;
+            let service = singleton.acquire().map_err(|e| e.to_string())?;
+            service
+                .render_k3s_diagram(report.as_ref(), output.as_ref())
+                .map_err(|e| e.to_string())?;
         }
         "wireframes" => {
             let mut output_dir = PathBuf::from("docs/design/forge-ide-wireframes");

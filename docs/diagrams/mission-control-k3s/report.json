@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-12-13T13:14:59Z",
+  "namespaces": [
+    {
+      "name": "cicd",
+      "deployments": [
+        {
+          "name": "forge-agy-proxy-smoke",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-branch-guardian",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-ci-planner",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-codex-proxy-smoke",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-codex-workbench",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-event-relay",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-grok-proxy-smoke",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-muse-proxy-smoke",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-muse-workbench",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-release-orchestrator",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
+      "pods": [
+        {
+          "name": "forge-agy-proxy-smoke-5d84f7cc6c-6z2pc",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-agy-q15-workstate-queue-02-d6csk",
+          "phase": "Failed",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-agy-q15-workstate-queue-03-qffkc",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-agy-q15-workstate-queue-04-22dtn",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-agy-q9-tail-slice-01-9cwnd",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-branch-guardian-bc7778f6b-vbdnq",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-cargo-target-gc-29952735-rvrjn",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-ci-planner-55cf58bf5d-qr687",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-codex-proxy-smoke-566446b6c-gxtz9",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-codex-q13-event-publish-03-dpjn8",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-codex-q13-event-publish-04-zb5bd",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-codex-workbench-77ddb94bd6-7rmtd",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-event-relay-778cff8f64-2qb75",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-grok-proxy-smoke-78b549d4df-pn87m",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-jetstream-0",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "StatefulSet"
+        },
+        {
+          "name": "forge-muse-proxy-smoke-7b77cfb98b-44xmn",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-muse-workbench-64988fdd48-9mjx9",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-pod-gc-29952765-9sn6l",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-release-orchestrator-78c56fbf74-t9v8p",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-release-publisher-7-88fb5f10-n49q9",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        }
+      ]
+    },
+    {
+      "name": "database",
+      "deployments": [
+        {
+          "name": "forge-pg-proxy",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "postgres-manager",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
+      "pods": [
+        {
+          "name": "forge-pg-proxy-6fc74bbc9b-xp7bp",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "postgres-manager-d89cf4c45-sdxws",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "postgres16-0",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "StatefulSet"
+        }
+      ]
+    },
+    {
+      "name": "default",
+      "deployments": [],
+      "pods": []
+    },
+    {
+      "name": "kube-node-lease",
+      "deployments": [],
+      "pods": []
+    },
+    {
+      "name": "kube-public",
+      "deployments": [],
+      "pods": []
+    },
+    {
+      "name": "kube-system",
+      "deployments": [
+        {
+          "name": "coredns",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "local-path-provisioner",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "metrics-server",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
+      "pods": [
+        {
+          "name": "coredns-577d995dff-42pdt",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "local-path-provisioner-6b7445f94-rgthr",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "metrics-server-778c4649b4-vbhmm",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        }
+      ]
+    },
+    {
+      "name": "mac-egress",
+      "deployments": [],
+      "pods": []
+    },
+    {
+      "name": "mission-control",
+      "deployments": [
+        {
+          "name": "forge-host-firewall",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-mcp",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-portal",
+          "desired": 1,
+          "ready": 1
+        },
+        {
+          "name": "forge-source-agent",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
+      "pods": [
+        {
+          "name": "forge-host-firewall-5c5f96cfbf-rt7l2",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-mcp-649597f644-mmjnw",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-portal-5b49c84ffb-gnkqp",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        },
+        {
+          "name": "forge-source-agent-54995ff4d5-97nhk",
+          "phase": "Running",
+          "ready": true,
+          "controller_kind": "ReplicaSet"
+        }
+      ]
+    }
+  ]
+}
