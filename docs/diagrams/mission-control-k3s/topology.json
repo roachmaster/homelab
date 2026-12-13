@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {"id":"browser","label":"Browser operators","kind":"External","rank":0,"row":0},
+    {"id":"mcp-client","label":"MCP clients","kind":"External","rank":0,"row":2},
+    {"id":"portal","label":"Forge Portal","kind":"Deployment","namespace":"mission-control","resource":"forge-portal","rank":1,"row":0},
+    {"id":"mcp","label":"Forge MCP gateway","kind":"Deployment","namespace":"mission-control","resource":"forge-mcp","rank":1,"row":2},
+    {"id":"relay","label":"Event relay","kind":"Deployment","namespace":"cicd","resource":"forge-event-relay","rank":1,"row":4},
+    {"id":"guardian","label":"Branch guardian","kind":"Deployment","namespace":"cicd","resource":"forge-branch-guardian","rank":1,"row":5},
+    {"id":"orchestrator","label":"Release orchestrator","kind":"Deployment","namespace":"cicd","resource":"forge-release-orchestrator","rank":1,"row":6},
+    {"id":"planner","label":"CI planner","kind":"Deployment","namespace":"cicd","resource":"forge-ci-planner","rank":1,"row":7},
+    {"id":"source","label":"Source agent","kind":"Deployment","namespace":"mission-control","resource":"forge-source-agent","rank":2,"row":0},
+    {"id":"db-manager","label":"PostgreSQL manager","kind":"Deployment","namespace":"database","resource":"postgres-manager","rank":2,"row":2},
+    {"id":"nats","label":"NATS JetStream","kind":"StatefulSet","namespace":"cicd","resource":"forge-jetstream","rank":2,"row":5},
+    {"id":"postgres","label":"PostgreSQL 16","kind":"StatefulSet","namespace":"database","resource":"postgres16","rank":3,"row":2},
+    {"id":"nats-data","label":"JetStream data","kind":"Claim","namespace":"cicd","resource":"data-forge-jetstream-0","rank":3,"row":5},
+    {"id":"release","label":"Release binaries","kind":"Claim","namespace":"cicd","resource":"forge-release-binaries","rank":3,"row":7},
+    {"id":"postgres-data","label":"PostgreSQL data","kind":"Claim","namespace":"database","resource":"data-postgres16-0","rank":4,"row":2},
+    {"id":"firewall","label":"Host firewall","kind":"Deployment","namespace":"mission-control","resource":"forge-host-firewall","rank":0,"row":9},
+    {"id":"pg-proxy","label":"PostgreSQL CRUD proxy","kind":"Deployment","namespace":"database","resource":"forge-pg-proxy","rank":1,"row":9},
+    {"id":"dns","label":"CoreDNS","kind":"Deployment","namespace":"kube-system","resource":"coredns","rank":2,"row":9},
+    {"id":"local-path","label":"Local-path provisioner","kind":"Deployment","namespace":"kube-system","resource":"local-path-provisioner","rank":3,"row":9},
+    {"id":"metrics","label":"Metrics Server","kind":"Deployment","namespace":"kube-system","resource":"metrics-server","rank":4,"row":9}
+  ],
+  "edges": [
+    {"from":"browser","to":"portal","kind":"Service","label":"Open Portal"},
+    {"from":"portal","to":"source","kind":"Service","label":"Request IDE inspection"},
+    {"from":"mcp-client","to":"mcp","kind":"Service","label":"Call MCP"},
+    {"from":"mcp","to":"db-manager","kind":"Service","label":"Access PostgreSQL through the database boundary"},
+    {"from":"db-manager","to":"postgres","kind":"Service","label":"Forward database requests"},
+    {"from":"relay","to":"postgres","kind":"Service","label":"Read the PostgreSQL outbox"},
+    {"from":"relay","to":"nats","kind":"Service","label":"Publish events"},
+    {"from":"guardian","to":"nats","kind":"Service","label":"Consume stage events"},
+    {"from":"orchestrator","to":"nats","kind":"Service","label":"Consume restart requests"},
+    {"from":"postgres","to":"postgres-data","kind":"Storage","label":"Mount the PostgreSQL data claim"},
+    {"from":"nats","to":"nats-data","kind":"Storage","label":"Mount the JetStream data claim"},
+    {"from":"orchestrator","to":"release","kind":"Storage","label":"Mount the release binaries claim"},
+    {"from":"planner","to":"release","kind":"Storage","label":"Mount the release binaries claim"}
+  ]
+}

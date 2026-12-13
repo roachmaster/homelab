@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{width}}" height="{{height}}" viewBox="0 0 {{width}} {{height}}" role="img" aria-labelledby="title description">
+  <title id="title">Mission Control · Component dependency DAG</title>
+  <desc id="description">{{summary}}. Arrows point from a consumer to the service or storage resource it uses. Snapshot {{captured}}.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #182c41; }
+    .heading { font-size: 29px; font-weight: 700; }
+    .detail { font-size: 13px; fill: #506982; }
+    .label { font-size: 14px; font-weight: 700; }
+    .kind { font-size: 10px; fill: #506982; }
+    .status { font-size: 11px; fill: #315873; }
+    .workload { fill: #edf5fe; stroke: #a9c9e6; }
+    .claim { fill: #fff3dd; stroke: #e1c28a; }
+    .external { fill: #fff; stroke: #cad5e1; }
+    .service { fill: none; stroke: #4779a6; stroke-width: 1.7; }
+    .storage { fill: none; stroke: #997033; stroke-width: 1.7; stroke-dasharray: 4 4; }
+    .tip-service { fill: #4779a6; }
+    .tip-storage { fill: #997033; }
+  </style>
+  <rect width="{{width}}" height="{{height}}" rx="14" fill="#f7faff"/>
+  <text x="32" y="47" class="heading">Mission Control · Component dependency DAG</text>
+  <text x="33" y="70" class="detail">{{summary}} · Captured {{captured}}</text>
+  <path d="M34 93h36" class="service"/>
+  <text x="77" y="97" class="detail">Uses service</text>
+  <path d="M194 93h36" class="storage"/>
+  <text x="237" y="97" class="detail">Mounts storage</text>
+  <text x="391" y="97" class="detail">Left to right: consumer → dependency</text>
+{{#edges}}
+  <g>
+    <title>{{label}}</title>
+    <path d="{{path}}" class="{{class}}"/>
+    <path d="{{head}}" class="tip-{{class}}"/>
+  </g>
+{{/edges}}
+{{#nodes}}
+  <g transform="translate({{x}} {{y}})">
+    <title>{{title}}</title>
+    <rect width="216" height="61" rx="8" class="{{class}}"/>
+    <text x="12" y="15" class="kind">{{type_label}}</text>
+    <text x="12" y="34" class="label">{{label}}</text>
+    <text x="12" y="51" class="status">{{status}}</text>
+  </g>
+{{/nodes}}
+</svg>

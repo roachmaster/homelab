@@ -1,6 +1,7 @@
 //! Pure rendering of an allowlisted, point-in-time K3s workload report.
 
 mod components;
+mod dag;
 mod report;
 mod schema;
 
@@ -21,6 +22,10 @@ pub(crate) fn render(bytes: &[u8]) -> Result<String, DocError> {
 
 pub(crate) fn render_components(bytes: &[u8]) -> Result<String, DocError> {
     components::render(&ResourceReport::parse(bytes)?)
+}
+
+pub(crate) fn render_dag(bytes: &[u8], topology: &[u8]) -> Result<String, DocError> {
+    dag::render(&ResourceReport::parse(bytes)?, topology)
 }
 
 fn template_error(error: forge_template::TemplateError) -> DocError {

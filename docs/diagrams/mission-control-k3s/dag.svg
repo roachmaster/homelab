@@ -1,0 +1,267 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1304" height="849" viewBox="0 0 1304 849" role="img" aria-labelledby="title description">
+  <title id="title">Mission Control · Component dependency DAG</title>
+  <desc id="description">Nodes: 20 · Directed edges: 13. Arrows point from a consumer to the service or storage resource it uses. Snapshot 2026-12-13T13:22:40Z.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #182c41; }
+    .heading { font-size: 29px; font-weight: 700; }
+    .detail { font-size: 13px; fill: #506982; }
+    .label { font-size: 14px; font-weight: 700; }
+    .kind { font-size: 10px; fill: #506982; }
+    .status { font-size: 11px; fill: #315873; }
+    .workload { fill: #edf5fe; stroke: #a9c9e6; }
+    .claim { fill: #fff3dd; stroke: #e1c28a; }
+    .external { fill: #fff; stroke: #cad5e1; }
+    .service { fill: none; stroke: #4779a6; stroke-width: 1.7; }
+    .storage { fill: none; stroke: #997033; stroke-width: 1.7; stroke-dasharray: 4 4; }
+    .tip-service { fill: #4779a6; }
+    .tip-storage { fill: #997033; }
+  </style>
+  <rect width="1304" height="849" rx="14" fill="#f7faff"/>
+  <text x="32" y="47" class="heading">Mission Control · Component dependency DAG</text>
+  <text x="33" y="70" class="detail">Nodes: 20 · Directed edges: 13 · Captured 2026-12-13T13:22:40Z</text>
+  <path d="M34 93h36" class="service"/>
+  <text x="77" y="97" class="detail">Uses service</text>
+  <path d="M194 93h36" class="storage"/>
+  <text x="237" y="97" class="detail">Mounts storage</text>
+  <text x="391" y="97" class="detail">Left to right: consumer → dependency</text>
+
+  <g>
+    <title>Browser operators → Forge Portal: Open Portal</title>
+    <path d="M248 146H275V146H281" class="service"/>
+    <path d="M288 146l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>Forge Portal → Source agent: Request IDE inspection</title>
+    <path d="M504 146H531V146H537" class="service"/>
+    <path d="M544 146l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>MCP clients → Forge MCP gateway: Call MCP</title>
+    <path d="M248 290H270V290H281" class="service"/>
+    <path d="M288 290l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>Forge MCP gateway → PostgreSQL manager: Access PostgreSQL through the database boundary</title>
+    <path d="M504 290H526V290H537" class="service"/>
+    <path d="M544 290l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>PostgreSQL manager → PostgreSQL 16: Forward database requests</title>
+    <path d="M760 290H787V290H793" class="service"/>
+    <path d="M800 290l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>Event relay → PostgreSQL 16: Read the PostgreSQL outbox</title>
+    <path d="M504 434H782V290H793" class="service"/>
+    <path d="M800 290l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>Event relay → NATS JetStream: Publish events</title>
+    <path d="M504 434H521V506H537" class="service"/>
+    <path d="M544 506l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>Branch guardian → NATS JetStream: Consume stage events</title>
+    <path d="M504 506H516V506H537" class="service"/>
+    <path d="M544 506l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>Release orchestrator → NATS JetStream: Consume restart requests</title>
+    <path d="M504 578H531V506H537" class="service"/>
+    <path d="M544 506l-8 -4v8Z" class="tip-service"/>
+  </g>
+
+  <g>
+    <title>PostgreSQL 16 → PostgreSQL data: Mount the PostgreSQL data claim</title>
+    <path d="M1016 290H1043V290H1049" class="storage"/>
+    <path d="M1056 290l-8 -4v8Z" class="tip-storage"/>
+  </g>
+
+  <g>
+    <title>NATS JetStream → JetStream data: Mount the JetStream data claim</title>
+    <path d="M760 506H777V506H793" class="storage"/>
+    <path d="M800 506l-8 -4v8Z" class="tip-storage"/>
+  </g>
+
+  <g>
+    <title>Release orchestrator → Release binaries: Mount the release binaries claim</title>
+    <path d="M504 578H772V650H793" class="storage"/>
+    <path d="M800 650l-8 -4v8Z" class="tip-storage"/>
+  </g>
+
+  <g>
+    <title>CI planner → Release binaries: Mount the release binaries claim</title>
+    <path d="M504 650H787V650H793" class="storage"/>
+    <path d="M800 650l-8 -4v8Z" class="tip-storage"/>
+  </g>
+
+
+  <g transform="translate(32 116)">
+    <title>Client outside cluster/browser</title>
+    <rect width="216" height="61" rx="8" class="external"/>
+    <text x="12" y="15" class="kind">outside cluster · Client</text>
+    <text x="12" y="34" class="label">Browser operators</text>
+    <text x="12" y="51" class="status">External entry point</text>
+  </g>
+
+  <g transform="translate(32 260)">
+    <title>Client outside cluster/mcp-client</title>
+    <rect width="216" height="61" rx="8" class="external"/>
+    <text x="12" y="15" class="kind">outside cluster · Client</text>
+    <text x="12" y="34" class="label">MCP clients</text>
+    <text x="12" y="51" class="status">External entry point</text>
+  </g>
+
+  <g transform="translate(288 116)">
+    <title>Deployment mission-control/forge-portal</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">mission-control · Deployment</text>
+    <text x="12" y="34" class="label">Forge Portal</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(288 260)">
+    <title>Deployment mission-control/forge-mcp</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">mission-control · Deployment</text>
+    <text x="12" y="34" class="label">Forge MCP gateway</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(288 404)">
+    <title>Deployment cicd/forge-event-relay</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">cicd · Deployment</text>
+    <text x="12" y="34" class="label">Event relay</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(288 476)">
+    <title>Deployment cicd/forge-branch-guardian</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">cicd · Deployment</text>
+    <text x="12" y="34" class="label">Branch guardian</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(288 548)">
+    <title>Deployment cicd/forge-release-orchestrator</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">cicd · Deployment</text>
+    <text x="12" y="34" class="label">Release orchestrator</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(288 620)">
+    <title>Deployment cicd/forge-ci-planner</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">cicd · Deployment</text>
+    <text x="12" y="34" class="label">CI planner</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(544 116)">
+    <title>Deployment mission-control/forge-source-agent</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">mission-control · Deployment</text>
+    <text x="12" y="34" class="label">Source agent</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(544 260)">
+    <title>Deployment database/postgres-manager</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">database · Deployment</text>
+    <text x="12" y="34" class="label">PostgreSQL manager</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(544 476)">
+    <title>StatefulSet cicd/forge-jetstream</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">cicd · StatefulSet</text>
+    <text x="12" y="34" class="label">NATS JetStream</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(800 260)">
+    <title>StatefulSet database/postgres16</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">database · StatefulSet</text>
+    <text x="12" y="34" class="label">PostgreSQL 16</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(800 476)">
+    <title>PVC cicd/data-forge-jetstream-0</title>
+    <rect width="216" height="61" rx="8" class="claim"/>
+    <text x="12" y="15" class="kind">cicd · PVC</text>
+    <text x="12" y="34" class="label">JetStream data</text>
+    <text x="12" y="51" class="status">Bound</text>
+  </g>
+
+  <g transform="translate(800 620)">
+    <title>PVC cicd/forge-release-binaries</title>
+    <rect width="216" height="61" rx="8" class="claim"/>
+    <text x="12" y="15" class="kind">cicd · PVC</text>
+    <text x="12" y="34" class="label">Release binaries</text>
+    <text x="12" y="51" class="status">Bound</text>
+  </g>
+
+  <g transform="translate(1056 260)">
+    <title>PVC database/data-postgres16-0</title>
+    <rect width="216" height="61" rx="8" class="claim"/>
+    <text x="12" y="15" class="kind">database · PVC</text>
+    <text x="12" y="34" class="label">PostgreSQL data</text>
+    <text x="12" y="51" class="status">Bound</text>
+  </g>
+
+  <g transform="translate(32 764)">
+    <title>Deployment mission-control/forge-host-firewall</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">mission-control · Deployment</text>
+    <text x="12" y="34" class="label">Host firewall</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(288 764)">
+    <title>Deployment database/forge-pg-proxy</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">database · Deployment</text>
+    <text x="12" y="34" class="label">PostgreSQL CRUD proxy</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(544 764)">
+    <title>Deployment kube-system/coredns</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">kube-system · Deployment</text>
+    <text x="12" y="34" class="label">CoreDNS</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(800 764)">
+    <title>Deployment kube-system/local-path-provisioner</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">kube-system · Deployment</text>
+    <text x="12" y="34" class="label">Local-path provisioner</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+  <g transform="translate(1056 764)">
+    <title>Deployment kube-system/metrics-server</title>
+    <rect width="216" height="61" rx="8" class="workload"/>
+    <text x="12" y="15" class="kind">kube-system · Deployment</text>
+    <text x="12" y="34" class="label">Metrics Server</text>
+    <text x="12" y="51" class="status">1/1 replicas ready</text>
+  </g>
+
+</svg>

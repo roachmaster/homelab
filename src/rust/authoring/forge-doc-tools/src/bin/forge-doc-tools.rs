@@ -30,7 +30,7 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!(
-            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-components REPORT.json OUTPUT.svg\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
+            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-components REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-dag REPORT.json TOPOLOGY.json OUTPUT.svg\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
         );
         return Ok(());
     }
@@ -151,11 +151,21 @@ fn run() -> Result<(), String> {
                 report.captures.len()
             );
         }
-        "k3s-diagram" | "k3s-components" => {
-            let [report, output] = args.as_slice() else {
-                return Err(format!(
-                    "usage: forge-doc-tools {sub} REPORT.json OUTPUT.svg"
-                ));
+        "k3s-diagram" | "k3s-components" | "k3s-dag" => {
+            let (report, topology, output) = match (sub.as_str(), args.as_slice()) {
+                ("k3s-dag", [report, topology, output]) => (report, Some(topology), output),
+                ("k3s-dag", _) => {
+                    return Err(
+                        "usage: forge-doc-tools k3s-dag REPORT.json TOPOLOGY.json OUTPUT.svg"
+                            .into(),
+                    )
+                }
+                (_, [report, output]) => (report, None, output),
+                _ => {
+                    return Err(format!(
+                        "usage: forge-doc-tools {sub} REPORT.json OUTPUT.svg"
+                    ))
+                }
             };
             let config = DocToolsConfig {
                 repo_root: PathBuf::from("."),
@@ -172,7 +182,9 @@ fn run() -> Result<(), String> {
                 .into_singleton()
                 .map_err(|e| e.to_string())?;
             let service = singleton.acquire().map_err(|e| e.to_string())?;
-            let result = if sub == "k3s-components" {
+            let result = if let Some(topology) = topology {
+                service.render_k3s_dag(report.as_ref(), topology.as_ref(), output.as_ref())
+            } else if sub == "k3s-components" {
                 service.render_k3s_components(report.as_ref(), output.as_ref())
             } else {
                 service.render_k3s_diagram(report.as_ref(), output.as_ref())

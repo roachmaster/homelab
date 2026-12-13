@@ -1,5 +1,22 @@
 # Mission Control K3s diagrams
 
+## Component dependency DAG
+
+[![Mission Control component and Kubernetes resource DAG](dag.svg)](dag.svg)
+
+The [topology](topology.json) defines selected components, PVCs and client
+entry points as individual nodes. Each directed edge points from a consumer
+to its service or storage dependency. Arrows describe dependencies, so
+their direction can differ from the event flow in the namespace view below.
+Standalone nodes show selected supporting services whose dependency edges
+are outside this view. Namespaces are node labels.
+
+The renderer checks unique node IDs and cells, valid edge endpoints, and
+strictly increasing ranks. Increasing ranks prove acyclicity before the
+[Forge DAG template](../../../src/rust/authoring/forge-doc-tools/resources/k3s/dag.svg.forge)
+renders the image. Node readiness and claim phase come from the same report
+used by the inventory view.
+
 ## Components
 
 [![Mission Control K3s components and architecture paths](components.svg)](components.svg)
@@ -29,7 +46,7 @@ The report retains each observed pod, including completed jobs. Pod phases and
 replica readiness describe the capture window. They do not establish service
 health or network dependencies.
 
-## Render both views from the saved snapshot
+## Render the views from the saved snapshot
 
 From the repository root, run:
 
@@ -42,6 +59,11 @@ cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
   -p forge-doc-tools -- k3s-components \
   docs/diagrams/mission-control-k3s/report.json \
   docs/diagrams/mission-control-k3s/components.svg
+cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
+  -p forge-doc-tools -- k3s-dag \
+  docs/diagrams/mission-control-k3s/report.json \
+  docs/diagrams/mission-control-k3s/topology.json \
+  docs/diagrams/mission-control-k3s/dag.svg
 ```
 
 The renderer runs offline through the Forge Core documentation-tools registry,
@@ -56,7 +78,7 @@ The same report and template produce byte-identical SVG.
 ## Refresh from the Mac
 
 Use Python 3, `kubectl` and the local Mission Control kubeconfig. Capture a new
-report first, then run both render commands above.
+report first, then run the render commands above.
 
 ```sh
 python3 src/rust/authoring/forge-doc-tools/resources/k3s/capture.py \
@@ -67,4 +89,4 @@ python3 src/rust/authoring/forge-doc-tools/resources/k3s/capture.py \
 The collector makes read-only list calls for namespaces, deployments, StatefulSets,
 pods, persistent volume claims and CronJobs. It projects resource names, replica
 counts, pod phases and readiness, controller kinds and PVC phases. The calls can observe changes at different times. Keep the
-kubeconfig outside the repository. Review and update the report and both SVGs together.
+kubeconfig outside the repository. Review and update the report and generated SVGs together.

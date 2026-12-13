@@ -83,24 +83,45 @@ where
         self.render_k3s_report(report, output, crate::k3s::render_components)
     }
 
+    /// Render an explicitly directed component graph against the resource report.
+    pub fn render_k3s_dag(
+        &self,
+        report: &Path,
+        topology: &Path,
+        output: &Path,
+    ) -> Result<(), DocError> {
+        if topology == output {
+            return Err(DocError::Config(
+                "K3s topology and SVG must have different paths".into(),
+            ));
+        }
+        self.render_k3s_report(report, output, |bytes| {
+            let graph = self.read_k3s_input(topology)?;
+            crate::k3s::render_dag(bytes, &graph)
+        })
+    }
+
+    fn read_k3s_input(&self, input: &Path) -> Result<Vec<u8>, DocError> {
+        match self.fs.execute(DocFsRequest::ReadBytes(input.into()))? {
+            DocFsResponse::Bytes(bytes) => Ok(bytes),
+            _ => Err(DocError::Io(
+                "K3s input read returned an unexpected response".into(),
+            )),
+        }
+    }
+
     fn render_k3s_report(
         &self,
         report: &Path,
         output: &Path,
-        render: fn(&[u8]) -> Result<String, DocError>,
+        render: impl FnOnce(&[u8]) -> Result<String, DocError>,
     ) -> Result<(), DocError> {
         if report == output {
             return Err(DocError::Config(
                 "K3s report and SVG must have different paths".into(),
             ));
         }
-        let DocFsResponse::Bytes(bytes) =
-            self.fs.execute(DocFsRequest::ReadBytes(report.into()))?
-        else {
-            return Err(DocError::Io(
-                "K3s report read returned an unexpected response".into(),
-            ));
-        };
+        let bytes = self.read_k3s_input(report)?;
         let svg = render(&bytes)?;
         let result = self.fs.execute(DocFsRequest::WriteBytes {
             path: output.into(),
