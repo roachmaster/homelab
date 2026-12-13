@@ -45,7 +45,7 @@ ownership, required evidence and recovery. The protected sequence binds each res
 
 | Transition | Required evidence |
 | --- | --- |
-| Feature to main | Unit and component reports for the exact candidate tree |
+| Feature to main | Exactly two passing artifacts for the exact candidate tree: unit test run and in-memory component test report |
 | Main to main_verified | Cross-crate saga evidence with embedded NATS and disposable PostgreSQL |
 | Main_verified to rc | Release candidate smoke with external dependencies and installed configuration |
 | RC to live QA | Protected activation followed by live canary and browser QA |

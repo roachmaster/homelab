@@ -24,6 +24,15 @@ browser, Portal, and source agent path.
 
 ![Live Forge Portal beside the component test. The browser becomes a driver that invokes the Portal controller directly, and the source agent becomes a harness of in-memory IoClient fixtures.](docs/diagrams/mission-control-k3s/forge-portal-live-and-test.svg)
 
+### Feature approval for main
+
+A feature has exactly two approval criteria for merging into `main`: a passing
+**unit test run** and a passing **in-memory component test report**. The trusted
+verifier binds both reports to the exact candidate tree at the current PR head.
+Required static guards run inside the prescribed Stage 1 suites. Cross-crate
+integration, release candidate smoke, and live browser QA apply at later
+transitions. [Two-Evidence Merge Law](AGENTS.md#stage-1-feature-approval)
+
 ### In-memory component tests
 
 A component test exercises the real component as a black box. The **Forge Portal

@@ -120,6 +120,13 @@ imports/re-exports, affected-build planning and compilation, QA, Playwright,
 PostgreSQL integration, and candidate K3s smoke. `AffectedMainBuild` supplies
 the corresponding repository-tool arguments; it does not launch that tool.
 
+Stage 1 approval uses only two passing evidence artifacts from the prescribed
+suites: a unit test run and an in-memory component test report for the exact
+candidate tree. The verifier plan can include compilation, static checks, and
+coverage measurement. The [Two-Evidence Merge Law](../../../AGENTS.md#stage-1-feature-approval)
+and [feature-merge policy](../runtime/forge-work/src/branch_guardian/feature_merge.rs)
+define the merge decision.
+
 For example, in a Rust consumer of `forge-ci-common`:
 
 ```rust

@@ -46,9 +46,10 @@ from a clean target before claiming green.
    production registrar, freeze behavior, Bridge and port contracts over
    in-memory doubles. In-memory saga scenarios pin event order, correlation,
    revision progression and convergence without repeating lower-level cases.
-   Branch tests run with zero DB and zero NATS. Under the Two-Evidence Merge
-   Law, the green unit test run and component test report for the exact
-   candidate tree establish `merged`.
+   Branch tests run with zero DB and zero NATS. The [Two-Evidence Merge
+   Law](../../../AGENTS.md#stage-1-feature-approval) limits feature approval to
+   a passing unit test run and a passing in-memory component test report for
+   the exact candidate tree. Required static guards run inside those suites.
 2. **Main → main verified.** Cross-crate `forge-scene` integration sagas
    exercise production composition with embedded NATS and disposable
    PostgreSQL 16 seeded through production registrars. The report for the

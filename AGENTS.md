@@ -35,16 +35,24 @@ worktree and receipts.
 
 ## 2. Four-stage SDLC
 
-The **Two-Evidence Merge Law** governs Stage 1. A feature merges on exactly
-two green artifacts bound to its `candidate_tree_sha`: the unit test run and
-the component test report. Static guards belong in the prescribed Stage-1
-suites. Each stage evaluates its versioned `StageTransitionContract` using
-schema-valid evidence for the exact candidate, prescribed suite and execution
-profile, and trusted verifier under the active `policy_version`.
+### Stage 1 feature approval
+
+The **Two-Evidence Merge Law** sets the only criteria for approving a feature
+to merge into `main`.
+
+1. A passing **unit test run** for the exact candidate tree.
+2. A passing **in-memory component test report** for that same candidate tree.
+
+Both artifacts must match the current PR head's `candidate_tree_sha`, the
+prescribed suites and execution profiles, the trusted verifier, and the active
+`policy_version`. Required static guards run within the prescribed Stage 1
+suites. Cross-crate integration, RC smoke, and live browser QA apply at their
+later transitions. Each stage evaluates its own versioned
+`StageTransitionContract` against schema-valid evidence.
 
 | Stage and transition | Verification ownership and evidence | Recorded facts | Failure continuation |
 | --- | --- | --- | --- |
-| 1. `feature` → `main` | Feature worker and `forge-ci`: unit tests, static repo/IaC guards, and production `PreparedGroup` / `Bridge` component tests over in-memory doubles. Zero DB and zero NATS. | `merged` | Reject the merge and fix the feature branch. |
+| 1. `feature` → `main` | Feature worker and `forge-ci` produce the passing unit test run and passing component test report with applicable guards inside their suites. Component tests drive production `PreparedGroup` / `Bridge` behavior over in-memory doubles. Zero DB and zero NATS. | `merged` | Reject the merge and fix the feature branch. |
 | 2. `main` → `main_verified` | `forge-ci` and branch guardian: cross-crate `forge-scene` sagas with embedded NATS and disposable PostgreSQL 16 seeded via production registrars. Set `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`. Bind the report to the main commit and tree. | `main_embedded_passed` | Apply `TreeExactRevertCommit` and record an Order-2 defect in `FORGE_DEFECTS`. |
 | 3. `main_verified` → `rc` | Branch guardian and `forge-rc-smoke`: test the candidate with external PostgreSQL 16, NATS JetStream, K3s network and admission policies, and installed systemd/Helm credentials and mounts. | `rc_passed` | CAS-reset `rc`, emit `forge.guardian.main.excise`, and record an Order-3 defect. |
 | 4. `rc` → `/owned/latest` → `qa_verified` | Protected release publisher and orchestrator: record activation, then run live canary/smoke and all 28 ordered `make ui-qa` browser groups. | `deployed` on the rollout receipt, then `qa_passed` on green live QA | Roll back to `/owned/previous` and record an Order-4 defect. |
