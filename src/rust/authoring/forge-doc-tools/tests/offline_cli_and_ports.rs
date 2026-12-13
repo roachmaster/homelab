@@ -89,6 +89,15 @@ fn doc_tools_cli_wireframes_proposal_pdf_and_error_paths_run_offline() {
         vec!["proposal-pdf", "unknown-kind"],
         vec!["proposal-pdf", "remote-ide", "--output"],
         vec!["proposal-pdf", "remote-ide", "--bad"],
+        vec!["k3s-capture"],
+        vec!["k3s-capture", "--kubeconfig"],
+        vec!["k3s-capture", "--output"],
+        vec![
+            "k3s-capture",
+            "--kubeconfig=/tmp/same",
+            "--output=/tmp/same",
+        ],
+        vec!["k3s-capture", "--bad"],
     ] {
         let out = doc_cmd().args(&args).output().unwrap();
         assert!(!out.status.success());

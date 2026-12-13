@@ -4,7 +4,7 @@ use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -68,16 +68,25 @@ impl IoClient for SystemDocFs {
                 .map(DocFsResponse::Bytes)
                 .map_err(|e| DocError::Io(format!("read {}: {e}", path.display()))),
             DocFsRequest::WriteBytes { path, bytes } => {
-                if let Some(parent) = path.parent() {
-                    if !parent.as_os_str().is_empty() {
-                        fs::create_dir_all(parent).map_err(|e| {
-                            DocError::Io(format!("create_dir_all {}: {e}", parent.display()))
-                        })?;
-                    }
+                let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+                if let Some(parent) = parent {
+                    fs::create_dir_all(parent).map_err(|e| {
+                        DocError::Io(format!("create_dir_all {}: {e}", parent.display()))
+                    })?;
                 }
-                fs::write(&path, bytes)
-                    .map(|()| DocFsResponse::Unit)
-                    .map_err(|e| DocError::Io(format!("write {}: {e}", path.display())))
+                let stage_dir = parent.unwrap_or_else(|| Path::new("."));
+                let n = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+                let tmp =
+                    stage_dir.join(format!(".forge-doc-tools-tmp-{}-{n}", std::process::id()));
+                fs::write(&tmp, bytes).map_err(|e| {
+                    let _ = fs::remove_file(&tmp);
+                    DocError::Io(format!("write {}: {e}", path.display()))
+                })?;
+                fs::rename(&tmp, &path).map_err(|e| {
+                    let _ = fs::remove_file(&tmp);
+                    DocError::Io(format!("replace {}: {e}", path.display()))
+                })?;
+                Ok(DocFsResponse::Unit)
             }
             DocFsRequest::CopyFile { from, to } => {
                 if let Some(parent) = to.parent() {

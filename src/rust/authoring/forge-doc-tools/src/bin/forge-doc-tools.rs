@@ -30,7 +30,7 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
         println!(
-            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-components REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-dag REPORT.json TOPOLOGY.json OUTPUT.svg\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
+            "Usage:\n  forge-doc-tools mermaid-render [--check] [--renderer PATH] [--png-dir DIR] [--root DIR]\n  forge-doc-tools export-captures <PASSED_QA_RUN_DIR> [--repo-root DIR] [--reviewed-on YYYY-MM-DD]\n  forge-doc-tools k3s-capture --kubeconfig FILE --output REPORT.json\n  forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-components REPORT.json OUTPUT.svg\n  forge-doc-tools k3s-dag REPORT.json TOPOLOGY.json OUTPUT.svg\n  forge-doc-tools wireframes [--output-dir DIR] [--svg-only]\n  forge-doc-tools proposal-pdf <forge-ide-ui|remote-ide> [--output FILE] [--repo-root DIR] [--no-inkscape]"
         );
         return Ok(());
     }
@@ -150,6 +150,60 @@ fn run() -> Result<(), String> {
                 "Exported {} reviewed fixture captures",
                 report.captures.len()
             );
+        }
+        "k3s-capture" => {
+            let mut kubeconfig: Option<PathBuf> = None;
+            let mut output: Option<PathBuf> = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--kubeconfig" => {
+                        kubeconfig = Some(PathBuf::from(
+                            args.get(i + 1).ok_or("--kubeconfig requires a value")?,
+                        ));
+                        i += 2;
+                    }
+                    arg if arg.starts_with("--kubeconfig=") => {
+                        kubeconfig = Some(PathBuf::from(&arg["--kubeconfig=".len()..]));
+                        i += 1;
+                    }
+                    "--output" => {
+                        output = Some(PathBuf::from(
+                            args.get(i + 1).ok_or("--output requires a value")?,
+                        ));
+                        i += 2;
+                    }
+                    arg if arg.starts_with("--output=") => {
+                        output = Some(PathBuf::from(&arg["--output=".len()..]));
+                        i += 1;
+                    }
+                    other => return Err(format!("unrecognized argument: {other}")),
+                }
+            }
+            let (Some(kubeconfig), Some(output)) = (kubeconfig, output) else {
+                return Err(
+                    "usage: forge-doc-tools k3s-capture --kubeconfig FILE --output REPORT.json"
+                        .into(),
+                );
+            };
+            let config = DocToolsConfig {
+                repo_root: PathBuf::from("."),
+                mermaid_renderer: "mmdr".to_string(),
+            };
+            let frozen = Registry::new()
+                .register(register_doc_tools(config).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?
+                .freeze()
+                .map_err(|e| e.to_string())?;
+            let ((), factories) = frozen.into_factories();
+            let singleton = factories
+                .service
+                .into_singleton()
+                .map_err(|e| e.to_string())?;
+            let service = singleton.acquire().map_err(|e| e.to_string())?;
+            service
+                .capture_k3s_report(&kubeconfig, &output)
+                .map_err(|e| e.to_string())?;
         }
         "k3s-diagram" | "k3s-components" | "k3s-dag" => {
             let (report, topology, output) = match (sub.as_str(), args.as_slice()) {

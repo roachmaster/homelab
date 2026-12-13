@@ -231,3 +231,94 @@ fn tracked_repo_mermaid_svgs_all_pass_rust_validator() {
         "expected at least 48 tracked SVGs, found {checked}"
     );
 }
+
+#[derive(Clone, Default)]
+struct FakeKubectlProc {
+    responses: Arc<Mutex<BTreeMap<String, DocProcResponse>>>,
+    calls: Arc<Mutex<Vec<DocProcRequest>>>,
+}
+
+impl FakeKubectlProc {
+    fn set(&self, resource: &str, exit_code: i32, stdout: &str) {
+        self.responses.lock().unwrap().insert(
+            resource.into(),
+            DocProcResponse {
+                exit_code,
+                stdout: stdout.into(),
+                stderr: String::new(),
+            },
+        );
+    }
+}
+
+impl IoClient for FakeKubectlProc {
+    type Request = DocProcRequest;
+    type Response = DocProcResponse;
+    type Error = DocError;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, Self::Error> {
+        let resource = request.args.get(4).cloned().unwrap_or_default();
+        self.calls.lock().unwrap().push(request);
+        self.responses
+            .lock()
+            .unwrap()
+            .get(&resource)
+            .cloned()
+            .ok_or_else(|| DocError::Process(format!("unexpected kubectl resource {resource}")))
+    }
+}
+
+#[test]
+fn k3s_capture_writes_report_over_io_clients_and_preserves_previous_snapshot_on_failure() {
+    let fs = MemDocFs::default();
+    let proc_client = FakeKubectlProc::default();
+    proc_client.set("namespaces", 0, "cicd\n");
+    proc_client.set("deployments.apps", 0, "cicd\tforge-ci-planner\t1\t1\n");
+    proc_client.set("statefulsets.apps", 0, "cicd\tforge-jetstream\t1\t1\n");
+    proc_client.set("persistentvolumeclaims", 0, "cicd\tjs-data\tBound\n");
+    proc_client.set("cronjobs.batch", 0, "cicd\treap-targets\n");
+    proc_client.set(
+        "pods",
+        0,
+        "cicd\tforge-ci-planner-abc\tRunning\tTrue\tReplicaSet:forge-ci-planner-1\n",
+    );
+
+    let cfg = DocToolsConfig {
+        repo_root: PathBuf::from("/repo"),
+        mermaid_renderer: "mmdr".into(),
+    };
+    let frozen = Registry::new()
+        .register(register_doc_tools_with(cfg, fs.clone(), proc_client.clone()).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let ((), factories) = frozen.into_factories();
+    let svc = factories.service.create().unwrap();
+
+    let kubeconfig = Path::new("/home/op/.kube/mission-control.yaml");
+    let report_path = Path::new("/repo/docs/diagrams/mission-control-k3s/report.json");
+    let svg_path = Path::new("/repo/docs/diagrams/mission-control-k3s/workloads.svg");
+
+    // Same-path guard rejects overwriting kubeconfig.
+    assert!(matches!(
+        svc.capture_k3s_report_at(kubeconfig, kubeconfig, "2026-12-13T13:22:40Z"),
+        Err(DocError::Config(_))
+    ));
+    assert!(proc_client.calls.lock().unwrap().is_empty());
+
+    // Capture succeeds and output renders cleanly through render_k3s_diagram.
+    svc.capture_k3s_report_at(kubeconfig, report_path, "2026-12-13T13:22:40Z")
+        .unwrap();
+    let first_snapshot = fs.get(report_path).expect("report written");
+    svc.render_k3s_diagram(report_path, svg_path).unwrap();
+    let svg = String::from_utf8(fs.get(svg_path).expect("svg written")).unwrap();
+    assert!(svg.contains("forge-ci-planner"));
+
+    // A subsequent failing kubectl call must leave the previous snapshot untouched.
+    proc_client.set("pods", 1, "");
+    let err = svc
+        .capture_k3s_report_at(kubeconfig, report_path, "2026-12-13T14:00:00Z")
+        .unwrap_err();
+    assert!(matches!(err, DocError::Process(_)));
+    assert_eq!(fs.get(report_path).unwrap(), first_snapshot);
+}

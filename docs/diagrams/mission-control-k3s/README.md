@@ -95,11 +95,12 @@ The same report and template produce byte-identical SVG.
 
 ## Refresh from the Mac
 
-Use Python 3, `kubectl` and the local Mission Control kubeconfig. Capture a new
-report first, then run the render commands above.
+Use `kubectl` and the local Mission Control kubeconfig. Capture a new report
+first through `forge-doc-tools`, then run the render commands above.
 
 ```sh
-python3 src/rust/authoring/forge-doc-tools/resources/k3s/capture.py \
+cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
+  -p forge-doc-tools -- k3s-capture \
   --kubeconfig "$HOME/.kube/mission-control.yaml" \
   --output docs/diagrams/mission-control-k3s/report.json
 ```
