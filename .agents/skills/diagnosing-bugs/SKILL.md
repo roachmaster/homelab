@@ -63,4 +63,10 @@ fix or recommendation; checks/results; remaining uncertainty**. Distinguish fake
 coverage from real adapter behavior. Commit/push/install authority comes from the
 current task or standing instructions, never from this skill.
 
+## FEBOK defect RCA and escape ratchet
+
+- **Answer the five `DefectRca` questions**: For every confirmed defect or stage escape, record (1) **what failed** (`what_failed`, affected `candidate_tree_sha`, `work_item_id`/`defect_id`, and Stage-4 `transition_block_decision_id` when present), (2) **where it was introduced and how it was discovered** (`introduced_in`, `discovery_source`), (3) **caught vs. expected catch stage** (`caught_at_stage` vs. `expected_catch_stage`), (4) **escape root cause and codes** (`escape_root_cause` plus distinct codes from the closed 23-code `forge_kernel.defect_taxonomy`: `REQ-01..05`, `CMP-01..03`, `PLN-01..02`, `IMP-01..03`, `TST-01..04`, `INT-01`, `CFG-01`, `ENV-01`, `GOV-01..03`), and (5) **the stage ratchet test** (`stage_ratchet_test`) placed at or before `expected_catch_stage`.
+- **Trace to the originating SDLC stage without excusing defects**: Correct the originating requirement, comprehension manifest, design, implementation, test, or configuration artifact; never rewrite an approved `RequirementContract` to mask a bug.
+- **Close the loop into corrective intake and sagas**: For Stage-4 QA failures, persist the validated `DefectRca` and enqueue `QaRepairIntake` so the repair enters `queued` and earns its own `merged`, `main_embedded_passed`, and `rc_passed` facts. Replicate lived multi-step failures with [Replicate Incidents as Sagas](../replicate-incidents-as-sagas/SKILL.md) and feed escape trends into [Analyze Forge Flow and Escapes](../analyze-forge-flow-and-escapes/SKILL.md).
+
 Adapted under MIT; [pinned source, reconstruction and changes](references/provenance.md).

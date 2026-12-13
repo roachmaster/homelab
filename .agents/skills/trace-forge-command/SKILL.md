@@ -43,7 +43,7 @@ For HTTP entry architecture or a proposed method/destination, use
 [Design Forge Front Door](../design-forge-front-door/SKILL.md). It owns the
 single-gateway review workflow and current-versus-future method distinction;
 this skill owns the detailed request/effect trace. Verify actual projection in the
-[HTTP adapter contract](../../../src/rust/forge-remote-https/README.md#http-header-projection).
+[HTTP adapter contract](../../../src/rust/ide/forge-remote-https/README.md#http-header-projection).
 
 For [remote IDE inspection](../../../src/rust/authoring/forge-agent/README.md), trace named-node
 config → local admitted `RemoteInspectTask` binding → prepared alias call → HTTPS
@@ -59,3 +59,9 @@ For browser inputs, read [Design Forge UI](../design-forge-ui/SKILL.md): generat
 main-thread glue forwards typed application events to worker/WASM; only its
 approved effects use worker network I/O and the admitted host/agent gateway.
 Keep display/lifecycle state distinct from authoritative domain/request state.
+
+## FEBOK and SDLC trace hooks
+
+- **Entrypoint reachability**: Bind every traced command to a real production entrypoint listed in the slice's `RequirementContract` (`production_entrypoints`) and pre-edit `comprehension_manifest` (`production_entrypoints_wired`), verified by `forge-repo validate-comprehension` and `forge-repo check-reachability`. See [Prove Requirement Comprehension](../prove-requirement-comprehension/SKILL.md).
+- **State vs. fact vs. block separation (GOV-03)**: When tracing SDLC queue or promotion commands, keep the locked 7-state `WorkState` (`queued`, `in_progress`, `stage1_verify`, `stage2_main`, `stage3_rc`, `stage4_qa`, `done`), the five append-only `stage_facts` (`merged`, `main_embedded_passed`, `rc_passed`, `deployed`, `qa_passed`), and persisted `TransitionBlockDecision` rows (`unmet_dependency`, `stage_failure`, `authorization_gate`) distinct across every hop. Never trace or invent an `authorization_wait` work state.
+- **Read-only telemetry commands**: For `forge.dora_metrics` and `forge.toc_telemetry` (via MCP or `forge-mcp-host`), trace validated query parsing (owner, project, boundary) → read-only transaction with `forge.kernel_owner` / `forge.kernel_boundary` RLS binding → `0090` `security_invoker` views → rollback before returning typed DTOs. Reject malformed arguments before any database session is opened. See [Analyze Forge Flow and Escapes](../analyze-forge-flow-and-escapes/SKILL.md).
