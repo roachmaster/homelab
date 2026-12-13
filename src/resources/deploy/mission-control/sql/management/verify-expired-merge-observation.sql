@@ -10,6 +10,10 @@ BEGIN
         ('forge_coding_reconciler_api.external_observation_checkpoint(uuid,integer,uuid,jsonb)','7bee32bd98cfff7a8b73910c137d3da236f972a11fecd88d7dbdda4f258f923e',true)
         ,('forge_coding_reconciler_api.agent_branch_reconcilable_reservations(integer)','c387981bbc1e7b1d9283896b48420194c959a1c23063c37eb27b8d54b6618ba1',true)
     ) AS expected(signature,digest,definer) LOOP
+        IF p.signature='forge_coding_reconciler_api.external_observation_checkpoint(uuid,integer,uuid,jsonb)'
+           AND EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=95) THEN
+            CONTINUE;
+        END IF;
         SELECT * INTO STRICT f FROM pg_proc WHERE oid=p.signature::regprocedure;
         IF f.proowner<>'forge_agent_owner'::regrole OR f.prosecdef<>p.definer
            OR f.proconfig IS DISTINCT FROM ARRAY['search_path=pg_catalog, pg_temp']
@@ -28,3 +32,4 @@ BEGIN
     END IF;
 END;
 $verify$;
+\ir verify-external-observation-checkpoint-disambiguation.sql
