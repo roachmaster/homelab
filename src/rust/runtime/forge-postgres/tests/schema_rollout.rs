@@ -2567,8 +2567,8 @@ fn migration_0094_claim_binding_survives_stage_advance_and_joins_workspace_order
         .unwrap();
         tx.execute(
             "INSERT INTO forge_kernel.capability_grants \
-             (owner_id, project_alias, principal_id, capability, visibility_boundary) \
-             VALUES ('owner-a', 'homelab', 'forge_coding_worker:agy', 'coding.task.execute', 'internal')",
+             (grant_id, owner_id, project_alias, principal_id, capability, visibility_boundary) \
+             VALUES ('00000000-0000-0000-0000-000000000941', 'owner-a', 'homelab', 'forge_coding_worker:agy', 'coding.task.execute', 'internal')",
             &[],
         )
         .await
