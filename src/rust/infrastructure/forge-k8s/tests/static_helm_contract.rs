@@ -316,7 +316,7 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         } else {
             &[]
         };
-        assert_eq!(docs.len(), 4 + distribution_claims.len(), "{release}");
+        assert_eq!(docs.len(), 5 + distribution_claims.len(), "{release}");
         let doc = |kind: &str| docs.iter().find(|doc| doc["kind"] == kind).unwrap();
         let pvc = |name: &str| {
             docs.iter()
@@ -331,6 +331,25 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             "keep"
         );
         assert_eq!(claim["spec"]["resources"]["requests"]["storage"], "64Gi");
+        let control_git_claim = pvc(&format!("{release}-control-git"));
+        assert_eq!(
+            control_git_claim["metadata"]["annotations"]["helm.sh/resource-policy"],
+            "keep"
+        );
+        assert_eq!(
+            control_git_claim["spec"]["accessModes"],
+            serde_yaml_ng::Value::Sequence(vec![serde_yaml_ng::Value::String(
+                "ReadWriteOnce".into()
+            )])
+        );
+        assert_eq!(
+            control_git_claim["spec"]["storageClassName"],
+            "forge-workspace-local"
+        );
+        assert_eq!(
+            control_git_claim["spec"]["resources"]["requests"]["storage"],
+            "2Gi"
+        );
         for &(name, stage) in distribution_claims {
             let claim = pvc(name);
             assert_eq!(
@@ -406,12 +425,31 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         assert!(volumes.iter().any(|v| v["name"] == "distribution"
             && v["persistentVolumeClaim"]["claimName"] == "forge-main-binaries"
             && v["persistentVolumeClaim"]["readOnly"].as_bool() == Some(true)));
+        assert!(volumes.iter().any(|v| v["name"] == "control-git"
+            && v.get("emptyDir").is_none()
+            && v["persistentVolumeClaim"]["claimName"] == format!("{release}-control-git")
+            && v["persistentVolumeClaim"]["readOnly"].as_bool() != Some(true)));
         assert!(run["volumeMounts"]
             .as_sequence()
             .unwrap()
             .iter()
             .all(|v| v["name"] != "distribution"
+                && v["name"] != "control-git"
                 && (v["name"] == "tmp" || v["readOnly"].as_bool() == Some(true))));
+        assert!(run["volumeMounts"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "workspace"
+                && v["mountPath"] == "/workspace"
+                && v["readOnly"].as_bool() == Some(true)));
+        for init_container in [&init[0], &init[1]] {
+            assert!(init_container["volumeMounts"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .all(|mount| mount["name"] != "control-git"));
+        }
         let policy = &doc("NetworkPolicy")["spec"];
         assert!(policy["ingress"].as_sequence().unwrap().is_empty());
         assert!(policy["egress"].as_sequence().unwrap().is_empty());
@@ -471,12 +509,31 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
         let mounts = control["volumeMounts"].as_sequence().unwrap();
         assert!(mounts.iter().any(|v| v["name"] == "workspace"
             && v["mountPath"] == "/workspace"
-            && v["readOnly"] == true));
+            && v["readOnly"] == true
+            && v.get("subPath").is_none()
+            && v.get("subPathExpr").is_none()));
+        assert!(mounts.iter().any(|v| v["name"] == "control-git"
+            && v["mountPath"] == "/var/lib/forge-control-git"
+            && v["readOnly"].as_bool() != Some(true)
+            && v.get("subPath").is_none()
+            && v.get("subPathExpr").is_none()));
+        assert!(control["env"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "FORGE_CONTROL_GIT_DIR"
+                && e["value"] == "/var/lib/forge-control-git"));
         assert!(mounts.iter().any(|v| v["name"] == "github-token"
             && v["mountPath"] == "/run/forge-github"
             && v["readOnly"] == true));
-        let github_token = &volumes.iter().find(|v| v["name"] == "github-token").unwrap()["secret"];
-        assert_eq!(github_token["secretName"], format!("forge-{agent}-github-token"));
+        let github_token = &volumes
+            .iter()
+            .find(|v| v["name"] == "github-token")
+            .unwrap()["secret"];
+        assert_eq!(
+            github_token["secretName"],
+            format!("forge-{agent}-github-token")
+        );
         assert_eq!(github_token["defaultMode"].as_i64(), Some(0o440));
         assert_eq!(github_token["items"].as_sequence().unwrap().len(), 1);
         assert_eq!(github_token["items"][0]["key"], "token");
@@ -487,8 +544,11 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
                 assert!(volume.get("secret").is_none() && volume.get("projected").is_none());
             }
             assert!(container.get("envFrom").is_none());
-            assert!(container["env"].as_sequence().unwrap().iter().all(|var|
-                var["valueFrom"].get("secretKeyRef").is_none()));
+            assert!(container["env"]
+                .as_sequence()
+                .unwrap()
+                .iter()
+                .all(|var| var["valueFrom"].get("secretKeyRef").is_none()));
         }
         assert!(mounts
             .iter()

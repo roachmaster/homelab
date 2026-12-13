@@ -6,10 +6,11 @@ use forge_postgres::pg_fixture::{pg16_available, sql_dir, DisposablePostgresClus
 use forge_postgres::{PgConfig, PgWorkQueueStore};
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_queue::{
-    empty_metadata, AdvanceStageInput, BacklogEnqueueInput, BlockKind, ClaimWorkInput, IntakeKind,
-    OpenBlockDecisionInput, PacketSettleIntakeInput, PacketSliceSpec, RecordStageFactInput,
-    ResolveBlockDecisionInput, StageFact, TerminalOutcome, TerminalSettleInput, WorkItemKind,
-    WorkQueueError, WorkQueueRequest, WorkQueueResponse, WorkState,
+    empty_metadata, AdvanceStageInput, BacklogEnqueueInput, BlockKind, ClaimWorkInput,
+    ClaimWorkspaceOrderBindingInput, IntakeKind, OpenBlockDecisionInput, PacketSettleIntakeInput,
+    PacketSliceSpec, RecordStageFactInput, ResolveBlockDecisionInput, StageFact, TerminalOutcome,
+    TerminalSettleInput, WorkItemKind, WorkQueueError, WorkQueueRequest, WorkQueueResponse,
+    WorkState,
 };
 use std::collections::BTreeSet;
 use std::sync::Barrier;
@@ -124,7 +125,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=89 AND name='workspace_publish_candidate_binding'), \
                     bool_or(version=90 AND name='sdlc_febok_kernel'), \
                     bool_or(version=91 AND name='work_queue_claiming'), \
-                    bool_or(version=92 AND name='stage1_evidence_authority') \
+                    bool_or(version=92 AND name='stage1_evidence_authority'), \
+                    bool_or(version=94 AND name='claim_workspace_order_binding') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -132,7 +134,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .unwrap();
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert!(row.get::<_, i32>(3) >= 92);
+        assert!(row.get::<_, i32>(3) >= 94);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -173,6 +175,10 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             row.get::<_, bool>(13),
             "migration 0092 (stage1_evidence_authority) must be recorded"
         );
+        assert!(
+            row.get::<_, bool>(14),
+            "migration 0094 (claim_workspace_order_binding) must be recorded"
+        );
         let policies = peer
             .query(
                 "SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity, \
@@ -193,7 +199,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                      'forge_kernel.project_claim_sequences'::regclass, \
                      'forge_kernel.principal_session_bindings'::regclass, \
                      'forge_kernel.stage1_evidence_tx_proofs'::regclass, \
-                     'forge_kernel.stage1_evidence_attestations'::regclass \
+                     'forge_kernel.stage1_evidence_attestations'::regclass, \
+                     'forge_kernel.work_claim_workspace_bindings'::regclass \
                  ) \
                  ORDER BY c.relname",
                 &[],
@@ -211,6 +218,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                         | "principal_session_bindings"
                         | "stage1_evidence_tx_proofs"
                         | "stage1_evidence_attestations"
+                        | "work_claim_workspace_bindings"
                 ) {
                     assert!(
                         policy.get::<_, bool>(2),
@@ -237,6 +245,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                 "stage1_evidence_tx_proofs",
                 "stage_facts",
                 "transition_block_decisions",
+                "work_claim_workspace_bindings",
                 "work_dependencies",
                 "work_items",
                 "workspace_publish_receipts",
@@ -1621,6 +1630,7 @@ fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
             lease_token: uuid::Uuid::new_v4(),
             lease_ttl_secs: 300,
             now_unix_ms: now_ms + 30,
+            workspace_binding: None,
         }))
         .unwrap();
     assert_eq!(gpu_claim, WorkQueueResponse::Claimed(None));
@@ -1657,6 +1667,7 @@ fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
                     lease_token: uuid::Uuid::new_v4(),
                     lease_ttl_secs: 300,
                     now_unix_ms: now_ms + 40,
+                    workspace_binding: None,
                 }))
                 .unwrap()
         })
@@ -1680,6 +1691,7 @@ fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
             lease_token: uuid::Uuid::new_v4(),
             lease_ttl_secs: 300,
             now_unix_ms: now_ms + 50,
+            workspace_binding: None,
         }))
         .unwrap()
     else {
@@ -1821,6 +1833,7 @@ fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
             lease_token: uuid::Uuid::new_v4(),
             lease_ttl_secs: 300,
             now_unix_ms: now_ms + 130,
+            workspace_binding: None,
         }))
         .unwrap()
     else {
@@ -1897,6 +1910,7 @@ fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
             lease_token: uuid::Uuid::new_v4(),
             lease_ttl_secs: 300,
             now_unix_ms: now_ms + 150,
+            workspace_binding: None,
         }))
         .unwrap()
     else {
@@ -2324,4 +2338,533 @@ fn migration_0092_offline_rollout_contract_and_fail_first_mutations() {
     )
     .unwrap_err()
     .contains("sub_events_stage1_evidence_authority"));
+}
+
+/// Offline M0094 SQL rollout contract & fail-first verifier.
+fn verify_m0094_sql_contract(
+    m0094_sql: &str,
+    apply_sql: &str,
+    grant_runner_sql: &str,
+    verify_sql: &str,
+    verify_m0094_sql: &str,
+) -> Result<(), String> {
+    let compact: String = m0094_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let pos_92 = apply_sql
+        .find("\\ir migrations/0092_stage1_evidence_authority.sql")
+        .ok_or("missing 0092 in apply.sql")?;
+    let pos_94 = apply_sql
+        .find("\\ir migrations/0094_claim_workspace_order_binding.sql")
+        .ok_or("missing 0094 in apply.sql")?;
+    if pos_94 <= pos_92 {
+        return Err("0094 must appear after 0092 in apply.sql".into());
+    }
+    if !apply_sql.contains("VALUES(94,'claim_workspace_order_binding')") {
+        return Err("apply.sql must record version 94 claim_workspace_order_binding".into());
+    }
+    if !grant_runner_sql.contains("version=94 AND name='claim_workspace_order_binding'") {
+        return Err("grant-runner.sql must guard M0094 grants on version=94".into());
+    }
+    if !verify_sql.contains("\\ir verify-claim-workspace-order-binding.sql") {
+        return Err("verify.sql must include verify-claim-workspace-order-binding.sql".into());
+    }
+    if !verify_m0094_sql.contains("version = 94 AND name = 'claim_workspace_order_binding'")
+        || !verify_m0094_sql.contains("c.relrowsecurity")
+        || !verify_m0094_sql.contains("c.relforcerowsecurity")
+    {
+        return Err(
+            "verify-claim-workspace-order-binding.sql must enforce M0094 version and FORCE RLS"
+                .into(),
+        );
+    }
+
+    if !compact.contains("SET LOCAL ROLE forge_agent_owner;") {
+        return Err("0094 must execute under SET LOCAL ROLE forge_agent_owner".into());
+    }
+    for required in [
+        "CREATE TABLE forge_kernel.work_claim_workspace_bindings (",
+        "ALTER TABLE forge_kernel.work_claim_workspace_bindings OWNER TO forge_agent_owner;",
+        "CONSTRAINT work_claim_workspace_bindings_work_item_fkey FOREIGN KEY (work_item_id, owner_id, project_alias) REFERENCES forge_kernel.work_items (work_item_id, owner_id, project_alias)",
+        "CONSTRAINT work_claim_workspace_bindings_order_lease_uidx UNIQUE (workspace_order_lease)",
+        "CONSTRAINT work_claim_workspace_bindings_writer_job_uid_uidx UNIQUE (writer_job_uid)",
+        "CREATE TRIGGER work_claim_workspace_bindings_immutable_guard BEFORE UPDATE OR DELETE OR TRUNCATE ON forge_kernel.work_claim_workspace_bindings",
+        "ALTER TABLE forge_kernel.work_claim_workspace_bindings ENABLE ROW LEVEL SECURITY;",
+        "ALTER TABLE forge_kernel.work_claim_workspace_bindings FORCE ROW LEVEL SECURITY;",
+        "CREATE POLICY work_claim_workspace_bindings_boundary_isolation ON forge_kernel.work_claim_workspace_bindings",
+        "REVOKE ALL ON TABLE forge_kernel.work_claim_workspace_bindings FROM PUBLIC;",
+        "REVOKE ALL ON FUNCTION forge_kernel._reject_work_claim_workspace_bindings_mutation() FROM PUBLIC;",
+        "ARRAY['muse_events', 'homelab_mcp']",
+        "GRANT SELECT, INSERT ON TABLE forge_kernel.work_claim_workspace_bindings TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy;",
+        "GRANT SELECT ON TABLE forge_kernel.work_claim_workspace_bindings TO forge_event_relay;",
+    ] {
+        if !compact.contains(required) {
+            return Err(format!("M0094 missing required DDL clause: {required}"));
+        }
+    }
+    if compact.contains(
+        "GRANT SELECT, INSERT, UPDATE ON TABLE forge_kernel.work_claim_workspace_bindings",
+    ) {
+        return Err(
+            "M0094 must not grant UPDATE on immutable work_claim_workspace_bindings".into(),
+        );
+    }
+    if m0094_sql.contains("{1,512}") {
+        return Err("0094 must not use regex quantifier {1,512} (> PG RE_DUP_MAX 255)".into());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn migration_0094_offline_rollout_contract_and_fail_first_mutations() {
+    let dir = sql_dir();
+    let m0094 =
+        std::fs::read_to_string(dir.join("migrations/0094_claim_workspace_order_binding.sql"))
+            .unwrap();
+    let apply = std::fs::read_to_string(dir.join("apply.sql")).unwrap();
+    let grant_runner = std::fs::read_to_string(dir.join("management/grant-runner.sql")).unwrap();
+    let verify = std::fs::read_to_string(dir.join("management/verify.sql")).unwrap();
+    let verify_m0094 =
+        std::fs::read_to_string(dir.join("management/verify-claim-workspace-order-binding.sql"))
+            .unwrap();
+
+    verify_m0094_sql_contract(&m0094, &apply, &grant_runner, &verify, &verify_m0094)
+        .expect("checked-in M0094 must satisfy full rollout contract");
+
+    let no_force = m0094.replace(
+        "ALTER TABLE forge_kernel.work_claim_workspace_bindings FORCE ROW LEVEL SECURITY;",
+        "",
+    );
+    assert!(
+        verify_m0094_sql_contract(&no_force, &apply, &grant_runner, &verify, &verify_m0094)
+            .unwrap_err()
+            .contains("FORCE ROW LEVEL SECURITY")
+    );
+
+    let no_immut = m0094.replace(
+        "CREATE TRIGGER work_claim_workspace_bindings_immutable_guard",
+        "-- dropped",
+    );
+    assert!(
+        verify_m0094_sql_contract(&no_immut, &apply, &grant_runner, &verify, &verify_m0094)
+            .unwrap_err()
+            .contains("work_claim_workspace_bindings_immutable_guard")
+    );
+
+    let no_public_revoke = m0094.replace(
+        "REVOKE ALL ON TABLE forge_kernel.work_claim_workspace_bindings FROM PUBLIC;",
+        "",
+    );
+    assert!(verify_m0094_sql_contract(
+        &no_public_revoke,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0094
+    )
+    .unwrap_err()
+    .contains("REVOKE ALL"));
+}
+
+#[test]
+fn migration_0094_claim_binding_survives_stage_advance_and_joins_workspace_order_and_job_uid() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start_provisioned().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut peer = rt.block_on(cluster.connect("postgres")).unwrap();
+    let sql_dir = sql_dir();
+
+    // 1. Seed a disposable PG16 cluster strictly through 0092 (pre-0094) with optional reader roles.
+    let apply_raw = std::fs::read_to_string(sql_dir.join("apply.sql")).unwrap();
+    let m94_marker =
+        "SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=94)";
+    let pre_m94_prefix = apply_raw
+        .split_once(m94_marker)
+        .expect("migration 94 marker in apply.sql")
+        .0;
+    let abs_mig = format!("\\i {}/migrations/", sql_dir.display());
+    let apply_pre_m94 = format!(
+        "{}\nCOMMIT;\n",
+        pre_m94_prefix.replace("\\ir migrations/", &abs_mig)
+    );
+    let apply_pre_m94_path = cluster.root.join("apply-up-to-m92.sql");
+    std::fs::write(&apply_pre_m94_path, apply_pre_m94).unwrap();
+
+    rt.block_on(async {
+        peer.batch_execute(
+            "CREATE ROLE muse_events LOGIN NOINHERIT; \
+             CREATE ROLE homelab_mcp LOGIN NOINHERIT;",
+        )
+        .await
+        .unwrap();
+    });
+
+    run_cluster_psql(
+        &cluster,
+        "postgres",
+        &[
+            "-d".to_string(),
+            "forge_agent".to_string(),
+            "-c".to_string(),
+            "SET ROLE forge_agent_owner".to_string(),
+            "-f".to_string(),
+            apply_pre_m94_path.to_string_lossy().into_owned(),
+            "-f".to_string(),
+            sql_dir
+                .join("management/grant-runner.sql")
+                .to_string_lossy()
+                .into_owned(),
+            "-f".to_string(),
+            sql_dir
+                .join("management/grant-muse-read-access.sql")
+                .to_string_lossy()
+                .into_owned(),
+        ],
+    );
+
+    let pre_missing: bool = rt.block_on(async {
+        peer.query_one(
+            "SELECT to_regclass('forge_kernel.work_claim_workspace_bindings') IS NULL",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0)
+    });
+    assert!(pre_missing);
+
+    // 2. Apply 0094 + verify.sql twice idempotently.
+    cluster.preflight_migrations().unwrap();
+    cluster.apply_and_verify().unwrap();
+    cluster.apply_and_verify().unwrap();
+
+    // 3. Enroll worker principal + capability grant and seed a real workspace_job_orders row
+    //    with a bound writer Job UID and Pod UID.
+    let workspace_order_lease = uuid::Uuid::new_v4();
+    let writer_job_uid = uuid::Uuid::new_v4();
+    let writer_pod_uid = uuid::Uuid::new_v4();
+    let claim_lease_token = uuid::Uuid::new_v4();
+
+    rt.block_on(async {
+        let tx = peer.transaction().await.unwrap();
+        tx.batch_execute(
+            "SELECT set_config('forge.kernel_owner', 'owner-a', true), \
+                    set_config('forge.kernel_boundary', 'internal', true);",
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO forge_kernel.principals (principal_id, owner_id, principal_kind, visibility_boundary) \
+             VALUES ('forge_coding_worker:agy', 'owner-a', 'worker', 'internal')",
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO forge_kernel.capability_grants \
+             (owner_id, project_alias, principal_id, capability, visibility_boundary) \
+             VALUES ('owner-a', 'homelab', 'forge_coding_worker:agy', 'coding.task.execute', 'internal')",
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO forge_agent.workspace_sync \
+             (owner_id, project_alias, agent, namespace, claim, state) \
+             VALUES ('owner-a', 'homelab', 'agy', 'cicd', 'forge-agy-proxy-smoke-workspace', '{}'::jsonb)",
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO forge_agent.workspace_job_orders \
+             (lease, owner_id, project_alias, agent, intent, job_uid, pod_uid) \
+             VALUES ($1, 'owner-a', 'homelab', 'agy', '{\"kind\":\"Sync\"}'::jsonb, $2, $3)",
+            &[&workspace_order_lease, &writer_job_uid, &writer_pod_uid],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    });
+
+    // 4. Enqueue and claim as forge_coding_worker with the workspace binding riding the claim tx.
+    let worker_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("owner-a")
+    };
+    let store = PgWorkQueueStore::new(worker_cfg.clone(), VisibilityBoundary::Internal);
+    let now_ms = 1_797_100_000_000i64;
+
+    let WorkQueueResponse::Enqueued(enq) = store
+        .execute(WorkQueueRequest::EnqueueBacklog(BacklogEnqueueInput {
+            work_item_id: None,
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            correlation_id: None,
+            parent_work_item_id: None,
+            work_key: Some("Q13C-BIND-1".into()),
+            work_kind: WorkItemKind::Feature,
+            title: "Bound work item".into(),
+            base_rank: 10,
+            required_capability: "coding.task.execute".into(),
+            touched_files: vec!["src/rust/runtime/forge-work/src/work_queue/types.rs".into()],
+            explicit_dependencies: vec![],
+            policy_digest: None,
+            idempotency_key: Some("q13c-bind-1".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Enqueued");
+    };
+
+    let WorkQueueResponse::Claimed(Some(claimed)) = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:agy".into(),
+            lease_token: claim_lease_token,
+            lease_ttl_secs: 600,
+            now_unix_ms: now_ms + 1_000,
+            workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease,
+                writer_job_uid,
+            }),
+        }))
+        .unwrap()
+    else {
+        panic!("expected Claimed(Some)");
+    };
+    assert_eq!(claimed.item.work_item_id, enq.item.work_item_id);
+    assert_eq!(claimed.item.lease_token, Some(claim_lease_token));
+    let binding = claimed
+        .workspace_binding
+        .expect("claim transaction must persist and return workspace binding");
+    assert_eq!(binding.claim_id, claim_lease_token);
+    assert_eq!(binding.workspace_order_lease, workspace_order_lease);
+    assert_eq!(binding.writer_job_uid, writer_job_uid);
+
+    // 5. Stage advance clears lease_token and lease_expires_at on work_items.
+    let tree = "d".repeat(40);
+    let WorkQueueResponse::Advanced(stage1_item) = store
+        .execute(WorkQueueRequest::AdvanceStage(AdvanceStageInput {
+            work_item_id: claimed.item.work_item_id,
+            expected_version: claimed.item.version,
+            target_state: WorkState::Stage1Verify,
+            candidate_tree_sha: Some(tree),
+            candidate_commit_oid: None,
+            now_unix_ms: now_ms + 5_000,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Advanced");
+    };
+    assert_eq!(stage1_item.work_state, WorkState::Stage1Verify);
+    assert_eq!(
+        stage1_item.lease_token, None,
+        "stage advance must clear lease_token"
+    );
+    assert_eq!(
+        stage1_item.lease_expires_at_ms, None,
+        "stage advance must clear lease_expires_at"
+    );
+
+    // 6. After lease release, the binding row still resolves through PgWorkQueueStore AND
+    //    joins claim -> work_items -> workspace_job_orders -> writer Job UID in live SQL!
+    assert_eq!(
+        store
+            .execute(WorkQueueRequest::GetClaimWorkspaceBinding {
+                claim_id: claim_lease_token
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBinding(Some(binding.clone()))
+    );
+    assert_eq!(
+        store
+            .execute(WorkQueueRequest::FindClaimBindingByWorkspaceOrder {
+                workspace_order_lease
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBinding(Some(binding.clone()))
+    );
+    assert_eq!(
+        store
+            .execute(WorkQueueRequest::FindClaimBindingByWriterJobUid { writer_job_uid })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBinding(Some(binding.clone()))
+    );
+    assert_eq!(
+        store
+            .execute(WorkQueueRequest::ListClaimWorkspaceBindings {
+                work_item_id: enq.item.work_item_id
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBindings(vec![binding])
+    );
+
+    rt.block_on(async {
+        let tx = peer.transaction().await.unwrap();
+        tx.batch_execute(
+            "SELECT set_config('forge.kernel_owner', 'owner-a', true), \
+                    set_config('forge.kernel_boundary', 'internal', true);",
+        )
+        .await
+        .unwrap();
+        let joined = tx
+            .query_one(
+                "SELECT wi.work_item_id, wi.work_state, wi.lease_token, \
+                        b.claim_id, b.workspace_order_lease, b.writer_job_uid, \
+                        o.lease, o.job_uid \
+                   FROM forge_kernel.work_claim_workspace_bindings b \
+                   JOIN forge_kernel.work_items wi \
+                     ON wi.work_item_id = b.work_item_id \
+                    AND wi.owner_id = b.owner_id \
+                    AND wi.project_alias = b.project_alias \
+                   JOIN forge_agent.workspace_job_orders o \
+                     ON o.lease = b.workspace_order_lease \
+                    AND o.job_uid = b.writer_job_uid \
+                  WHERE b.claim_id = $1",
+                &[&claim_lease_token],
+            )
+            .await
+            .unwrap();
+        assert_eq!(joined.get::<_, uuid::Uuid>(0), enq.item.work_item_id);
+        assert_eq!(joined.get::<_, String>(1), "stage1_verify");
+        assert_eq!(joined.get::<_, Option<uuid::Uuid>>(2), None);
+        assert_eq!(joined.get::<_, uuid::Uuid>(3), claim_lease_token);
+        assert_eq!(joined.get::<_, uuid::Uuid>(4), workspace_order_lease);
+        assert_eq!(joined.get::<_, uuid::Uuid>(5), writer_job_uid);
+        assert_eq!(joined.get::<_, uuid::Uuid>(6), workspace_order_lease);
+        assert_eq!(joined.get::<_, uuid::Uuid>(7), writer_job_uid);
+        tx.rollback().await.unwrap();
+    });
+
+    // 7. Immutability guard: UPDATE and DELETE are forbidden even as table owner.
+    rt.block_on(async {
+        for stmt in [
+            "UPDATE forge_kernel.work_claim_workspace_bindings SET claimed_by = 'forge_coding_worker:agy'",
+            "DELETE FROM forge_kernel.work_claim_workspace_bindings",
+        ] {
+            let tx = peer.transaction().await.unwrap();
+            tx.batch_execute(
+                "SET LOCAL ROLE forge_agent_owner; \
+                 SELECT set_config('forge.kernel_owner', 'owner-a', true), \
+                        set_config('forge.kernel_boundary', 'internal', true);",
+            )
+            .await
+            .unwrap();
+            let err = tx.execute(stmt, &[]).await.unwrap_err();
+            assert_eq!(
+                err.code(),
+                Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE),
+                "immutable binding must reject `{stmt}` with 42501"
+            );
+            tx.rollback().await.unwrap();
+        }
+    });
+
+    // 8. Duplicate workspace_order_lease in a second claim fails with Conflict and rolls back atomically.
+    let WorkQueueResponse::Enqueued(enq2) = store
+        .execute(WorkQueueRequest::EnqueueBacklog(BacklogEnqueueInput {
+            work_item_id: None,
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            correlation_id: None,
+            parent_work_item_id: None,
+            work_key: Some("Q13C-BIND-2".into()),
+            work_kind: WorkItemKind::Feature,
+            title: "Second work item".into(),
+            base_rank: 20,
+            required_capability: "coding.task.execute".into(),
+            touched_files: vec![],
+            explicit_dependencies: vec![],
+            policy_digest: None,
+            idempotency_key: Some("q13c-bind-2".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms + 6_000,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Enqueued");
+    };
+    let seq_before = match store
+        .execute(WorkQueueRequest::CurrentClaimSeq {
+            project_alias: "homelab".into(),
+        })
+        .unwrap()
+    {
+        WorkQueueResponse::ClaimSeq(s) => s,
+        _ => panic!("expected ClaimSeq"),
+    };
+    let dup_err = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:agy".into(),
+            lease_token: uuid::Uuid::new_v4(),
+            lease_ttl_secs: 600,
+            now_unix_ms: now_ms + 7_000,
+            workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease,
+                writer_job_uid: uuid::Uuid::new_v4(),
+            }),
+        }))
+        .unwrap_err();
+    assert!(matches!(dup_err, WorkQueueError::Conflict(_)));
+
+    let WorkQueueResponse::WorkItem(Some(enq2_after)) = store
+        .execute(WorkQueueRequest::GetWorkItem {
+            work_item_id: enq2.item.work_item_id,
+        })
+        .unwrap()
+    else {
+        panic!("expected WorkItem");
+    };
+    assert_eq!(enq2_after.work_state, WorkState::Queued);
+    assert_eq!(
+        store
+            .execute(WorkQueueRequest::CurrentClaimSeq {
+                project_alias: "homelab".into(),
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimSeq(seq_before)
+    );
+
+    // 9. FORCE ROW LEVEL SECURITY hides rows without matching GUCs even from forge_agent_owner,
+    //    and external boundary cannot observe internal bindings.
+    let external_store = PgWorkQueueStore::new(worker_cfg, VisibilityBoundary::External);
+    assert_eq!(
+        external_store
+            .execute(WorkQueueRequest::GetClaimWorkspaceBinding {
+                claim_id: claim_lease_token
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBinding(None)
+    );
+    rt.block_on(async {
+        let tx = peer.transaction().await.unwrap();
+        tx.batch_execute("SET LOCAL ROLE forge_agent_owner;")
+            .await
+            .unwrap();
+        let count: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM forge_kernel.work_claim_workspace_bindings",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            count, 0,
+            "FORCE RLS must hide bindings from forge_agent_owner without GUCs"
+        );
+        tx.rollback().await.unwrap();
+    });
 }

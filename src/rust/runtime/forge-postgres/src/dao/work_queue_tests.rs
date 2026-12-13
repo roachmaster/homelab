@@ -13,10 +13,10 @@ use chrono::{DateTime, Utc};
 use forge_core::io_client::IoClient;
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_queue::{
-    empty_metadata, AdvanceStageInput, BacklogEnqueueInput, BlockKind, ClaimWorkInput, IntakeKind,
-    OpenBlockDecisionInput, PacketSettleIntakeInput, PacketSliceSpec, StageFact, TerminalOutcome,
-    TerminalSettleInput, WorkItemKind, WorkQueueError, WorkQueueRequest, WorkQueueResponse,
-    WorkState,
+    empty_metadata, AdvanceStageInput, BacklogEnqueueInput, BlockKind, ClaimWorkInput,
+    ClaimWorkspaceOrderBindingInput, IntakeKind, OpenBlockDecisionInput, PacketSettleIntakeInput,
+    PacketSliceSpec, StageFact, TerminalOutcome, TerminalSettleInput, WorkItemKind, WorkQueueError,
+    WorkQueueRequest, WorkQueueResponse, WorkState,
 };
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -205,6 +205,7 @@ fn pg_work_queue_claim_uses_pure_sql_aging_and_skip_locked_and_increments_claim_
             lease_token,
             lease_ttl_secs: 600,
             now_unix_ms: 1_797_000_000_000,
+            workspace_binding: None,
         }))
         .unwrap();
 
@@ -215,6 +216,7 @@ fn pg_work_queue_claim_uses_pure_sql_aging_and_skip_locked_and_increments_claim_
     assert_eq!(claimed.item.work_state, WorkState::InProgress);
     assert_eq!(claimed.dynamic_rank, 8);
     assert_eq!((claimed.claim_seq_before, claimed.claim_seq_after), (6, 7));
+    assert_eq!(claimed.workspace_binding, None);
 
     let sqls = scripted.recorded_sqls();
     assert!(sqls[0].contains("set_config('forge.kernel_owner'"));
@@ -549,6 +551,7 @@ fn pg_work_queue_claim_returns_none_without_incrementing_claim_seq_when_unmatche
             lease_token: Uuid::new_v4(),
             lease_ttl_secs: 300,
             now_unix_ms: 1_797_000_000_000,
+            workspace_binding: None,
         }))
         .unwrap();
     assert_eq!(resp, WorkQueueResponse::Claimed(None));
@@ -669,4 +672,243 @@ fn pg_work_queue_packet_settle_intake_stamps_claim_seq_and_derives_overlap_edges
     assert_eq!(items[1].item.enqueued_at_claim_seq, 9);
     assert_eq!(items[1].auto_dependency_ids, vec![slice_1_id]);
     assert_eq!(*scripted.commits.lock().unwrap(), vec![true]);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fixture_claim_binding_row(
+    claim_id: Uuid,
+    owner_id: &str,
+    project_alias: &str,
+    visibility_boundary: &str,
+    work_item_id: Uuid,
+    claimed_by: &str,
+    workspace_order_lease: Uuid,
+    writer_job_uid: Uuid,
+    claimed_at: DateTime<Utc>,
+) -> DatabaseRow {
+    DatabaseRow::fixture(vec![
+        FixtureColumn::new("claim_id", Type::UUID, &claim_id),
+        FixtureColumn::new("owner_id", Type::TEXT, &owner_id),
+        FixtureColumn::new("project_alias", Type::TEXT, &project_alias),
+        FixtureColumn::new("visibility_boundary", Type::TEXT, &visibility_boundary),
+        FixtureColumn::new("work_item_id", Type::UUID, &work_item_id),
+        FixtureColumn::new("claimed_by", Type::TEXT, &claimed_by),
+        FixtureColumn::new("workspace_order_lease", Type::UUID, &workspace_order_lease),
+        FixtureColumn::new("writer_job_uid", Type::UUID, &writer_job_uid),
+        FixtureColumn::new("claimed_at", Type::TIMESTAMPTZ, &claimed_at),
+    ])
+}
+
+#[test]
+fn pg_work_queue_claim_writes_workspace_binding_in_same_tx_and_supports_join_lookups() {
+    let scripted = Arc::new(ScriptedTx::new());
+    let store = PgWorkQueueStore::with_transactions(
+        "mission-control",
+        VisibilityBoundary::Internal,
+        scripted.clone(),
+    );
+    let item_id = Uuid::new_v4();
+    let lease_token = Uuid::new_v4();
+    let order_lease = Uuid::new_v4();
+    let job_uid = Uuid::new_v4();
+    let ts = DateTime::from_timestamp_millis(1_797_000_000_000).unwrap();
+
+    // 1. bind RLS
+    scripted.push(Ok(StatementResult::Affected(1)));
+    // 2. upsert project_claim_sequences
+    scripted.push(Ok(StatementResult::Affected(0)));
+    // 3. read claim_seq = 2
+    let seq_before: i64 = 2;
+    scripted.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("claim_seq", Type::INT8, &seq_before),
+    ])])));
+    // 4. CLAIM_NEXT_WORK_ITEM_SQL -> item_id
+    let version: i64 = 1;
+    let dyn_rank: i64 = 10;
+    scripted.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("work_item_id", Type::UUID, &item_id),
+        FixtureColumn::new("version", Type::INT8, &version),
+        FixtureColumn::new("dynamic_rank", Type::INT8, &dyn_rank),
+    ])])));
+    // 5. UPDATE work_items -> in_progress
+    scripted.push(Ok(StatementResult::Rows(vec![fixture_work_item_row(
+        item_id,
+        "in_progress",
+        None,
+        None,
+        10,
+        0,
+        Some("forge_coding_worker:agy"),
+        Some(lease_token),
+        vec![],
+        2,
+        ts,
+        None,
+    )])));
+    // 6. UPDATE project_claim_sequences -> 3
+    let seq_after: i64 = 3;
+    scripted.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("claim_seq", Type::INT8, &seq_after),
+    ])])));
+    // 7. INSERT INTO forge_kernel.work_claim_workspace_bindings inside SAME claim tx
+    let binding_row = fixture_claim_binding_row(
+        lease_token,
+        "mission-control",
+        "homelab",
+        "internal",
+        item_id,
+        "forge_coding_worker:agy",
+        order_lease,
+        job_uid,
+        ts,
+    );
+    scripted.push(Ok(StatementResult::Rows(vec![binding_row])));
+
+    let resp = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:agy".into(),
+            lease_token,
+            lease_ttl_secs: 600,
+            now_unix_ms: 1_797_000_000_000,
+            workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease: order_lease,
+                writer_job_uid: job_uid,
+            }),
+        }))
+        .unwrap();
+
+    let WorkQueueResponse::Claimed(Some(claimed)) = resp else {
+        panic!("expected Claimed(Some)");
+    };
+    let binding = claimed
+        .workspace_binding
+        .expect("claim must decode returned workspace binding");
+    assert_eq!(binding.claim_id, lease_token);
+    assert_eq!(binding.work_item_id, item_id);
+    assert_eq!(binding.workspace_order_lease, order_lease);
+    assert_eq!(binding.writer_job_uid, job_uid);
+    assert_eq!(*scripted.commits.lock().unwrap(), vec![true]);
+
+    let sqls = scripted.recorded_sqls();
+    assert_eq!(sqls.len(), 7);
+    assert!(sqls[6].contains("INSERT INTO forge_kernel.work_claim_workspace_bindings"));
+
+    // Verify lookup by claim_id, workspace_order_lease, and writer_job_uid.
+    for req in [
+        WorkQueueRequest::GetClaimWorkspaceBinding {
+            claim_id: lease_token,
+        },
+        WorkQueueRequest::FindClaimBindingByWorkspaceOrder {
+            workspace_order_lease: order_lease,
+        },
+        WorkQueueRequest::FindClaimBindingByWriterJobUid {
+            writer_job_uid: job_uid,
+        },
+    ] {
+        scripted.push(Ok(StatementResult::Affected(1)));
+        scripted.push(Ok(StatementResult::Rows(vec![fixture_claim_binding_row(
+            lease_token,
+            "mission-control",
+            "homelab",
+            "internal",
+            item_id,
+            "forge_coding_worker:agy",
+            order_lease,
+            job_uid,
+            ts,
+        )])));
+        assert_eq!(
+            store.execute(req).unwrap(),
+            WorkQueueResponse::ClaimWorkspaceBinding(Some(binding.clone()))
+        );
+    }
+
+    scripted.push(Ok(StatementResult::Affected(1)));
+    scripted.push(Ok(StatementResult::Rows(vec![fixture_claim_binding_row(
+        lease_token,
+        "mission-control",
+        "homelab",
+        "internal",
+        item_id,
+        "forge_coding_worker:agy",
+        order_lease,
+        job_uid,
+        ts,
+    )])));
+    assert_eq!(
+        store
+            .execute(WorkQueueRequest::ListClaimWorkspaceBindings {
+                work_item_id: item_id
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBindings(vec![binding])
+    );
+}
+
+#[test]
+fn pg_work_queue_claim_rolls_back_on_duplicate_workspace_binding_unique_violation() {
+    let scripted = Arc::new(ScriptedTx::new());
+    let store = PgWorkQueueStore::with_transactions(
+        "mission-control",
+        VisibilityBoundary::Internal,
+        scripted.clone(),
+    );
+    let item_id = Uuid::new_v4();
+    let lease_token = Uuid::new_v4();
+    let ts = DateTime::from_timestamp_millis(1_797_000_000_000).unwrap();
+    let seq_before: i64 = 1;
+    let seq_after: i64 = 2;
+    let version: i64 = 1;
+    let dyn_rank: i64 = 10;
+
+    scripted.push(Ok(StatementResult::Affected(1)));
+    scripted.push(Ok(StatementResult::Affected(0)));
+    scripted.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("claim_seq", Type::INT8, &seq_before),
+    ])])));
+    scripted.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("work_item_id", Type::UUID, &item_id),
+        FixtureColumn::new("version", Type::INT8, &version),
+        FixtureColumn::new("dynamic_rank", Type::INT8, &dyn_rank),
+    ])])));
+    scripted.push(Ok(StatementResult::Rows(vec![fixture_work_item_row(
+        item_id,
+        "in_progress",
+        None,
+        None,
+        10,
+        0,
+        Some("forge_coding_worker:agy"),
+        Some(lease_token),
+        vec![],
+        2,
+        ts,
+        None,
+    )])));
+    scripted.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+        FixtureColumn::new("claim_seq", Type::INT8, &seq_after),
+    ])])));
+    scripted.push(Err(AdapterError::Sql {
+        state: Some("23505".into()),
+        message: "duplicate key value violates unique constraint work_claim_workspace_bindings_order_lease_uidx".into(),
+    }));
+
+    let err = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:agy".into(),
+            lease_token,
+            lease_ttl_secs: 600,
+            now_unix_ms: 1_797_000_000_000,
+            workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease: Uuid::new_v4(),
+                writer_job_uid: Uuid::new_v4(),
+            }),
+        }))
+        .unwrap_err();
+    assert!(matches!(err, WorkQueueError::Conflict(_)));
+    assert_eq!(*scripted.commits.lock().unwrap(), vec![false]);
 }

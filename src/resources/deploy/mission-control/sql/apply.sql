@@ -665,6 +665,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=93) A
 \ir migrations/0093_native_ci_v4_system_node_package.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(93,'native_ci_v4_system_node_package');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=94) AS apply_0094
+\gset
+\if :apply_0094
+\ir migrations/0094_claim_workspace_order_binding.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(94,'claim_workspace_order_binding');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

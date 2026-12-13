@@ -4,7 +4,7 @@ use super::types::{
     AdvanceStageInput, BacklogEnqueueInput, ClaimWorkInput, ClaimedWorkItem, EnqueuedWorkItem,
     OpenBlockDecisionInput, PacketSettleIntakeInput, RecordStageFactInput,
     ResolveBlockDecisionInput, StageFactRecord, TerminalSettleInput, TransitionBlockDecision,
-    WorkDependencyEdge, WorkItemRecord,
+    WorkClaimWorkspaceBinding, WorkDependencyEdge, WorkItemRecord,
 };
 use uuid::Uuid;
 
@@ -39,6 +39,14 @@ pub enum WorkQueueRequest {
     ListOpenBlocks { work_item_id: Uuid },
     /// Read the current monotonic `claim_seq` for `project_alias` (0 if uninitialized).
     CurrentClaimSeq { project_alias: String },
+    /// Look up one immutable claim -> workspace-order binding by `claim_id` (migration `0094`).
+    GetClaimWorkspaceBinding { claim_id: Uuid },
+    /// Look up one immutable claim -> workspace-order binding by `workspace_order_lease`.
+    FindClaimBindingByWorkspaceOrder { workspace_order_lease: Uuid },
+    /// Look up one immutable claim -> workspace-order binding by `writer_job_uid`.
+    FindClaimBindingByWriterJobUid { writer_job_uid: Uuid },
+    /// List immutable claim -> workspace-order bindings recorded for `work_item_id` (newest first).
+    ListClaimWorkspaceBindings { work_item_id: Uuid },
 }
 
 /// Typed responses returned by `WorkQueueRequest`.
@@ -59,4 +67,6 @@ pub enum WorkQueueResponse {
     Dependencies(Vec<WorkDependencyEdge>),
     OpenBlocks(Vec<TransitionBlockDecision>),
     ClaimSeq(i64),
+    ClaimWorkspaceBinding(Option<WorkClaimWorkspaceBinding>),
+    ClaimWorkspaceBindings(Vec<WorkClaimWorkspaceBinding>),
 }

@@ -5,11 +5,11 @@
 use super::port::{WorkQueueRequest, WorkQueueResponse};
 use super::types::{
     empty_metadata, validate_owner_id, validate_project_alias, AdvanceStageInput,
-    BacklogEnqueueInput, BlockKind, ClaimWorkInput, ClaimedWorkItem, EnqueuedWorkItem,
-    OpenBlockDecisionInput, PacketSettleIntakeInput, PacketSliceSpec, RecordStageFactInput,
-    ResolveBlockDecisionInput, StageFact, StageFactRecord, TerminalOutcome, TerminalSettleInput,
-    TransitionBlockDecision, WorkDependencyEdge, WorkItemRecord, WorkQueueError, WorkState,
-    DEFAULT_LEASE_TTL_SECS,
+    BacklogEnqueueInput, BlockKind, ClaimWorkInput, ClaimWorkspaceOrderBindingInput,
+    ClaimedWorkItem, EnqueuedWorkItem, OpenBlockDecisionInput, PacketSettleIntakeInput,
+    PacketSliceSpec, RecordStageFactInput, ResolveBlockDecisionInput, StageFact, StageFactRecord,
+    TerminalOutcome, TerminalSettleInput, TransitionBlockDecision, WorkClaimWorkspaceBinding,
+    WorkDependencyEdge, WorkItemRecord, WorkQueueError, WorkState, DEFAULT_LEASE_TTL_SECS,
 };
 use crate::drive_packet::DrivePacketSettled;
 use crate::kernel::VisibilityBoundary;
@@ -171,6 +171,43 @@ where
         lease_token: Uuid,
         lease_ttl_secs: Option<u64>,
     ) -> Result<Option<ClaimedWorkItem>, WorkQueueError> {
+        self.claim_next_internal(
+            project_alias,
+            principal_id,
+            lease_token,
+            lease_ttl_secs,
+            None,
+        )
+    }
+
+    /// Claim the highest-priority claimable item and atomically persist an immutable
+    /// `claim_id <-> work_item_id <-> workspace_order_lease <-> writer_job_uid` binding
+    /// in the same transaction (migration `0094`).
+    pub fn claim_next_with_workspace_binding(
+        &self,
+        project_alias: impl Into<String>,
+        principal_id: impl Into<String>,
+        lease_token: Uuid,
+        lease_ttl_secs: Option<u64>,
+        workspace_binding: ClaimWorkspaceOrderBindingInput,
+    ) -> Result<Option<ClaimedWorkItem>, WorkQueueError> {
+        self.claim_next_internal(
+            project_alias,
+            principal_id,
+            lease_token,
+            lease_ttl_secs,
+            Some(workspace_binding),
+        )
+    }
+
+    fn claim_next_internal(
+        &self,
+        project_alias: impl Into<String>,
+        principal_id: impl Into<String>,
+        lease_token: Uuid,
+        lease_ttl_secs: Option<u64>,
+        workspace_binding: Option<ClaimWorkspaceOrderBindingInput>,
+    ) -> Result<Option<ClaimedWorkItem>, WorkQueueError> {
         let project_alias = project_alias.into();
         self.ensure_project_allowed(&project_alias)?;
         let input = ClaimWorkInput {
@@ -179,6 +216,7 @@ where
             lease_token,
             lease_ttl_secs: lease_ttl_secs.unwrap_or(DEFAULT_LEASE_TTL_SECS),
             now_unix_ms: (self.clock_ms)(),
+            workspace_binding,
         };
         input.validate()?;
         match self.store.execute(WorkQueueRequest::ClaimNext(input))? {
@@ -399,6 +437,67 @@ where
             WorkQueueResponse::ClaimSeq(seq) => Ok(seq),
             _ => Err(WorkQueueError::Store(
                 "unexpected store response for CurrentClaimSeq".into(),
+            )),
+        }
+    }
+
+    pub fn get_claim_workspace_binding(
+        &self,
+        claim_id: Uuid,
+    ) -> Result<Option<WorkClaimWorkspaceBinding>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::GetClaimWorkspaceBinding { claim_id })?
+        {
+            WorkQueueResponse::ClaimWorkspaceBinding(binding) => Ok(binding),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for GetClaimWorkspaceBinding".into(),
+            )),
+        }
+    }
+
+    pub fn find_claim_binding_by_workspace_order(
+        &self,
+        workspace_order_lease: Uuid,
+    ) -> Result<Option<WorkClaimWorkspaceBinding>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::FindClaimBindingByWorkspaceOrder {
+                workspace_order_lease,
+            })? {
+            WorkQueueResponse::ClaimWorkspaceBinding(binding) => Ok(binding),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for FindClaimBindingByWorkspaceOrder".into(),
+            )),
+        }
+    }
+
+    pub fn find_claim_binding_by_writer_job_uid(
+        &self,
+        writer_job_uid: Uuid,
+    ) -> Result<Option<WorkClaimWorkspaceBinding>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::FindClaimBindingByWriterJobUid { writer_job_uid })?
+        {
+            WorkQueueResponse::ClaimWorkspaceBinding(binding) => Ok(binding),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for FindClaimBindingByWriterJobUid".into(),
+            )),
+        }
+    }
+
+    pub fn list_claim_workspace_bindings(
+        &self,
+        work_item_id: Uuid,
+    ) -> Result<Vec<WorkClaimWorkspaceBinding>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::ListClaimWorkspaceBindings { work_item_id })?
+        {
+            WorkQueueResponse::ClaimWorkspaceBindings(rows) => Ok(rows),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ListClaimWorkspaceBindings".into(),
             )),
         }
     }

@@ -73,6 +73,7 @@ fn policy_matches_pod(agent: &str, pod: &Value) -> bool {
     }
     let spec = &pod["spec"];
     let own_pvc = format!("forge-{agent}-proxy-smoke-workspace");
+    let own_control_git = format!("forge-{agent}-proxy-smoke-control-git");
     let own_grant = format!("forge-{agent}-writer-grant");
     let own_evidence = format!("forge-{agent}-writer-evidence");
     let own_secret = format!("forge-{agent}-git-writer");
@@ -85,6 +86,9 @@ fn policy_matches_pod(agent: &str, pod: &Value) -> bool {
                 v.pointer("/persistentVolumeClaim/claimName")
                     .and_then(Value::as_str)
                     == Some(own_pvc.as_str())
+                    || v.pointer("/persistentVolumeClaim/claimName")
+                        .and_then(Value::as_str)
+                        == Some(own_control_git.as_str())
                     || v.pointer("/configMap/name").and_then(Value::as_str)
                         == Some(own_grant.as_str())
                     || (v
@@ -424,28 +428,50 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         }
 
         let own_github_token = format!("forge-{name}-github-token");
+        let own_control_git = format!("forge-{name}-proxy-smoke-control-git");
         assert!(match_expr.contains(&format!("'{own_github_token}'")));
+        assert!(match_expr.contains(&format!("'{own_control_git}'")));
         let proxy_identity_rule = validations[0]["expression"].as_str().unwrap();
-        for clause in ["!variables.writer", "!variables.cache", "!variables.workbench"] {
+        for clause in [
+            "!variables.writer",
+            "!variables.cache",
+            "!variables.workbench",
+        ] {
             assert!(proxy_identity_rule.contains(clause));
         }
         let token_rule = validations[1]["expression"].as_str().unwrap();
         assert!(token_rule.contains("variables.proxy"));
+        assert!(validations[2]["expression"]
+            .as_str()
+            .unwrap()
+            .contains("proxy-smoke-control-git"));
+        assert!(validations[5]["expression"]
+            .as_str()
+            .unwrap()
+            .contains("proxy-smoke-control-git"));
         let proxy_rule = validations[6]["expression"].as_str().unwrap();
         assert!(proxy_rule.contains(&format!("v.secret.secretName == '{own_github_token}'")));
+        assert!(proxy_rule.contains(&format!(
+            "v.persistentVolumeClaim.claimName == '{own_control_git}'"
+        )));
         for clause in [
             "v.secret.defaultMode == 288",
             "c.name == 'workspace-control'",
             "c.securityContext.runAsUser == 994",
             "c.securityContext.runAsGroup == 1000",
             "m.mountPath == '/run/forge-github'",
+            "v.name == 'control-git'",
+            "m.mountPath == '/var/lib/forge-control-git'",
             "has(m.readOnly) && m.readOnly",
             "c.name == 'stage-verified-bundle'",
             "m.subPath == 'binaries' && m.mountPath == '/workspace/binaries'",
             "!c.env.exists(e,has(e.valueFrom) && has(e.valueFrom.secretKeyRef))",
             "!c.envFrom.exists(e,has(e.secretRef))",
         ] {
-            assert!(proxy_rule.contains(clause), "missing proxy admission clause {clause}");
+            assert!(
+                proxy_rule.contains(clause),
+                "missing proxy admission clause {clause}"
+            );
         }
 
         for policy in [
@@ -686,6 +712,29 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         .into_iter()
         .map(|doc| serde_json::to_value(doc).unwrap())
         .collect();
+    let control_git_pvc = proxy_docs
+        .iter()
+        .find(|d| {
+            d["kind"] == "PersistentVolumeClaim"
+                && d["metadata"]["name"] == "forge-agy-proxy-smoke-control-git"
+        })
+        .expect("missing forge-agy-proxy-smoke-control-git PVC");
+    assert_eq!(
+        control_git_pvc["metadata"]["annotations"]["helm.sh/resource-policy"],
+        "keep"
+    );
+    assert_eq!(
+        control_git_pvc["spec"]["accessModes"],
+        json!(["ReadWriteOnce"])
+    );
+    assert_eq!(
+        control_git_pvc["spec"]["storageClassName"],
+        "forge-workspace-local"
+    );
+    assert_eq!(
+        control_git_pvc["spec"]["resources"]["requests"]["storage"],
+        "2Gi"
+    );
     let proxy_deploy = proxy_docs
         .iter()
         .find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "forge-agy-proxy-smoke")
@@ -709,6 +758,25 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         .iter()
         .any(|e| e["name"] == "FORGE_VERIFICATION_RESULTS_DIR"
             && e["value"] == "/run/forge-verification-results"));
+    assert!(control["env"].as_array().unwrap().iter().any(|e| e["name"]
+        == "FORGE_CONTROL_GIT_DIR"
+        && e["value"] == "/var/lib/forge-control-git"));
+    assert!(control["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["name"] == "workspace"
+            && m["mountPath"] == "/workspace"
+            && m["readOnly"] == true
+            && m.get("subPath").is_none()));
+    assert!(control["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["name"] == "control-git"
+            && m["mountPath"] == "/var/lib/forge-control-git"
+            && m["readOnly"].as_bool() != Some(true)
+            && m.get("subPath").is_none()));
     assert!(control["volumeMounts"]
         .as_array()
         .unwrap()
@@ -720,7 +788,31 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         .as_array()
         .unwrap()
         .iter()
-        .all(|m| m["name"] != "verification-results" && m["name"] != "database-socket"));
+        .any(|m| m["name"] == "workspace"
+            && m["mountPath"] == "/workspace"
+            && m["readOnly"] == true));
+    assert!(smoke["volumeMounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["name"] != "verification-results"
+            && m["name"] != "database-socket"
+            && m["name"] != "control-git"));
+    for init_c in proxy_pod["initContainers"].as_array().unwrap() {
+        assert!(init_c["volumeMounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["name"] != "control-git"));
+    }
+    assert!(proxy_pod["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["name"] == "control-git"
+            && v.get("emptyDir").is_none()
+            && v["persistentVolumeClaim"]["claimName"] == "forge-agy-proxy-smoke-control-git"
+            && v["persistentVolumeClaim"]["readOnly"].as_bool() != Some(true)));
     assert!(proxy_pod["volumes"]
         .as_array()
         .unwrap()

@@ -700,5 +700,6 @@ ORDER BY version;
 \ir verify-sdlc-febok-kernel.sql
 \ir verify-work-queue-claiming.sql
 \ir verify-stage1-evidence-authority.sql
+\ir verify-claim-workspace-order-binding.sql
 
 COMMIT;

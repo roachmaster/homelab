@@ -766,6 +766,61 @@ pub struct EnqueuedWorkItem {
     pub replayed: bool,
 }
 
+/// Immutable claim -> workspace-order -> writer Job UID join binding written
+/// atomically at claim time (migration `0094`) so lease release on stage advance
+/// never erases the completion projection's join key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaimWorkspaceOrderBindingInput {
+    /// Optional explicit `claim_id`; defaults to `ClaimWorkInput.lease_token` when `None`.
+    pub claim_id: Option<Uuid>,
+    /// Target workspace order lease (`forge_agent.workspace_job_orders.lease`).
+    pub workspace_order_lease: Uuid,
+    /// Bound Kubernetes writer Job UID (`forge_agent.workspace_job_orders.job_uid`).
+    pub writer_job_uid: Uuid,
+}
+
+impl ClaimWorkspaceOrderBindingInput {
+    pub fn validate(&self) -> Result<(), WorkQueueError> {
+        if let Some(id) = self.claim_id {
+            if id.is_nil() {
+                return Err(WorkQueueError::Validation(
+                    "claim_id must not be nil".into(),
+                ));
+            }
+        }
+        if self.workspace_order_lease.is_nil() {
+            return Err(WorkQueueError::Validation(
+                "workspace_order_lease must not be nil".into(),
+            ));
+        }
+        if self.writer_job_uid.is_nil() {
+            return Err(WorkQueueError::Validation(
+                "writer_job_uid must not be nil".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn resolved_claim_id(&self, lease_token: Uuid) -> Uuid {
+        self.claim_id.unwrap_or(lease_token)
+    }
+}
+
+/// Persisted immutable `forge_kernel.work_claim_workspace_bindings` row (migration `0094`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkClaimWorkspaceBinding {
+    pub claim_id: Uuid,
+    pub owner_id: String,
+    pub project_alias: String,
+    pub visibility_boundary: VisibilityBoundary,
+    pub work_item_id: Uuid,
+    pub claimed_by: String,
+    pub workspace_order_lease: Uuid,
+    pub writer_job_uid: Uuid,
+    pub claimed_at_ms: i64,
+}
+
 /// Agent-agnostic claim request (`FOR UPDATE SKIP LOCKED` + virtual-round aging).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaimWorkInput {
@@ -774,6 +829,9 @@ pub struct ClaimWorkInput {
     pub lease_token: Uuid,
     pub lease_ttl_secs: u64,
     pub now_unix_ms: i64,
+    /// Optional immutable claim -> workspace-order -> writer Job UID binding written
+    /// inside the same claim transaction (migration `0094`).
+    pub workspace_binding: Option<ClaimWorkspaceOrderBindingInput>,
 }
 
 impl ClaimWorkInput {
@@ -790,6 +848,9 @@ impl ClaimWorkInput {
                 "lease_ttl_secs must be within {MIN_LEASE_TTL_SECS}..={MAX_LEASE_TTL_SECS}"
             )));
         }
+        if let Some(binding) = &self.workspace_binding {
+            binding.validate()?;
+        }
         Ok(())
     }
 }
@@ -801,6 +862,7 @@ pub struct ClaimedWorkItem {
     pub dynamic_rank: i64,
     pub claim_seq_before: i64,
     pub claim_seq_after: i64,
+    pub workspace_binding: Option<WorkClaimWorkspaceBinding>,
 }
 
 /// Append-only stage fact recording request.
