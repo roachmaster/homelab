@@ -6,3 +6,5 @@ mod phases;
 mod receipt_roundtrip;
 mod test_evidence;
 mod workspace;
+
+pub(crate) use offline::order2_fixture_receipt;

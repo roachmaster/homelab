@@ -38,6 +38,16 @@ isolation, embedded fixtures, and any suite-specific report referenced by the
 receipt. The service checks the candidate, exit code, and process cleanup
 before returning the verdict. An absent launcher returns HTTP 503.
 
+The release launcher is `bin/forge-order2-check`. It uses the installed
+`forge-native-ci-check` through non-interactive sudo. Before dispatch, stage
+the native v4 request and matching Git bundle for scope `branch/order2` under
+the native spool root. The action UUID is RFC 9562 UUIDv8 made from the first
+16 bytes of SHA-256 over `forge-order2-action-v1\0` (a trailing NUL), the
+40 ASCII commit digits, and the 40 ASCII tree digits, with version and
+variant bits set. Usage and infrastructure errors exit 2 with empty stdout.
+Failure receipts identify the native phase and reference the protected native
+action log by SHA-256.
+
 Set the guardian's `FORGE_CI_DISPATCH_URL` to the CI dispatch endpoint,
 including `/forge/v1/dispatch`. Set `FORGE_CI_DISPATCH_TOKEN_FILE` to the path
 of the mounted Secret containing the CI endpoint's bearer token.

@@ -15,3 +15,6 @@ mod workspace_measurement;
 mod tests;
 
 pub use lifecycle::{public_main, VerificationHost};
+
+#[cfg(test)]
+pub(crate) use tests::order2_fixture_receipt;

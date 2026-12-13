@@ -7,6 +7,7 @@ pub mod bundle;
 mod cargo;
 mod filesystem;
 mod host;
+pub mod order2;
 pub mod host_env;
 mod process;
 mod release_inputs;
@@ -29,3 +30,6 @@ pub use process::{
 };
 pub use release_inputs::{capture_for_policy, capture_release_artifacts};
 pub use stage::StageRequest;
+
+#[cfg(test)]
+pub(crate) use host::order2_fixture_receipt;

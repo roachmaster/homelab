@@ -9,6 +9,7 @@ use crate::verifier::cargo_session::CacheLease;
 use crate::verifier::filesystem::{atomic_json, digest, directory, new_file, read_owned};
 use crate::verifier::host_env::{HostEnv, NativeHostEnv};
 use crate::verifier::host_locks as locks;
+use crate::verifier::order2;
 use crate::verifier::source::{check_clean, classify_prepare_failure, prepare, SourcePreparation};
 use crate::verifier::{
     ActionRequest, Config, ExecutionRequest, ExecutionResult, Launcher, NativeProcess,
@@ -16,6 +17,7 @@ use crate::verifier::{
 use forge_ci_common::native_policy::{
     native_coverage, native_phases_for_scope, native_policy_descriptor, native_stage_evidence,
 };
+use forge_ci_common::order2::Candidate;
 use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use locks::LockWait;
@@ -116,6 +118,23 @@ impl<
     /// Run one admitted action. This method has real root effects only after all
     /// fixed config, binary/policy and request identities have been validated.
     pub fn run(&self, action: &str, cancellation: Arc<AtomicBool>) -> Result<Value, String> {
+        self.run_action(action, None, cancellation)
+    }
+
+    pub(super) fn run_order2(
+        &self,
+        candidate: &Candidate,
+        cancellation: Arc<AtomicBool>,
+    ) -> Result<Value, String> {
+        self.run_action(&order2::action_id(candidate), Some(candidate), cancellation)
+    }
+
+    fn run_action(
+        &self,
+        action: &str,
+        candidate: Option<&Candidate>,
+        cancellation: Arc<AtomicBool>,
+    ) -> Result<Value, String> {
         self.env.ensure_root_caller()?;
         if !crate::verifier::admission::canonical_uuid(action) {
             return Err("privileged_action_denied".into());
@@ -146,6 +165,9 @@ impl<
         )?;
         let request: ActionRequest = strict(&raw)?;
         request.validate(action, &self.config)?;
+        if let Some(candidate) = candidate {
+            order2::check_request(&request, candidate)?;
+        }
         let bundle = read_owned(
             &request_dir.join("candidate.bundle"),
             accounts.fs_submitter_uid,
@@ -155,7 +177,13 @@ impl<
             return Err("candidate_bundle_changed".into());
         }
         let started = Instant::now();
-        let deadline = started + Duration::from_secs(self.config.timeout_seconds);
+        // Leave time for native cleanup before the bridge's 900-second limit.
+        let timeout = if candidate.is_some() {
+            self.config.timeout_seconds.min(840)
+        } else {
+            self.config.timeout_seconds
+        };
+        let deadline = started + Duration::from_secs(timeout);
         let _deadline_guard = crate::verifier::supervision::DeadlineGuard::start(
             deadline,
             cancellation.clone(),
@@ -209,6 +237,9 @@ impl<
             )?)?;
             if previous.get("request_sha256") != Some(&json!(digest(&raw))) {
                 return Err("replay_intent_changed".into());
+            }
+            if candidate.is_some() && previous["policy_sha256"] != self.config.policy_sha256 {
+                return Err("order2_replay_policy_changed".into());
             }
             return Ok(previous);
         }
@@ -671,7 +702,9 @@ impl<
         let evidence =
             native_stage_evidence(&request.branch_scope, &json!(checks), failure.as_deref())?;
         let mut result = json!({"version":4,"action_id":action,"workflow_id":request.workflow_id,"candidate_commit":request.candidate_commit,"candidate_tree":request.candidate_tree,"expected_main":request.expected_main,"gate_manifest_sha256":request.gate_manifest_sha256,"verification_profile":request.verification_profile,"correlation_id":request.correlation_id,"branch_scope":request.branch_scope,"request_sha256":digest(&raw),"checks":checks,"stages":stages,"status":if failure.is_none()&&checks.len()==checked{"passed"}else{"failed"},"failure":failure,"cleanup_confirmed":cleanup_confirmed,"log_sha256":digest(&read_owned(&log_path,accounts.fs_root_uid,64*1024*1024)?),"elapsed_ms":started.elapsed().as_millis(),"coverage":native_coverage(&request.branch_scope)?,"cache":{"enabled":false,"provider":"null","restore_status":"disabled","publish_status":"disabled","compat_key":null}});
-        if self.config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256() {
+        if candidate.is_some()
+            || self.config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256()
+        {
             result["policy_sha256"] = json!(self.config.policy_sha256);
         }
         if let Some(counts) = workspace_lines {
@@ -768,11 +801,21 @@ pub fn public_main() -> Result<i32, String> {
         println!("{}", native_policy_descriptor());
         return Ok(0);
     }
-    if args.len() != 1 || !crate::verifier::admission::canonical_uuid(&args[0]) {
+    let candidate = if args.first().is_some_and(|arg| arg == "--order2") {
+        Some(order2::candidate_args(&args[1..])?)
+    } else {
+        None
+    };
+    if candidate.is_none()
+        && (args.len() != 1 || !crate::verifier::admission::canonical_uuid(&args[0]))
+    {
         return Err("expected_canonical_action_uuid".into());
     }
     let exe = std::env::current_exe().map_err(|_| "launcher_identity_unavailable")?;
     let launcher = Launcher::from_basename(&exe)?;
+    if candidate.is_some() && launcher != Launcher::Native {
+        return Err("order2_requires_native_launcher".into());
+    }
     let expected = Path::new("/usr/local/libexec").join(match launcher {
         Launcher::General => "forge-ci-check",
         Launcher::Native => "forge-native-ci-check",
@@ -794,6 +837,10 @@ pub fn public_main() -> Result<i32, String> {
         flag.store(true, Ordering::SeqCst);
     })
     .map_err(|_| "signal_handler_failed")?;
+    if let Some(candidate) = candidate {
+        let result = host.run_order2(&candidate, cancellation)?;
+        return order2::write_receipt(candidate, &result, std::io::stdout().lock());
+    }
     let result = host.run(&args[0], cancellation)?;
     println!(
         "{}",
