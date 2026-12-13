@@ -453,9 +453,12 @@ impl DisposablePostgresCluster {
                 .map_err(|error| error.to_string())?;
         }
         for statement in statements {
-            tx.execute(*statement, &[])
+            tx.batch_execute(*statement)
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|error| match error.as_db_error() {
+                    Some(db) => format!("db error [{}]: {}", db.code().code(), db.message()),
+                    None => format!("db error: {error}"),
+                })?;
         }
         tx.commit().await.map_err(|error| error.to_string())
     }

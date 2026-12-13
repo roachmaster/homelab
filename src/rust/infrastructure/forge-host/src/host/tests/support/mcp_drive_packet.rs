@@ -150,8 +150,8 @@ fn mcp_drive_packet_notify_commits_replays_relays_and_rolls_back_atomically_on_p
     rt.block_on(fixture.cluster.admin_exec(
         &[
             "CREATE FUNCTION public.reject_kernel_outbox_insert() RETURNS trigger \
-             LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated outbox failure'; END $$; \
-             CREATE TRIGGER reject_kernel_outbox_insert BEFORE INSERT ON forge_kernel.outbox \
+             LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'simulated outbox failure'; END $$",
+            "CREATE TRIGGER reject_kernel_outbox_insert BEFORE INSERT ON forge_kernel.outbox \
              FOR EACH ROW WHEN (NEW.owner_id = 'mcp-fixture') \
              EXECUTE FUNCTION public.reject_kernel_outbox_insert()",
         ],

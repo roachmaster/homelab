@@ -19,8 +19,10 @@ fn setup(world: &mut World, reject: bool) -> Result<(), String> {
         // have started. Each scenario owns its entire disposable cluster.
         sql.push(
             "CREATE FUNCTION public.reject_fixture_dispatch() RETURNS trigger
-            LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rejected dispatch'; END $$;
-            CREATE TRIGGER reject_fixture_dispatch BEFORE INSERT ON forge_agent.jetstream_outbox
+            LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture rejected dispatch'; END $$",
+        );
+        sql.push(
+            "CREATE TRIGGER reject_fixture_dispatch BEFORE INSERT ON forge_agent.jetstream_outbox
             FOR EACH ROW WHEN (NEW.owner_id='mcp-fixture')
             EXECUTE FUNCTION public.reject_fixture_dispatch()",
         );
