@@ -46,3 +46,104 @@ integration_suites:
   - { package: forge-host, target: services_bdd_boot }
   - { package: forge-studio, target: bdd_boot }
   - { package: forge-work, target: native_pass_proof }
+reachability:
+  deferred_consumers:
+    - stream: FORGE_GUARDIANS
+      consumer: main-pr-ready
+      owner_slice: Q13b
+      reason: "Q13 stream source consumer wired in Q13b branch_guardian consumer slice"
+    - stream: FORGE_WORKSPACES
+      consumer: "pvc-ready-*"
+      owner_slice: Q13b
+      reason: "Q13 per-agent PVC-ready durable wired in Q13b workspace_sync slice"
+  deferred_registrars:
+    - registrar: "authoring/forge-agent/src/driver/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade pending driver binary cutover"
+    - registrar: "authoring/forge-agent/src/driver/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload pending driver binary cutover"
+    - registrar: "authoring/forge-agent/src/driver/boot/registration.rs::register_with_facade"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade overload pending driver binary cutover"
+    - registrar: "game/forge-asset-pipeline/src/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; binary currently boots assembly::register_asset_cook"
+    - registrar: "game/forge-asset-pipeline/src/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload; binary boots assembly::register_asset_cook"
+    - registrar: "game/forge-asset-pipeline/src/boot/registration.rs::register_with_facade"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade overload; binary boots assembly::register_asset_cook"
+    - registrar: "authoring/forge-doc-tools/src/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; binary currently boots assembly::register_doc_tools"
+    - registrar: "authoring/forge-doc-tools/src/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload; binary boots assembly::register_doc_tools"
+    - registrar: "authoring/forge-doc-tools/src/boot/registration.rs::register_with_facade"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade overload; binary boots assembly::register_doc_tools"
+    - registrar: "authoring/forge-doc-tools/src/design_forge/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; binary boots design_forge::assembly::register_design_forge"
+    - registrar: "authoring/forge-doc-tools/src/design_forge/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload; binary boots design_forge::assembly::register_design_forge"
+    - registrar: "runtime/forge-jobs/src/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; forge-jobs binary boots store/worker registrars directly"
+    - registrar: "runtime/forge-jobs/src/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload; forge-jobs binary boots store/worker registrars directly"
+    - registrar: "runtime/forge-jobs/src/boot/registration.rs::register_worker_group"
+      owner_slice: wave5-conformance
+      reason: "Normalized worker group registrar; forge-jobs binary boots worker::factory directly"
+    - registrar: "interfaces/forge-mcp/src/api/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "API library DI registrar used by embedded/library hosts"
+    - registrar: "interfaces/forge-mcp/src/db/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; forge-mcp-db binary boots commands/forge-mcp-db directly"
+    - registrar: "interfaces/forge-mcp/src/db/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload; forge-mcp-db binary boots commands/forge-mcp-db directly"
+    - registrar: "interfaces/forge-mcp/src/db/task_read.rs::TaskReaderFactory::register"
+      owner_slice: wave5-conformance
+      reason: "Library task-read registrar for MCP server composition"
+    - registrar: "authoring/forge-repo-tools/src/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; forge-repo binary boots assembly::register_repo_tools"
+    - registrar: "authoring/forge-repo-tools/src/boot/registration.rs::register_with"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot DI overload; forge-repo binary boots assembly::register_repo_tools"
+    - registrar: "authoring/forge-repo-tools/src/boot/registration.rs::register_with_facade"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade overload; forge-repo binary boots assembly::register_repo_tools"
+    - registrar: "applications/forge-studio/src/boot/registration.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Normalized boot facade; forge-studio binary boots register_with"
+    - registrar: "runtime/forge-work/worker/src/process_exec.rs::register_process_exec"
+      owner_slice: wave5-conformance
+      reason: "Reusable worker process-exec registrar for downstream worker binaries"
+    - registrar: "runtime/forge-work/worker/src/process_exec.rs::register_process_exec_with_facade"
+      owner_slice: wave5-conformance
+      reason: "Reusable worker process-exec facade registrar for downstream worker binaries"
+    - registrar: "runtime/forge-work/worker/src/registrar.rs::register"
+      owner_slice: wave5-conformance
+      reason: "Coding worker registrar; binary composes CodingWorkerFactory directly"
+  required_production_entrypoints:
+    - { kind: registrar, name: "runtime/forge-work/src/branch_guardian/dlq/mod.rs::dlq_bridge", caller_hint: "forge-runner and forge-coding-worker" }
+    - { kind: registrar, name: "runtime/forge-work/src/branch_guardian/routes.rs::turn_bridge", caller_hint: "forge-branch-guardian" }
+    - { kind: registrar, name: "runtime/forge-work/src/branch_guardian/suite_runner.rs::rc_smoke_bridge", caller_hint: "forge-runner" }
+    - { kind: registrar, name: "authoring/forge-repo-tools/src/assembly.rs::register_repo_tools_with", caller_hint: "forge-repo" }
+    - { kind: symbol, name: "DefectConsumer", caller_hint: "forge-coding-worker via coding_defects.rs" }
+    - { kind: destination, name: "defect.dlq.claim", caller_hint: "forge-runner" }
+    - { kind: destination, name: "defect.dlq.settle", caller_hint: "forge-runner" }
+    - { kind: destination, name: "guardian.rc_smoke.run", caller_hint: "forge-runner" }
+    - { kind: destination, name: "guardian.order2.verify", caller_hint: "forge-ci-service" }
+    - { kind: consumer, name: "FORGE_TASK_ADVISORIES/forge-relay", caller_hint: "forge-event-relay" }
+    - { kind: consumer, name: "FORGE_ORCHESTRATOR/forge-release-orchestrator", caller_hint: "forge-release-orchestrator" }
+    - { kind: consumer, name: "FORGE_GUARDIANS/main", caller_hint: "forge-branch-guardian" }
+    - { kind: consumer, name: "FORGE_GUARDIANS/rc", caller_hint: "forge-branch-guardian" }
+    - { kind: consumer, name: "FORGE_GUARDIANS/release", caller_hint: "forge-branch-guardian" }
