@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1190" height="375" viewBox="0 0 1190 375" role="img" aria-labelledby="title desc">
+  <title id="title">Forge Source Agent · in-memory component test</title>
+  <desc id="desc">The Source Agent Driver directly invokes the source agent's typed entry point. The real source agent reads through an injected filesystem IoClient implemented by the Forge Source Agent Harness. The harness is a virtual disk that holds project fixtures and records file operations.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #182c41; }
+    .heading { font-size: 29px; font-weight: 700; }
+    .sub { font-size: 14px; fill: #506982; }
+    .role { font-size: 11px; letter-spacing: .25px; font-weight: 700; fill: #466481; }
+    .name { font-size: 17px; font-weight: 700; }
+    .detail { font-size: 13px; fill: #38536e; }
+    .connector { font-size: 11px; font-weight: 600; fill: #3b658a; }
+    .result { font-size: 13px; font-weight: 600; fill: #255e4e; }
+    .flow { stroke: #4879a4; stroke-width: 2; fill: none; }
+    .reply { stroke: #29816a; stroke-width: 2; fill: none; }
+    .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; fill: #255e4e; }
+  </style>
+  <rect width="1190" height="375" rx="16" fill="#f7faff"/>
+  <text x="32" y="49" class="heading">Forge Source Agent · in-memory component test</text>
+  <text x="33" y="75" class="sub">A virtual disk supplies project files to the real inspection and source-read logic.</text>
+
+  <rect x="32" y="112" width="270" height="156" rx="10" fill="#fff" stroke="#c4d6e6"/>
+  <text x="48" y="136" class="role">TEST DRIVER · PORTAL CALLER ROLE</text>
+  <text x="48" y="162" class="name">Forge Source Agent Driver</text>
+  <text x="48" y="189" class="detail">Submits a typed source request</text>
+  <text x="48" y="209" class="detail">Supplies the expected file digest</text>
+  <text x="48" y="229" class="detail">Asserts the returned result</text>
+
+  <rect x="440" y="112" width="266" height="156" rx="10" fill="#e4f0ff" stroke="#87b5e0"/>
+  <text x="456" y="136" class="role">REAL COMPONENT UNDER TEST</text>
+  <text x="456" y="162" class="name">Forge Source Agent</text>
+  <text x="456" y="189" class="detail">Checks the project and selection</text>
+  <text x="456" y="209" class="detail">Reads through its filesystem port</text>
+  <text x="456" y="229" class="detail">Verifies the digest and returns text</text>
+
+  <rect x="842" y="112" width="316" height="156" rx="10" fill="#eaf6ef" stroke="#abd1b9"/>
+  <text x="858" y="136" class="role">INJECTED TEST DEPENDENCY</text>
+  <text x="858" y="162" class="name">Forge Source Agent Harness</text>
+  <text x="858" y="187" class="detail">In-memory virtual disk implements IoClient</text>
+  <rect x="858" y="202" width="284" height="25" rx="5" fill="#d9eee3"/>
+  <text x="870" y="219" class="mono">workspace/src/lib.rs</text>
+  <text x="858" y="248" class="detail">Supplies seeded bytes and records reads</text>
+
+  <path d="M302 166h130 M706 166h128" class="flow"/>
+  <path d="M440 166l-8 -4v8Z M842 166l-8 -4v8Z" fill="#4879a4"/>
+  <text x="371" y="153" class="connector" text-anchor="middle">Direct invocation</text>
+  <text x="774" y="153" class="connector" text-anchor="middle">FsRequest::Read</text>
+
+  <path d="M440 229H310 M842 229H714" class="reply"/>
+  <path d="M302 229l8 -4v8Z M706 229l8 -4v8Z" fill="#29816a"/>
+  <text x="371" y="250" class="result" text-anchor="middle">Source document</text>
+  <text x="774" y="250" class="result" text-anchor="middle">Seeded file bytes</text>
+
+  <rect x="32" y="291" width="1126" height="54" rx="8" fill="#e4f3ed"/>
+  <text x="49" y="313" class="role">BLACK-BOX ASSERTIONS</text>
+  <text x="49" y="332" class="detail">The driver receives the expected source document. The harness records the requested path and read bound.</text>
+</svg>

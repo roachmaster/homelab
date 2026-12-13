@@ -37,6 +37,9 @@ worktree and receipts.
 
 ### Stage 1 feature approval
 
+Use [Feature to Main](.agents/skills/feature-to-main/SKILL.md) to take a feature
+from requirements and component design through BDD and Stage 1 evidence.
+
 The **Two-Evidence Merge Law** sets the only criteria for approving a feature
 to merge into `main`.
 
@@ -54,8 +57,8 @@ later transitions. Each stage evaluates its own versioned
 | --- | --- | --- | --- |
 | 1. `feature` → `main` | Feature worker and `forge-ci` produce the passing unit test run and passing component test report with applicable guards inside their suites. Component tests drive production `PreparedGroup` / `Bridge` behavior over in-memory doubles. Zero DB and zero NATS. | `merged` | Reject the merge and fix the feature branch. |
 | 2. `main` → `main_verified` | `forge-ci` and branch guardian: cross-crate `forge-scene` sagas with embedded NATS and disposable PostgreSQL 16 seeded via production registrars. Set `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`. Bind the report to the main commit and tree. | `main_embedded_passed` | Apply `TreeExactRevertCommit` and record an Order-2 defect in `FORGE_DEFECTS`. |
-| 3. `main_verified` → `rc` | Branch guardian and `forge-rc-smoke`: test the candidate with external PostgreSQL 16, NATS JetStream, K3s network and admission policies, and installed systemd/Helm credentials and mounts. | `rc_passed` | CAS-reset `rc`, emit `forge.guardian.main.excise`, and record an Order-3 defect. |
-| 4. `rc` → `/owned/latest` → `qa_verified` | Protected release publisher and orchestrator: record activation, then run live canary/smoke and all 28 ordered `make ui-qa` browser groups. | `deployed` on the rollout receipt, then `qa_passed` on green live QA | Roll back to `/owned/previous` and record an Order-4 defect. |
+| 3. `main_verified` → `rc` | Branch guardian and `forge-rc-smoke`: test the installed candidate over the network with real PostgreSQL 16 and NATS JetStream in a controlled test environment. Exercise K3s Helm charts, applicable IaC, admission policies, credentials, and mounts. See [RC test environment](docs/architecture/ci-pipeline.md#rc-test-environment). | `rc_passed` | CAS-reset `rc`, emit `forge.guardian.main.excise`, and record an Order-3 defect. |
+| 4. `rc` → `release` → `/owned/latest` → `qa_verified` | Protected release promoter, publisher and orchestrator: deploy the qualified revision, verify artifact placement and rollout events, then run live canary/smoke and all 28 ordered `make ui-qa` browser groups. See [Post-release verification](docs/architecture/release-procedure.md#post-release-verification). | `deployed` on the rollout receipt, then `qa_passed` on green live QA | Roll back to `/owned/previous` and record an Order-4 defect. |
 
 Stage facts and their evidence pointers are append-only. Each downstream
 promotion requires its own mechanical evidence. New findings go to
@@ -70,6 +73,10 @@ rules emit `policy_configuration_gap` and queue execution continues.
 Conversational holds carry no authority (GOV-02).
 
 Use the relevant skills in `.agents/skills` for engineering procedures.
+Use [Write Forge Main Tests](.agents/skills/write-forge-main-tests/SKILL.md)
+for in-process contract scenarios and cross-component Stage 2 verification.
+Each main-level service-to-service scenario covers one directed service edge
+and uses fixtures for participants outside that pair.
 
 | Activity | Required work and evidence |
 | --- | --- |

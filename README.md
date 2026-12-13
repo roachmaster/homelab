@@ -75,6 +75,26 @@ Bind scenarios with `forge_scene::bdd` and inject the fixtures when assembling
 the real component. [Write Forge BDD tests](.agents/skills/write-forge-bdd-tests/SKILL.md) ·
 [Pinpoint scenarios](.agents/skills/pinpoint-scenarios/SKILL.md)
 
+### Forge Source Agent component tests
+
+![The Source Agent Driver invokes the real agent directly. The Source Agent Harness provides a virtual disk and records filesystem requests.](docs/diagrams/mission-control-k3s/source-agent-component-test.svg)
+
+The Source Agent test design calls for black-box BDD scenarios. The **Forge Source Agent
+Driver** submits a typed inspection or source-read request to the agent’s entry
+point. The **Forge Source Agent Harness** implements the filesystem `IoClient`
+as an in-memory virtual disk. It seeds directory entries and file bytes, returns
+typed filesystem errors, and records operations such as `FsRequest::Read`.
+The real agent handles project admission and calls the production source task.
+[Source read contract](src/rust/ide/forge-ide/src/task/source.rs)
+
+Example scenarios for the source-read boundary:
+
+| Given | When | Then |
+| --- | --- | --- |
+| The agent can read an authorized project file whose seeded bytes match the inspected digest. | The driver requests the selected file. | The driver receives the expected text and digest. The harness records the requested path and read limit. |
+| The agent can read a project file whose bytes have changed since inspection. | The driver requests it with the earlier digest. | The agent returns a typed error and withholds the source document. |
+| The agent can enforce the caller’s project grant. | The driver requests a file from a project outside that grant. | The agent denies the request and the harness records zero disk operations. |
+
 ## Mission Control K3s workload snapshot
 
 [![Mission Control K3s workload diagram by namespace](docs/diagrams/mission-control-k3s/workloads.svg)](docs/diagrams/mission-control-k3s/workloads.svg)
