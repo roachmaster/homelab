@@ -116,6 +116,11 @@ impl World {
             &[&self.owner],
         )
         .unwrap();
+        db.execute_count(
+            "INSERT INTO forge_agent.delivery_projects(owner_id, project_alias, repository) VALUES($1, 'homelab', 'fixture/homelab')",
+            &[&self.owner],
+        )
+        .unwrap();
         self.task = Uuid::new_v4();
         self.event = Uuid::new_v4();
         self.kept = Uuid::new_v4();
