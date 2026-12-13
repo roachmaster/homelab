@@ -1082,7 +1082,13 @@ struct DefectBody {
     reverted: bool,
 }
 
-/// Parse the 10-field `release.service.restart_request@1` broker payload.
+/// Parse the `release.service.restart_request@1` broker payload.
+///
+/// The payload carries ten required fields. The forge-work DeliveryEvent
+/// envelope that the kernel outbox relay publishes additionally carries
+/// `promotion_seq` and `coupled_roles`; those are accepted and ignored
+/// here (ordering and coupling are the publisher/stager side's concern),
+/// so the bare form and the envelope form parse identically.
 pub fn parse_restart_payload(bytes: &[u8]) -> Result<RestartRequest, K8sError> {
     if bytes.len() > 8 * 1024 {
         return Err(K8sError::Validation("restart payload exceeds 8 KiB".into()));
@@ -1091,8 +1097,30 @@ pub fn parse_restart_payload(bytes: &[u8]) -> Result<RestartRequest, K8sError> {
         serde_json::from_slice(bytes).map_err(|err| K8sError::Parse(err.to_string()))?;
     let object = value
         .as_object()
-        .filter(|fields| fields.len() == 10)
-        .ok_or_else(|| K8sError::Validation("restart payload must have 10 fields".into()))?;
+        .ok_or_else(|| K8sError::Validation("restart payload must be a JSON object".into()))?;
+    // Closed field set: the ten required fields plus the two DeliveryEvent
+    // envelope fields. Anything else is a contract violation.
+    const ALLOWED_FIELDS: [&str; 12] = [
+        "schema_version",
+        "kind",
+        "event_id",
+        "service_role",
+        "namespace",
+        "deployment",
+        "from_version",
+        "target_version",
+        "promotion_seq",
+        "abi_epoch",
+        "staged_manifest_sha256",
+        "coupled_roles",
+    ];
+    for key in object.keys() {
+        if !ALLOWED_FIELDS.contains(&key.as_str()) {
+            return Err(K8sError::Validation(format!(
+                "unexpected restart payload field {key}"
+            )));
+        }
+    }
     let field = |name: &str| {
         object
             .get(name)

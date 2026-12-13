@@ -817,6 +817,39 @@ impl IoClient for FlakyDeploy {
     }
 }
 
+
+#[test]
+fn delivery_event_envelope_payload_is_accepted() {
+    // The kernel outbox relay publishes the forge-work DeliveryEvent
+    // envelope, which carries two fields beyond the bare broker payload
+    // (promotion_seq, coupled_roles). Reproduces the live 2026-12-13
+    // stall: every admitted restart request was dead-lettered with
+    // "restart payload must have 10 fields" before this fix.
+    let req = request("ci", "cicd", "forge-ci-planner", 6, 12);
+    let envelope = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "event_id": req.event_id,
+        "kind": "release.service.restart_request@1",
+        "service_role": req.service_role,
+        "namespace": req.namespace,
+        "deployment": req.deployment,
+        "from_version": req.from_version,
+        "target_version": req.target_version,
+        "promotion_seq": 6,
+        "abi_epoch": req.abi_epoch,
+        "staged_manifest_sha256": req.staged_manifest_sha256,
+        "coupled_roles": [["pg-proxy", "event-relay"], ["portal", "source-agent"]],
+    }))
+    .unwrap();
+    let parsed = parse_restart_payload(&envelope).unwrap();
+    assert_eq!(parsed.event_id, req.event_id);
+    assert_eq!(parsed.service_role, "ci");
+    assert_eq!(parsed.deployment, "forge-ci-planner");
+    assert_eq!(parsed.target_version, req.target_version);
+    assert_eq!(parsed.abi_epoch, req.abi_epoch);
+    assert_eq!(parsed.staged_manifest_sha256, req.staged_manifest_sha256);
+}
+
 #[test]
 fn malformed_restart_payload_dead_letters_immediately_and_does_not_head_block_valid_payload() {
     let driver = ScriptedJetStreamDriver::new();
@@ -918,7 +951,7 @@ fn malformed_restart_payload_dead_letters_immediately_and_does_not_head_block_va
     );
     assert!(
         dlq.failure_reason
-            .contains("restart payload must have 10 fields"),
+            .contains("missing abi_epoch"),
         "unexpected failure reason: {}",
         dlq.failure_reason
     );
