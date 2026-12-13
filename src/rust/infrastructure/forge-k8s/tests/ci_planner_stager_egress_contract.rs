@@ -416,3 +416,112 @@ fn ci_planner_stager_egress_is_gated_on_stager_enabled_and_rejects_missing_rules
         "expected kube-dns error, got: {err_dns}"
     );
 }
+
+#[test]
+fn mission_control_stagers_can_reach_jetstream_and_runner_dispatch() {
+    let env_dir = repo_root().join("src/resources/deploy/k8s/environments/mission-control");
+    let render = helm_render_task();
+    let mut missing = Vec::new();
+
+    for (role, release, namespace, enable_stager) in [
+        ("event-relay", "forge-event-relay", "cicd", false),
+        ("ci", CI_RELEASE, CI_NAMESPACE, false),
+        ("branch-guardian", "forge-branch-guardian", "cicd", false),
+        ("github-observer", "forge-github-observer", "cicd", false),
+        ("portal", "forge-portal", "mission-control", true),
+        ("mcp", "forge-mcp", "mission-control", true),
+        (
+            "source-agent",
+            "forge-source-agent",
+            "mission-control",
+            true,
+        ),
+        ("pg-proxy", "forge-pg-proxy", "database", true),
+    ] {
+        let mut set_values = BTreeMap::new();
+        let mut set_string_values = BTreeMap::new();
+        let (cidr, port) = if enable_stager {
+            // These overlays leave the stager disabled. Exercise opt-in with a
+            // different runner endpoint to verify that the rule is values-driven.
+            set_values.insert("ownedRelease.stager.enabled".into(), "true".into());
+            set_string_values.extend([
+                (
+                    "ownedRelease.stager.dispatchOrigin".into(),
+                    "http://192.0.2.10:19083".into(),
+                ),
+                (
+                    "ownedRelease.stager.dispatchSecret".into(),
+                    "test-stager-dispatch".into(),
+                ),
+                (
+                    "ownedRelease.stager.natsSecret".into(),
+                    "test-stager-nats".into(),
+                ),
+            ]);
+            ("192.0.2.10/32", 19083)
+        } else {
+            ("192.168.4.162/32", 18083)
+        };
+
+        let overlay = format!("forge-{role}.yaml");
+        let docs = render_docs(
+            &render,
+            HelmTemplateInput {
+                release: release.into(),
+                namespace: namespace.into(),
+                chart_dir: "forge-runtime".into(),
+                values_files: vec![env_dir.join(&overlay)],
+                set_values,
+                set_string_values,
+            },
+        );
+        assert!(
+            docs.iter().any(|doc| {
+                doc["kind"] == "Deployment"
+                    && doc["metadata"]["name"] == release
+                    && doc["spec"]["template"]["spec"]["containers"]
+                        .as_array()
+                        .is_some_and(|containers| {
+                            containers.iter().any(|c| c["name"] == "release-stager")
+                        })
+            }),
+            "{overlay} must render a release-stager"
+        );
+        let policy_name = format!("{release}-runtime");
+        let policy = docs
+            .iter()
+            .find(|doc| doc["kind"] == "NetworkPolicy" && doc["metadata"]["name"] == policy_name);
+        let egress = policy
+            .and_then(|doc| doc["spec"]["egress"].as_array())
+            .map_or(&[][..], Vec::as_slice);
+        let permits = |peer: Value, port: u16| {
+            egress.iter().any(|rule| {
+                rule["to"]
+                    .as_array()
+                    .is_some_and(|peers| peers.contains(&peer))
+                    && rule["ports"].as_array().is_some_and(|ports| {
+                        ports.contains(&json!({"protocol": "TCP", "port": port}))
+                    })
+            })
+        };
+        let mut jetstream = json!({
+            "podSelector": {"matchLabels": {"app.kubernetes.io/name": JETSTREAM_RELEASE}}
+        });
+        if namespace != CI_NAMESPACE {
+            jetstream["namespaceSelector"] = json!({
+                "matchLabels": {"kubernetes.io/metadata.name": CI_NAMESPACE}
+            });
+        }
+        if !permits(jetstream, 4222) {
+            missing.push(format!(
+                "{overlay} ({policy_name}): missing JetStream egress rule (TCP 4222)"
+            ));
+        }
+        if !permits(json!({"ipBlock": {"cidr": cidr}}), port) {
+            missing.push(format!(
+                "{overlay} ({policy_name}): missing runner-dispatch egress rule ({cidr} TCP {port})"
+            ));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}

@@ -1,4 +1,35 @@
-{{- if has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "branch-guardian" "github-observer" "github-ingress") }}
+{{- $stager := (.Values.ownedRelease | default dict).stager | default dict }}
+{{- $portalStager := and (eq .Values.role "portal") $stager.enabled }}
+{{- if or $portalStager (has .Values.role (list "pg-proxy" "ci" "mcp" "source-agent" "event-relay" "branch-guardian" "github-observer" "github-ingress")) }}
+{{- $guardian := eq .Values.role "branch-guardian" }}
+{{- $g := .Values.guardian | default dict }}
+{{- $relay := eq .Values.role "event-relay" }}
+{{- $observer := eq .Values.role "github-observer" }}
+{{- $ingress := eq .Values.role "github-ingress" }}
+{{- $stagerJetStream := and $stager.enabled (not (or $observer $ingress)) }}
+{{- $runnerCidrs := list }}
+{{- $dispatchPort := 18083 }}
+{{- if $guardian }}
+  {{- $runnerCidrs = $g.runnerCidrs }}
+  {{- $dispatchPort = int (default $dispatchPort $g.dispatchPort) }}
+{{- else if $observer }}
+  {{- $runnerCidrs = .Values.observer.runnerCidrs }}
+  {{- $dispatchPort = int .Values.observer.dispatchPort }}
+{{- else if $ingress }}
+  {{- $runnerCidrs = .Values.ingress.runnerCidrs }}
+  {{- $dispatchPort = int .Values.ingress.dispatchPort }}
+{{- else if $stager.enabled }}
+  {{- /* Use the sidecar's configured IP and port without changing Deployment values. */}}
+  {{- $origin := $stager.dispatchOrigin | default "" }}
+  {{- if regexMatch "^https?://([0-9]{1,3}\\.){3}[0-9]{1,3}(:[0-9]+)?$" $origin }}
+    {{- $hostPort := splitList ":" (get (urlParse $origin) "host") }}
+    {{- $runnerCidrs = list (printf "%s/32" (first $hostPort)) }}
+    {{- $dispatchPort = ternary 443 80 (hasPrefix "https://" $origin) }}
+    {{- if eq (len $hostPort) 2 }}
+      {{- $dispatchPort = int (last $hostPort) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -8,8 +39,11 @@ spec:
     matchLabels:
       app.kubernetes.io/name: {{ .Release.Name | quote }}
       forge.thedevex.com/role: {{ .Values.role | quote }}
+  {{- if $portalStager }}
+  policyTypes: [Egress]
+  {{- else }}
   policyTypes: [Ingress, Egress]
-  {{- if eq .Values.role "github-ingress" }}
+  {{- if $ingress }}
   ingress:
     {{- range $cidr := .Values.ingress.connectorCidrs }}
     - from:
@@ -29,10 +63,18 @@ spec:
   {{- else }}
   ingress: []
   {{- end }}
-  {{- if or (eq .Values.role "event-relay") (eq .Values.role "branch-guardian") }}
+  {{- end }}
+  {{- if or $relay $guardian $stagerJetStream }}
   egress:
     - to:
+        {{- if and $stagerJetStream (not (or $guardian $relay (eq .Values.role "ci"))) (ne .Release.Namespace "cicd") }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cicd
+          podSelector:
+        {{- else }}
         - podSelector:
+        {{- end }}
             matchLabels:
               app.kubernetes.io/name: forge-jetstream
       ports:
@@ -47,8 +89,7 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
-    {{- if eq .Values.role "branch-guardian" }}
-    {{- $g := .Values.guardian | default dict }}
+    {{- if $guardian }}
     {{- if $g.ciHostCidrs }}
     - to:
         {{- range $cidr := $g.ciHostCidrs }}
@@ -65,18 +106,8 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
-    {{- if $g.runnerCidrs }}
-    {{- $gPort := int (default 18083 $g.dispatchPort) }}
-    {{- range $cidr := $g.runnerCidrs }}
-    - to:
-        - ipBlock:
-            cidr: {{ $cidr | quote }}
-      ports:
-        - {protocol: TCP, port: {{ $gPort }}}
     {{- end }}
-    {{- end }}
-    {{- end }}
-  {{- else if eq .Values.role "github-observer" }}
+  {{- else if $observer }}
   egress:
     - to:
         - namespaceSelector:
@@ -88,7 +119,7 @@ spec:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
-    {{- if ((.Values.ownedRelease | default dict).stager | default dict).enabled }}
+    {{- if $stager.enabled }}
     - to:
         - podSelector:
             matchLabels:
@@ -103,40 +134,8 @@ spec:
       ports:
         - {protocol: TCP, port: 443}
     {{- end }}
-    {{- range $cidr := .Values.observer.runnerCidrs }}
-    - to:
-        - ipBlock:
-            cidr: {{ $cidr | quote }}
-      ports:
-        - {protocol: TCP, port: {{ int $.Values.observer.dispatchPort }}}
-    {{- end }}
-  {{- else if eq .Values.role "github-ingress" }}
+  {{- else if $ingress }}
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {protocol: UDP, port: 53}
-        - {protocol: TCP, port: 53}
-    {{- range $cidr := .Values.ingress.runnerCidrs }}
-    - to:
-        - ipBlock:
-            cidr: {{ $cidr | quote }}
-      ports:
-        - {protocol: TCP, port: {{ int $.Values.ingress.dispatchPort }}}
-    {{- end }}
-  {{- else if and (eq .Values.role "ci") (((.Values.ownedRelease | default dict).stager | default dict).enabled) }}
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: forge-jetstream
-      ports:
-        - {protocol: TCP, port: 4222}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -150,7 +149,14 @@ spec:
   {{- else }}
   egress: []
   {{- end }}
-{{- if eq .Values.role "github-observer" }}
+    {{- range $cidr := $runnerCidrs }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+      ports:
+        - {protocol: TCP, port: {{ $dispatchPort }}}
+    {{- end }}
+{{- if $observer }}
 ---
 apiVersion: v1
 kind: Service
