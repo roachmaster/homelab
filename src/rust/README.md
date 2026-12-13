@@ -1,4 +1,164 @@
-# Rust source sets — Forge implementations
+# Forge Rust architecture — workspace index
+
+Source baseline: [main 3cd569f8](https://github.com/roachmaster/homelab/commit/3cd569f81d4fa0f10830daeeee285d51cbaafba4).
+The ten peer Cargo manifests define 31 packages. Each workspace owns its
+Cargo.toml and Cargo.lock; src/rust is an index, not a Cargo workspace.
+The linked workspace guides describe public APIs and selected implementations.
+This index describes source architecture, not live deployment certification.
+
+## Workspace inventory
+
+| Workspace | Packages | Responsibility |
+| --- | --- | --- |
+| [kernel](kernel/README.md) | forge-core, forge-foundation, forge-clients, forge-template, forge-macros | Contracts, providers, native clients and generation |
+| [ci](ci/README.md) | forge-ci-common, forge-ci | CI contracts, planning and verification |
+| [ui](ui/README.md) | forge-ui, forge-ui-web, forge-web-host | Portable presentation, WASM and HTTP hosting |
+| [ide](ide/README.md) | forge-ide, forge-remote, forge-remote-https | Inspection, managed edits and authenticated transport |
+| [runtime](runtime/README.md) | forge-jobs, forge-usage, forge-work, forge-postgres | Durable work, execution, publication and stores |
+| [game](game/README.md) | forge-game-engine, forge-asset-pipeline, forge-playtest-web | Simulation, cooking and playtest infrastructure |
+| [authoring](authoring/README.md) | forge-agent, forge-doc-tools, forge-repo-tools, forge-scene | Agent composition, governance, documentation and BDD |
+| [infrastructure](infrastructure/README.md) | forge-host, forge-k8s | Native processes, cluster operations and release |
+| [interfaces](interfaces/README.md) | forge-local, forge-mcp | CLI and MCP boundaries |
+| [applications](applications/README.md) | forge-portal-web, forge-studio, forge-game-scout | Application-specific composition |
+
+## Production dependency graph
+
+Arrows point from consumer to dependency. This is the union of declared
+normal Forge dependencies, including optional and target-specific edges,
+not a resolved Cargo feature graph. Development-only edges are excluded.
+
+```mermaid
+graph TD
+  CI[ci] --> K[kernel]
+  UI[ui] --> K
+  IDE[ide] --> K
+  R[runtime] --> K
+  R --> CI
+  G[game] --> K
+  G --> UI
+  A[authoring] --> K
+  A --> IDE
+  I[infrastructure] --> K
+  I --> CI
+  I -.-> R
+  F[interfaces] --> K
+  F -.-> R
+  P[applications] --> K
+  P --> UI
+  P -.-> IDE
+  P -.-> R
+  P --> G
+```
+
+Solid edges have at least one nonoptional normal dependency declaration;
+dashed edges are exclusively optional at the workspace-pair level.
+For example applications -> game includes Scout's mandatory engine;
+Portal's game mount is optional. Target and feature selection still matter.
+Workspace dependency tables may declare aliases used only in tests;
+those declarations alone do not establish production edges.
+Authoring's BDD and consumer tests cross into runtime, infrastructure,
+interfaces and applications; CI also has runtime test dependencies.
+Do not infer a production cycle from those test relationships.
+
+## Build and verification order
+
+The [shipping index](workspaces.yaml) supplies the repository's canonical
+iteration order: kernel, ci, ui, ide, runtime, game, authoring,
+infrastructure, interfaces, applications. This is a valid production
+dependency-first sequence for the graph above. Cargo resolves package
+dependencies automatically; the order is a review/checkpoint strategy,
+not a requirement to manually link previously built binaries.
+
+| Wave | Workspaces | Verification focus |
+| --- | --- | --- |
+| 0 | kernel | Core contracts, provider scope, client feature omission |
+| 1 | ci, ui, ide | CI evidence, frame/transport contracts, rooted inspection |
+| 2 | runtime, game, authoring | Durable transitions, simulation, generation and governance |
+| 3 | infrastructure, interfaces, applications | Composition, ingress, release and application behavior |
+
+Waves are production-oriented. Test dependencies can pull later packages
+into earlier builds; do not claim independent test compilation or parallel
+safety solely from this graph. A shared target directory may serialize Cargo
+operations.
+
+From repository root:
+
+```bash
+make fetch-locked
+make check SET=kernel
+make test SET=kernel
+make check-deps
+make check-cargo-locks
+# Explicit peer manifest:
+cargo test --manifest-path src/rust/runtime/Cargo.toml --workspace --offline --locked
+# Full peer iteration:
+for set in kernel ci ui ide runtime game authoring infrastructure interfaces applications; do
+  cargo test --manifest-path "src/rust/$set/Cargo.toml" --workspace --offline --locked || exit 1
+done
+```
+
+Default-feature tests are not all-feature or minimal-feature proof. Use the
+workspace guides for targeted feature selections. Native, WASM, database,
+broker, browser and installed-host verification have different prerequisites.
+
+## Cross-workspace API map
+
+| Boundary | Contract owner | Consumer / adapter |
+| --- | --- | --- |
+| Factory, provider, Task, IoClient, Bridge | kernel / forge-core | All composition roots |
+| Process, filesystem, Git, broker clients | kernel / forge-clients | Runtime, infrastructure and authoring |
+| CI policy and receipts | ci / forge-ci-common | Runtime publication and infrastructure release |
+| View, frame, WASM ABI and asset generation | ui | Portal, Studio, playtest |
+| Inspection, source and managed-write contracts | ide | Agent and Portal |
+| WorkAdmissionPort, WorkDecisionPort, WorkReadPort | runtime / forge-work | PostgreSQL adapters and host composition |
+| WorkerStorePort, WorkspacePort, RunnerPort | runtime / forge-work | PostgreSQL and native host adapters |
+| UsageStorePort and provider metadata | runtime / forge-usage | PostgreSQL and worker composition |
+| GameSimulation, CookProfile, PlaytestGame | game | Scout |
+| BDD Steps and repository guards | authoring | Component tests and development gates |
+| K8sRequest, HelmRequest, release contracts | infrastructure | Cluster CLI and release orchestration |
+| MissionControlPort and MCP DTOs | interfaces | MCP backend and transport host |
+
+## Composition roots and end-to-end flows
+
+The following are conceptual integration paths, not a claim that every
+configured route or deployment is active.
+
+- Local: forge-local terminal -> typed command -> core bridge -> selected
+  node/disk/job client. Local OS credentials are not remote authentication.
+- IDE: Portal browser model -> generated worker transport -> native web host
+  -> authenticated remote IDE gateway -> rooted inspection/source/write task.
+  Managed writes require separate project authority and revision fences.
+- Coding: MCP or Portal ingress -> runner/work admission -> durable
+  PostgreSQL task/event state -> worker claim -> workspace and supervised
+  execution -> result/stop evidence -> protected CI -> publication.
+  Broker wakeups are not committed leases; CI plans are not receipts.
+- Release: protected main evidence -> artifact admission and distribution
+  -> role-specific staging -> restart/readiness -> activation or rollback.
+  The infrastructure guide distinguishes Helm promotion and restart consumer
+  role inventories.
+- Game: Scout authored levels and recipe -> asset pipeline -> cooked manifest
+  -> title WASM -> playtest host -> browser projection and replay.
+- Studio: Portal relay -> Studio project/build admission -> role-scoped
+  PostgreSQL store -> build worker -> signed bounded preview.
+
+## Evidence and maintenance
+
+Use Cargo manifests for package membership and dependency declarations,
+public exports and implementation for API behavior, tests for exercised
+behavior, and commit-bound receipts for verification. Deployment manifests
+describe configuration; observed runtime state requires separate evidence.
+Do not rewrite approved requirements merely to match an implementation defect.
+
+When adding or moving a capability, update the owning workspace guide,
+this index if a cross-workspace edge changes, the shipping index and
+dependency policy as appropriate, and the relevant requirement/test evidence.
+Keep core std-only and transport-neutral. Preserve consumer-owned typed
+contracts, explicit factory registration and admission before effects.
+
+The detailed guide below retains existing architectural invariants and
+operational references. Historical verification is explicitly labeled.
+
+## Detailed framework and operational reference
 
 The execution and command-description
 contracts are modules of `forge-core`. Optional source sets
@@ -39,10 +199,10 @@ payload fallback, transport library in core, global enum, global registry or ser
 - [`forge_local::terminal`](interfaces/forge-local/TERMINAL.md) supplies the ordinary `forge` binary using the local application and injected console I/O, with core-contract ownership. Its optional `durable-jobs` feature adds a separate Unix `forge-jobs` executable and the selected jobs/store/signal dependencies; those are not mandatory terminal or core dependencies.
 
 ```bash
-cargo run -p forge-local -- --help
-cargo run -p forge-local -- --node-id desk node.info
-cargo run -p forge-local -- --session
-cargo run -p forge-local --no-default-features -- node.status
+cargo run --manifest-path src/rust/interfaces/Cargo.toml -p forge-local -- --help
+cargo run --manifest-path src/rust/interfaces/Cargo.toml -p forge-local -- --node-id desk node.info
+cargo run --manifest-path src/rust/interfaces/Cargo.toml -p forge-local -- --session
+cargo run --manifest-path src/rust/interfaces/Cargo.toml -p forge-local --no-default-features -- node.status
 ```
 
 The default terminal enables disk and jobs; `--no-disk` / `--no-jobs` omit them at assembly. `--no-default-features` omits both modules; add `--features jobs` or `--features disk` to select one. The node module is the `forge-clients` `node` feature. Discovery/help and commands all pass the same bridge. Status means the node client responded, not that all resources are healthy. [Local jobs](interfaces/forge-local/JOBS.md) are volatile pure counters, not OS processes; only explicit step advances computation. No network or destructive file operations are added.
@@ -236,31 +396,11 @@ services or grant source approval by themselves.
 
 ## Run and check
 
-Working directory: **`src/rust/`**. Requires a current stable Rust toolchain with
-`rustfmt` and `clippy`; the dependency guard additionally uses Python 3's standard
-library. The core contracts remain dependency-light; the selected optional capabilities
-require the locked registry dependencies. Tests create only owned temporary/ephemeral
-fixtures, not operational credentials or an external service.
-Cargo.lock is committed; build output is ignored.
+Use the repository-root peer-manifest commands above. For individual core examples:
 
 ```bash
-cargo fmt --all -- --check
-cargo build --workspace --all-targets --all-features --offline --locked
-cargo test --workspace --all-features --offline --locked
-cargo test --workspace --all-features --release --offline --locked
-cargo test -p forge-core --offline --locked
-cargo test -p forge-local --no-default-features --features disk --offline --locked
-cargo clippy --workspace --all-targets --all-features --offline --locked -- -D warnings
-cargo clippy -p forge-local --all-targets --no-default-features --offline --locked -- -D warnings
-cargo test -p forge-local --no-default-features --offline --locked
-cargo clippy -p forge-local --all-targets --no-default-features --offline --locked -- -D warnings
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --offline --locked
-cargo run -p forge-local --bin forge --no-default-features --offline --locked -- node.info
-cargo run -p forge-local --bin forge --no-default-features --features jobs --offline --locked -- jobs.submit --help
-cargo run -p forge-local --bin forge --no-default-features --features disk --offline --locked -- disk.list --help
-cargo run -p forge-core --example in_process --offline --locked
-cargo run -p forge-core --example task_clients --offline --locked
-python3 scripts/check_dependencies.py
+cargo run --manifest-path src/rust/kernel/Cargo.toml -p forge-core --example in_process --offline --locked
+cargo run --manifest-path src/rust/kernel/Cargo.toml -p forge-core --example task_clients --offline --locked
 ```
 
 The `in_process` example constructs a capability-owned greeting enum, factory and host-owned
