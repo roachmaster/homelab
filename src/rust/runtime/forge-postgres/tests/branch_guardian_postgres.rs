@@ -366,7 +366,8 @@ fn pg_guardian_store_exercises_real_0087_claim_settle_excise_defects_and_prechec
             .collect();
         assert!(outbox_subjects.contains(&"forge.workspaces.wake".to_string()));
         assert!(outbox_subjects.contains(&"forge.guardian.rc.promoted".to_string()));
-        assert!(outbox_subjects.contains(&"forge.releases.ready".to_string()));
+        assert!(outbox_subjects
+            .contains(&forge_work::event_delivery::RELEASE_BUILD_REQUESTED_SUBJECT.to_string()));
         assert!(outbox_subjects.contains(&"forge.defects.rc.agy".to_string()));
         assert!(outbox_subjects.contains(&"forge.guardian.main.excise".to_string()));
         row.get(0)
