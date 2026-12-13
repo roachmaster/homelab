@@ -15,13 +15,13 @@ SCOPED_PROFILE = 'forge-sdlc-jenkins-v2'
 SCOPED_BRANCH_CHECKS = (
     ('/usr/bin/make', 'ci-preflight'),
     ('/usr/bin/make', 'ci'),
-    ('/usr/bin/python3', '-B', 'src/resources/deploy/mission-control/backend-suites.py', '--scope', 'branch'),
+    ('/usr/bin/python3', '-B', 'deploy/mission-control/backend-suites.py', '--scope', 'branch'),
 )
 
 SCOPED_MAIN_CHECKS = (
     ('/usr/bin/make', 'ci-verified'),
     ('/usr/bin/make', 'ui-qa'),
-    ('/usr/bin/python3', '-B', 'src/resources/deploy/mission-control/backend-suites.py', '--scope', 'main'),
+    ('/usr/bin/python3', '-B', 'deploy/mission-control/backend-suites.py', '--scope', 'main'),
 )
 
 V2_PROTECTED_PATHS = frozenset({
@@ -75,7 +75,7 @@ FEATURE_VARIANTS = (
     ('local-minimal', 'forge-local', '', False),
     ('terminal-jobs', 'forge-terminal', 'jobs', True),
     ('terminal-disk', 'forge-terminal', 'disk', True),
-    ('system-node', 'forge-clients', 'node', False),
+    ('system-node', 'forge-system', 'node', False),
     ('web-minimal', 'forge-ide-web', '', True),
 )
 
@@ -117,11 +117,11 @@ def event_phases_for_scope(branch_scope: str) -> tuple[CiPhase, ...]:
     if branch_scope == 'main':
         phases.extend((
             CiPhase('browser-journeys','browser',('/usr/bin/make','ui-qa'),'real-browser'),
-            CiPhase('backend-main','tests',('/usr/bin/python3','-B','src/resources/deploy/mission-control/backend-suites.py','--scope','main'),'backend-suites'),
+            CiPhase('backend-main','tests',('/usr/bin/python3','-B','deploy/mission-control/backend-suites.py','--scope','main'),'backend-suites'),
         ))
     else:
         phases.append(CiPhase('backend-memory','tests',('/usr/bin/python3','-B',
-            'src/resources/deploy/mission-control/backend-suites.py','--scope','branch'),'in-memory-backend'))
+            'deploy/mission-control/backend-suites.py','--scope','branch'),'in-memory-backend'))
     return tuple(phases)
 
 def checks_for_scope(branch_scope, profile=LEGACY_PROFILE):
