@@ -43,7 +43,7 @@ pub const FEATURE_VARIANTS: [(&str, &str, &str, bool); 10] = [
     ("local-minimal", "forge-local", "", false),
     ("terminal-jobs", "forge-terminal", "jobs", true),
     ("terminal-disk", "forge-terminal", "disk", true),
-    ("system-node", "forge-clients", "node", false),
+    ("system-node", "forge-system", "node", false),
     ("web-minimal", "forge-ide-web", "", true),
 ];
 
@@ -212,7 +212,7 @@ pub fn event_phases_for_scope(branch_scope: &str) -> Vec<CiPhase> {
             &[
                 "/usr/bin/python3",
                 "-B",
-                "src/resources/deploy/mission-control/backend-suites.py",
+                "deploy/mission-control/backend-suites.py",
                 "--scope",
                 "main",
             ],
@@ -225,7 +225,7 @@ pub fn event_phases_for_scope(branch_scope: &str) -> Vec<CiPhase> {
             &[
                 "/usr/bin/python3",
                 "-B",
-                "src/resources/deploy/mission-control/backend-suites.py",
+                "deploy/mission-control/backend-suites.py",
                 "--scope",
                 "branch",
             ],

@@ -85,7 +85,7 @@ pub fn scoped_branch_checks() -> Vec<Vec<String>> {
         &[
             "/usr/bin/python3",
             "-B",
-            "src/resources/deploy/mission-control/backend-suites.py",
+            "deploy/mission-control/backend-suites.py",
             "--scope",
             "branch",
         ],
@@ -99,7 +99,7 @@ pub fn scoped_main_checks() -> Vec<Vec<String>> {
         &[
             "/usr/bin/python3",
             "-B",
-            "src/resources/deploy/mission-control/backend-suites.py",
+            "deploy/mission-control/backend-suites.py",
             "--scope",
             "main",
         ],
