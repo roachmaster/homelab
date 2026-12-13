@@ -83,6 +83,16 @@ impl IoClient for ScriptedPointer {
                     previous_version: version(1),
                 })
             }
+            PointerRequest::EnsureLatest {
+                role,
+                target_version,
+            } => {
+                self.calls
+                    .lock()
+                    .expect("calls")
+                    .push(format!("ensure:{role}:{target_version}"));
+                Ok(PointerResponse::LatestEnsured)
+            }
             PointerRequest::PruneExcept { role, .. } => {
                 self.calls
                     .lock()
@@ -204,12 +214,15 @@ fn release_orchestrator_orders_restarts_watches_readiness_and_rolls_back() {
                 ensure(
                     calls
                         == vec![
+                            "ensure:pg-proxy:000002-abcdef01".to_string(),
                             "restart:forge-pg-proxy".to_string(),
                             format!("watch:forge-pg-proxy:{}", RELEASE_RESTART_BOUND.as_secs()),
                             "prune:pg-proxy".to_string(),
+                            "ensure:event-relay:000002-abcdef01".to_string(),
                             "restart:forge-event-relay".to_string(),
                             format!("watch:forge-event-relay:{}", RELEASE_RESTART_BOUND.as_secs()),
                             "prune:event-relay".to_string(),
+                            "ensure:portal:000002-abcdef01".to_string(),
                             "restart:forge-portal".to_string(),
                             format!("watch:forge-portal:{}", RELEASE_RESTART_BOUND.as_secs()),
                             "prune:portal".to_string(),
