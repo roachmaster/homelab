@@ -45,6 +45,7 @@ where
     ) -> Result<DrivePacketClaimDisposition, DrivePacketError> {
         let (head, events) = self.load_scoped_timeline(correlation_id)?;
         if head.status.is_terminal() {
+            self.untrack_lease(correlation_id);
             return Ok(DrivePacketClaimDisposition::AlreadyTerminal {
                 correlation_id,
                 status: head.status.as_str().to_string(),
@@ -52,6 +53,7 @@ where
         }
         if head.status == OrchestrationStatus::Leased {
             if head.lease_token == Some(input.lease_token) {
+                self.track_lease(correlation_id);
                 let job = self.build_claimed_job(&head, &events, input.lease_token)?;
                 return Ok(DrivePacketClaimDisposition::Acquired(Box::new(job)));
             }
@@ -115,6 +117,7 @@ where
             ));
         };
         let job = self.build_claimed_job(&committed.head, &events, input.lease_token)?;
+        self.track_lease(job.correlation_id);
         Ok(DrivePacketClaimDisposition::Acquired(Box::new(job)))
     }
 
@@ -152,6 +155,7 @@ where
         };
         let (_, events) = self.load_scoped_timeline(committed.head.correlation_id)?;
         let job = self.build_claimed_job(&committed.head, &events, input.lease_token)?;
+        self.track_lease(job.correlation_id);
         Ok(DrivePacketClaimDisposition::Acquired(Box::new(job)))
     }
 
@@ -181,6 +185,7 @@ where
             let (final_stage, status, result_revision, main_updated) =
                 outcome_projection(&input.outcome);
             let seq = u64::try_from(existing.seq).unwrap_or(0);
+            self.untrack_lease(head.correlation_id);
             return Ok(DrivePacketSettled {
                 request_id: input.request_id,
                 correlation_id: head.correlation_id,
@@ -286,6 +291,7 @@ where
             ));
         };
         let sequence = u64::try_from(committed.event.seq).unwrap_or(0);
+        self.untrack_lease(committed.head.correlation_id);
 
         Ok(DrivePacketSettled {
             request_id: input.request_id,
@@ -303,7 +309,7 @@ where
         })
     }
 
-    fn load_scoped_timeline(
+    pub(crate) fn load_scoped_timeline(
         &self,
         correlation_id: Uuid,
     ) -> Result<(OrchestrationHead, Vec<SubEventRecord>), DrivePacketError> {

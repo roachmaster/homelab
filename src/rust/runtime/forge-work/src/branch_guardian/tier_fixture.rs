@@ -313,8 +313,8 @@ pub(super) fn evaluate_release(qualified: Option<QualifyingReceipt>) -> Decision
                 let payload: serde_json::Value =
                     serde_json::from_slice(&notifications[0].payload).unwrap();
                 assert_eq!(payload["schema_version"], 1);
-                let event_id: uuid::Uuid =
-                    serde_json::from_value(payload["event_id"].clone()).unwrap();
+                let event_id =
+                    uuid::Uuid::parse_str(payload["event_id"].as_str().unwrap()).unwrap();
                 assert!(!event_id.is_nil());
                 assert_eq!(payload["kind"], "release.build.requested");
                 assert_eq!(payload["candidate_oid"], candidate.oid);

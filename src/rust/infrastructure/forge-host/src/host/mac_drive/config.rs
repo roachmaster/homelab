@@ -1,11 +1,12 @@
 //! Strict JSON configuration parser and invariants for `forge-mac-drive-worker`.
 
+use super::hygiene::{validate_remote_url, MacDriveHygieneSpec};
 use forge_work::worker::drive_ingest::DriveIngestExecutorConfig;
 use serde_json::{Map, Value};
 use std::path::PathBuf;
 
 const MAX_CONFIG_BYTES: usize = 64 * 1024;
-const ALLOWED_KEYS: [&str; 20] = [
+const ALLOWED_KEYS: [&str; 22] = [
     "worker_id",
     "dispatch_url",
     "credential_file",
@@ -19,9 +20,11 @@ const ALLOWED_KEYS: [&str; 20] = [
     "scratch_worktree_root",
     "git_binary",
     "git_remote",
+    "git_remote_url",
     "git_author_name",
     "git_author_email",
     "git_ssh_command",
+    "deploy_key_path",
     "plan_commit_subdir",
     "candidate_test_argv",
     "pull_request_verify_argv",
@@ -38,6 +41,8 @@ pub struct MacDriveWorkerConfig {
     pub lease_ttl_secs: u64,
     pub pull_wait_ms: u64,
     pub poll_when_idle: bool,
+    pub git_remote_url: Option<String>,
+    pub deploy_key_path: Option<PathBuf>,
     pub executor: DriveIngestExecutorConfig,
 }
 
@@ -87,6 +92,16 @@ impl MacDriveWorkerConfig {
             return Err("pull_wait_ms must be between 25 and 30000".into());
         }
         let poll_when_idle = opt_bool(obj, "poll_when_idle", false)?;
+        let git_remote_url = opt_str(obj, "git_remote_url")?;
+        if let Some(url) = &git_remote_url {
+            validate_remote_url(url).map_err(|e| e.to_string())?;
+        }
+        let deploy_key_path = opt_str(obj, "deploy_key_path")?.map(PathBuf::from);
+        if let Some(key_path) = &deploy_key_path {
+            if !key_path.is_absolute() {
+                return Err("deploy_key_path must be an absolute path".into());
+            }
+        }
 
         let executor = DriveIngestExecutorConfig {
             worker_id: req_str(obj, "worker_id")?,
@@ -117,8 +132,23 @@ impl MacDriveWorkerConfig {
             lease_ttl_secs,
             pull_wait_ms,
             poll_when_idle,
+            git_remote_url,
+            deploy_key_path,
             executor,
         })
+    }
+
+    /// Build the typed startup hygiene specification for this worker configuration.
+    pub fn hygiene_spec(&self) -> MacDriveHygieneSpec {
+        MacDriveHygieneSpec {
+            repo_mirror_dir: self.executor.repo_mirror_dir.clone(),
+            git_binary: self.executor.git_binary.clone(),
+            git_remote: self.executor.git_remote.clone(),
+            expected_remote_url: self.git_remote_url.clone(),
+            git_ssh_command: self.executor.git_ssh_command.clone(),
+            deploy_key_path: self.deploy_key_path.clone(),
+            git_timeout_secs: self.executor.git_timeout_secs,
+        }
     }
 }
 

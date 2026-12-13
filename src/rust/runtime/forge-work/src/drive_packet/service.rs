@@ -1,6 +1,7 @@
 //! Admitted Drive packet orchestration service backed by `KernelStoreRequest` (`PgKernelStore`
 //! in production, `MemoryKernelStore` in offline tests).
 
+use super::reaper::DrivePacketReapReport;
 use super::settlement_types::{
     DrivePacketClaimDisposition, DrivePacketClaimInput, DrivePacketDispatchOutcome,
     DrivePacketSettleInput, DrivePacketSettled,
@@ -18,9 +19,11 @@ use crate::kernel::{
 use forge_core::io_client::IoClient;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+const MAX_TRACKED_LEASES: usize = 1024;
 
 /// Fixed UUIDv5 namespace isolating Drive packet correlation and sub-event identities.
 pub(crate) const DRIVE_PACKET_NAMESPACE: Uuid = Uuid::from_bytes([
@@ -94,6 +97,16 @@ pub trait DrivePacketDispatchPort: Send + Sync {
             "drive packet settle is not supported by this dispatch port".into(),
         ))
     }
+
+    /// Reap at most `max_reap` expired leases among orchestrations tracked by this service.
+    fn reap_tracked_expired_leases(
+        &self,
+        _max_reap: usize,
+    ) -> Result<DrivePacketReapReport, DrivePacketError> {
+        Err(DrivePacketError::Unavailable(
+            "drive packet lease reaping is not supported by this dispatch port".into(),
+        ))
+    }
 }
 
 /// Capability service committing orchestration head, sub-events, immutable manifest/receipt
@@ -103,6 +116,7 @@ pub struct DrivePacketService<S> {
     pub(crate) allowed_projects: BTreeSet<String>,
     pub(crate) store: S,
     pub(crate) clock_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    pub(crate) tracked_leases: Mutex<BTreeSet<Uuid>>,
 }
 
 impl<S> DrivePacketService<S> {
@@ -136,7 +150,30 @@ impl<S> DrivePacketService<S> {
             allowed_projects,
             store,
             clock_ms,
+            tracked_leases: Mutex::new(BTreeSet::new()),
         })
+    }
+
+    pub(crate) fn track_lease(&self, correlation_id: Uuid) {
+        if let Ok(mut guard) = self.tracked_leases.lock() {
+            if !guard.contains(&correlation_id) && guard.len() >= MAX_TRACKED_LEASES {
+                let _ = guard.pop_first();
+            }
+            guard.insert(correlation_id);
+        }
+    }
+
+    pub(crate) fn untrack_lease(&self, correlation_id: Uuid) {
+        if let Ok(mut guard) = self.tracked_leases.lock() {
+            guard.remove(&correlation_id);
+        }
+    }
+
+    pub(crate) fn tracked_lease_snapshot(&self) -> Vec<Uuid> {
+        self.tracked_leases
+            .lock()
+            .map(|guard| guard.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     pub fn owner_id(&self) -> &str {
@@ -191,6 +228,13 @@ where
         let input = input.normalize_and_validate()?;
         self.admit_settle(input)
     }
+
+    fn reap_tracked_expired_leases(
+        &self,
+        max_reap: usize,
+    ) -> Result<DrivePacketReapReport, DrivePacketError> {
+        DrivePacketService::reap_tracked_expired_leases(self, max_reap)
+    }
 }
 
 impl<S> DrivePacketService<S>
@@ -242,24 +286,7 @@ where
             .map_err(map_kernel_error)?;
         let manifest_sha256 = artifact.sha256.clone();
 
-        let delivery_event = DeliveryEvent {
-            schema_version: DELIVERY_SCHEMA_VERSION,
-            event_id: sub_event_id,
-            kind: DeliveryKind::TaskDispatch {
-                task_id: correlation_id,
-                profile: MAC_DRIVE_INGEST_PROFILE.to_string(),
-            },
-        };
-        let wakeup_bytes = delivery_event
-            .to_payload()
-            .map_err(|e| DrivePacketError::invalid(e.to_string()))?;
-        let wakeup_json: Value = serde_json::from_slice(&wakeup_bytes)
-            .map_err(|e| DrivePacketError::invalid(e.to_string()))?;
-        let wakeup = OutboxWakeup {
-            stream_name: TASK_STREAM.to_string(),
-            subject: MAC_DRIVE_INGEST_SUBJECT.to_string(),
-            payload: wakeup_json,
-        };
+        let wakeup = build_dispatch_wakeup(sub_event_id, correlation_id)?;
 
         let initial_stage = input.packet_kind.initial_stage().to_string();
         let overview = build_overview(&input, &manifest_sha256);
@@ -325,6 +352,30 @@ where
             replayed: committed.replayed,
         })
     }
+}
+
+pub(crate) fn build_dispatch_wakeup(
+    sub_event_id: Uuid,
+    correlation_id: Uuid,
+) -> Result<OutboxWakeup, DrivePacketError> {
+    let delivery_event = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: sub_event_id,
+        kind: DeliveryKind::TaskDispatch {
+            task_id: correlation_id,
+            profile: MAC_DRIVE_INGEST_PROFILE.to_string(),
+        },
+    };
+    let wakeup_bytes = delivery_event
+        .to_payload()
+        .map_err(|e| DrivePacketError::invalid(e.to_string()))?;
+    let wakeup_json: Value = serde_json::from_slice(&wakeup_bytes)
+        .map_err(|e| DrivePacketError::invalid(e.to_string()))?;
+    Ok(OutboxWakeup {
+        stream_name: TASK_STREAM.to_string(),
+        subject: MAC_DRIVE_INGEST_SUBJECT.to_string(),
+        payload: wakeup_json,
+    })
 }
 
 pub(crate) fn derive_uuid(scope: &str, owner: &str, subject: &str, idempotency_key: &str) -> Uuid {
