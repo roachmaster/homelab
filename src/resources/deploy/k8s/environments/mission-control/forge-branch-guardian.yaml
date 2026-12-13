@@ -28,6 +28,12 @@ guardian:
   dispatchBaseUrl: "http://192.168.4.162:18083"
   dispatchPort: 18083
   dispatchCredentialsSecret: "forge-branch-guardian-dispatch"
+  # Scoped bearer token and ClusterIP Service target for Forge CI Order-2 (`guardian.order2.verify@1`) calls.
+  ciServiceName: "forge-ci-planner"
+  ciServiceNamespace: "cicd"
+  ciServicePort: 8792
+  ciDispatchPath: "/forge/v1/dispatch"
+  ciDispatchCredentialsSecret: "forge-branch-guardian-ci-dispatch"
   rcSmokeSourcePath: "/var/lib/forge/rc-source"
   # Official GitHub API HTTPS IPv4 ranges (https://api.github.com/meta).
   githubCidrs:

@@ -43,6 +43,7 @@
 {{- $agentSource = required "pin endpoint.sourcePath for the owned source agent" .Values.endpoint.sourcePath -}}
 {{- end -}}
 {{- $endpointPort := ternary 8791 9443 $mcp -}}
+{{- $ciPort := int (default 8792 ((.Values.ci | default dict).listenPort)) -}}
 {{- $endpointConfig := ternary "/etc/homelab-forge/mcp/server.json" (default "" (default dict .Values.endpoint).configPath) $mcp -}}
 {{- $uid := default 10080 (get (dict "mcp" 988 "source-agent" 999 "portal" 996 "event-relay" 10081 "branch-guardian" 10085 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
 {{- $gid := default 10080 (get (dict "mcp" 982 "source-agent" 988 "portal" 987 "event-relay" 10081 "branch-guardian" 10085 "github-observer" 10083 "github-ingress" 10084) .Values.role) -}}
@@ -94,7 +95,7 @@ data:
   config.json: |
     {
       "mode":"planning",
-      "bind_addr":"127.0.0.1:8792",
+      "bind_addr":{{ printf "127.0.0.1:%d" $ciPort | quote }},
       "state_dir":"/var/lib/forge-ci-service",
       "results_root":"/var/lib/forge-ci-service/results",
       "max_output_bytes":{{ int64 .Values.ci.logging.maxOutputBytes }},
@@ -376,6 +377,15 @@ spec:
             {{- if $g.dispatchCredentialsSecret }}
             - {name: FORGE_GUARDIAN_DISPATCH_TOKEN_FILE, value: "/run/forge-guardian-dispatch/token"}
             {{- end }}
+            {{- if $g.ciServiceName }}
+            {{- $gCiNs := default .Release.Namespace $g.ciServiceNamespace }}
+            {{- $gCiPort := int (default 8792 $g.ciServicePort) }}
+            {{- $gCiPath := default "/forge/v1/dispatch" $g.ciDispatchPath }}
+            - {name: FORGE_CI_DISPATCH_URL, value: {{ printf "http://%s.%s.svc.cluster.local:%d%s" $g.ciServiceName $gCiNs $gCiPort $gCiPath | quote }}}
+            {{- end }}
+            {{- if $g.ciDispatchCredentialsSecret }}
+            - {name: FORGE_CI_DISPATCH_TOKEN_FILE, value: "/run/forge-guardian-ci-dispatch/token"}
+            {{- end }}
             {{- if $g.rcSmokeSourcePath }}
             - {name: FORGE_RC_SMOKE_SOURCE_PATH, value: {{ $g.rcSmokeSourcePath | quote }}}
             {{- end }}
@@ -414,6 +424,9 @@ spec:
           {{- if $ingress }}
           ports:
             - {name: webhook, containerPort: {{ int .Values.ingress.listenPort }}, protocol: TCP}
+          {{- else if $ci }}
+          ports:
+            - {name: http, containerPort: {{ $ciPort }}, protocol: TCP}
           {{- end }}
           {{- if or $ci $endpoint $relay $guardian $observer $ingress }}
           resources:
@@ -461,6 +474,9 @@ spec:
             {{- end }}
             {{- if $g.dispatchCredentialsSecret }}
             - {name: guardian-dispatch-token, mountPath: /run/forge-guardian-dispatch, readOnly: true}
+            {{- end }}
+            {{- if $g.ciDispatchCredentialsSecret }}
+            - {name: guardian-ci-dispatch-token, mountPath: /run/forge-guardian-ci-dispatch, readOnly: true}
             {{- end }}
             {{- else if $observer }}
             - {name: private, mountPath: /opt/forge/private, readOnly: true}
@@ -649,6 +665,14 @@ spec:
             items:
               - {key: token, path: token}
         {{- end }}
+        {{- if $g.ciDispatchCredentialsSecret }}
+        - name: guardian-ci-dispatch-token
+          secret:
+            secretName: {{ $g.ciDispatchCredentialsSecret | quote }}
+            defaultMode: 0440
+            items:
+              - {key: token, path: token}
+        {{- end }}
         {{- else if $observer }}
         - name: private
           emptyDir:
@@ -756,6 +780,24 @@ spec:
     - name: webhook
       port: {{ int .Values.ingress.listenPort }}
       targetPort: webhook
+      protocol: TCP
+{{- else if $ci }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: {{ .Release.Name | quote }}
+    forge.thedevex.com/role: {{ .Values.role | quote }}
+  ports:
+    - name: http
+      port: {{ $ciPort }}
+      targetPort: http
       protocol: TCP
 {{- end }}
 {{- end }}
