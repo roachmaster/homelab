@@ -73,6 +73,46 @@ where
         export_captures(&self.fs, run_dir, &self.config.repo_root, reviewed_on)
     }
 
+    /// Capture an allowlisted K3s cluster inventory report through `kubectl`
+    /// over the injected process and filesystem `IoClient` ports.
+    pub fn capture_k3s_report(&self, kubeconfig: &Path, output: &Path) -> Result<(), DocError> {
+        let captured_at_utc = crate::k3s::now_utc_iso();
+        self.capture_k3s_report_at(kubeconfig, output, &captured_at_utc)
+    }
+
+    /// Capture an allowlisted K3s cluster inventory report with an explicit
+    /// UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), preserving deterministic testing.
+    pub fn capture_k3s_report_at(
+        &self,
+        kubeconfig: &Path,
+        output: &Path,
+        captured_at_utc: &str,
+    ) -> Result<(), DocError> {
+        if kubeconfig.as_os_str().is_empty() {
+            return Err(DocError::Config(
+                "K3s kubeconfig path must not be empty".into(),
+            ));
+        }
+        if output.as_os_str().is_empty() {
+            return Err(DocError::Config("K3s output path must not be empty".into()));
+        }
+        if kubeconfig == output {
+            return Err(DocError::Config(
+                "K3s kubeconfig and report output must have different paths".into(),
+            ));
+        }
+        let json = crate::k3s::capture(&self.process, kubeconfig, captured_at_utc)?;
+        match self.fs.execute(DocFsRequest::WriteBytes {
+            path: output.into(),
+            bytes: json.into_bytes(),
+        })? {
+            DocFsResponse::Unit => Ok(()),
+            _ => Err(DocError::Io(
+                "K3s report write returned an unexpected response".into(),
+            )),
+        }
+    }
+
     /// Render the workload inventory without contacting the cluster.
     pub fn render_k3s_diagram(&self, report: &Path, output: &Path) -> Result<(), DocError> {
         self.render_k3s_report(report, output, crate::k3s::render)

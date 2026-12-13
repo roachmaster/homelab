@@ -1,9 +1,12 @@
 //! Pure rendering of an allowlisted, point-in-time K3s workload report.
 
+mod capture;
 mod components;
 mod dag;
 mod report;
 mod schema;
+
+pub(crate) use capture::{capture, now_utc_iso};
 
 use crate::ports::DocError;
 use forge_template::{Template, Value};

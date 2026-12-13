@@ -1,10 +1,10 @@
 use crate::ports::DocError;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 const MAX_REPORT_BYTES: usize = 1024 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ResourceReport {
     pub schema_version: u32,
@@ -12,21 +12,21 @@ pub(super) struct ResourceReport {
     pub namespaces: Vec<Namespace>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Namespace {
     pub name: String,
     pub deployments: Vec<Deployment>,
     #[serde(default)]
     pub statefulsets: Vec<Deployment>,
+    pub pods: Vec<Pod>,
     #[serde(default)]
     pub claims: Vec<Claim>,
     #[serde(default)]
     pub cronjobs: Vec<String>,
-    pub pods: Vec<Pod>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Deployment {
     pub name: String,
@@ -34,14 +34,14 @@ pub(super) struct Deployment {
     pub ready: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Claim {
     pub name: String,
     pub phase: ClaimPhase,
 }
 
-#[derive(Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum ClaimPhase {
     Bound,
     Pending,
@@ -49,7 +49,7 @@ pub(super) enum ClaimPhase {
     Unknown,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Pod {
     pub name: String,
@@ -58,7 +58,7 @@ pub(super) struct Pod {
     pub controller_kind: Option<String>,
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub(super) enum Phase {
     Running,
     Succeeded,

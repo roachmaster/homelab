@@ -70,4 +70,53 @@ fn forge_doc_tools_cli_help_and_argument_validation() {
         .unwrap()
         .status
         .success());
+    assert!(!doc_bin()
+        .arg("k3s-capture")
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!doc_bin()
+        .args(["k3s-capture", "--kubeconfig", "/tmp/k.yaml"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!doc_bin()
+        .args(["k3s-capture", "--kubeconfig"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!doc_bin()
+        .args(["k3s-capture", "--output", "/tmp/out.json"])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!doc_bin()
+        .args([
+            "k3s-capture",
+            "--kubeconfig",
+            "/tmp/k.yaml",
+            "--output",
+            "/tmp/out.json",
+            "--bad",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(!doc_bin()
+        .args([
+            "k3s-capture",
+            "--kubeconfig",
+            "/tmp/same.yaml",
+            "--output",
+            "/tmp/same.yaml",
+        ])
+        .output()
+        .unwrap()
+        .status
+        .success());
 }
