@@ -41,15 +41,28 @@ from a clean target before claiming green.
 
 ## Knowledge in layers
 
-1. **Unit tests** explore basic behaviors — the building blocks of the
-   mathematical universe: parsers, validators, state transitions, digest
-   math. Pure logic, no I/O.
-2. **Component tests** establish the boundaries: one crate's boot registrar,
-   freeze behavior, and port contracts, exercised over its own doubles.
-3. **End-to-end tests, in memory**, compose the proven blocks and boundaries
-   through the expressed context and replay the sagas, asserting ordered
-   event streams, correlation continuity, revision progression, and terminal
-   convergence. They never re-test what the lower layers already pin.
+1. **Feature → main.** Unit tests explore pure behaviors such as parsers,
+   validators, transitions and digest math. Component tests exercise the
+   production registrar, freeze behavior, Bridge and port contracts over
+   in-memory doubles. In-memory saga scenarios pin event order, correlation,
+   revision progression and convergence without repeating lower-level cases.
+   Branch tests run with zero DB and zero NATS. Under the Two-Evidence Merge
+   Law, the green unit test run and component test report for the exact
+   candidate tree establish `merged`.
+2. **Main → main verified.** Cross-crate `forge-scene` integration sagas
+   exercise production composition with embedded NATS and disposable
+   PostgreSQL 16 seeded through production registrars. The report for the
+   main commit and tree establishes `main_embedded_passed`.
+3. **Main verified → RC.** `forge-rc-smoke` exercises the release candidate
+   against external PostgreSQL 16, NATS JetStream, K3s network and admission
+   policies, and installed systemd/Helm credentials and mounts. The green
+   smoke report establishes `rc_passed`.
+4. **RC → live QA.** The protected release path activates `/owned/latest` and
+   records `deployed` on the rollout receipt. Live canary/smoke and the ordered
+   `make ui-qa` browser groups establish `qa_passed`.
+
+Each stage owns its evidence and failure continuation. See the
+[four-stage SDLC](../../../AGENTS.md#2-four-stage-sdlc).
 
 ## Failure is an event, not a stop
 
