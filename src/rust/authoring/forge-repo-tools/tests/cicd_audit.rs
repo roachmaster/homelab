@@ -466,12 +466,18 @@ fn process_exec_guard_is_wired_and_ci_runs_hygiene_before_compile() {
     let hy_pos = ci_section
         .find("$(MAKE) check-process-exec")
         .expect("check-process-exec must run in make ci");
+    let reach_pos = ci_section
+        .find("$(MAKE) check-reachability")
+        .expect("check-reachability must run in make ci");
+    let cred_pos = ci_section
+        .find("$(MAKE) check-credential-parity")
+        .expect("check-credential-parity must run in make ci");
     let build_pos = ci_section
         .find("$(MAKE) build")
         .expect("make ci must invoke build");
     assert!(
-        hy_pos < build_pos,
-        "check-process-exec must run before workspace build in make ci"
+        hy_pos < build_pos && reach_pos < build_pos && cred_pos < build_pos,
+        "static guards must run before workspace build in make ci"
     );
 
     let verified_section = makefile
@@ -497,12 +503,18 @@ fn process_exec_guard_is_wired_and_ci_runs_hygiene_before_compile() {
         .iter()
         .find(|s| s["name"] == "Formatting, portal style, and DAG guard")
         .expect("hygiene step exists");
+    let hygiene_run = hygiene["run"].as_str().unwrap();
     assert!(
-        hygiene["run"]
-            .as_str()
-            .unwrap()
-            .contains("make check-process-exec"),
+        hygiene_run.contains("make check-process-exec"),
         "pr-fast-gate must invoke make check-process-exec"
+    );
+    assert!(
+        hygiene_run.contains("make check-reachability"),
+        "pr-fast-gate must invoke make check-reachability"
+    );
+    assert!(
+        hygiene_run.contains("make check-credential-parity"),
+        "pr-fast-gate must invoke make check-credential-parity"
     );
 }
 

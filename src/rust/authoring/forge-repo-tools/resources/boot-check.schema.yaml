@@ -21,3 +21,43 @@ fields:
           package: { schema: text, required: true }
           target: { schema: text, required: true }
     required: true
+  reachability:
+    schema:
+      type: object
+      allow_unknown: false
+      fields:
+        deferred_consumers:
+          schema:
+            type: list
+            item:
+              type: object
+              allow_unknown: false
+              fields:
+                stream: { schema: text, required: true }
+                consumer: { schema: text, required: true }
+                owner_slice: { schema: text, required: true }
+                reason: { schema: text, required: true }
+          required: true
+        deferred_registrars:
+          schema:
+            type: list
+            item:
+              type: object
+              allow_unknown: false
+              fields:
+                registrar: { schema: text, required: true }
+                owner_slice: { schema: text, required: true }
+                reason: { schema: text, required: true }
+          required: true
+        required_production_entrypoints:
+          schema:
+            type: list
+            item:
+              type: object
+              allow_unknown: false
+              fields:
+                kind: { schema: text, required: true }
+                name: { schema: text, required: true }
+                caller_hint: { schema: text, required: true }
+          required: true
+    required: true

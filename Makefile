@@ -54,7 +54,7 @@ selected_rows = if [ -n "$$SET" ]; then \
 	elif [ -n "$$FEATURES" ]; then $(forge_repo) workspace-features "$$FORGE_RUST_ROOT" "$$FEATURES"; \
 	else $(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT"; fi
 
-.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec build-affected check-affected test-affected pre-ci-gate reap-targets reap-targets-dry-run lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps check-feature-matrix ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
+.PHONY: help build check fmt fmt-check portal-style-check dead-code ast-yaml rust-ast check-imports check-file-lines check-process-exec check-reachability check-credential-parity build-affected check-affected test-affected pre-ci-gate reap-targets reap-targets-dry-run lint test test-release test-compile test-release-compile ci-ui-compile doc check-deps check-feature-matrix ci ci-preflight ci-verified ci-main backend-suites node-runtime-mount-test run session template ide remote agent asm ui ui-build game-cook ui-check release-assets ui-qa ui-qa-check
 
 help:
 	@printf '%s\n' \
@@ -68,6 +68,8 @@ help:
 	  '  make check-imports     Imports / pub use + forge-core layer DAG check' \
 	  '  make check-file-lines  Reject any Rust source file >= 1,000 lines' \
 	  '  make check-process-exec Reject unapproved raw subprocess spawns' \
+	  '  make check-reachability Reject unwired registrars, destinations, or JetStream consumers' \
+	  '  make check-credential-parity Verify bidirectional systemd LoadCredential parity' \
 	  '  make build-affected    Rebuild changed + strictly 1-hop direct dependents (no transitive)' \
 	  '  make check-affected    Type-check changed + strictly 1-hop direct dependents' \
 	  '  make test-affected     Test changed + strictly 1-hop direct dependents (includes dev edges)' \
@@ -223,6 +225,10 @@ check-file-lines:
 	@$(forge_repo) rust-ast "$$FORGE_RUST_ROOT" --max-lines 999
 check-process-exec:
 	@$(forge_repo) check-process-exec "$$FORGE_RUST_ROOT"
+check-reachability:
+	@$(forge_repo) check-reachability "$(ROOT)"
+check-credential-parity:
+	@$(forge_repo) check-credential-parity "$(ROOT)"
 
 # Fixed gates: selection overrides cannot accidentally narrow CI.
 ci:
@@ -232,6 +238,8 @@ ci:
 	$(MAKE) check-deps SET=
 	$(MAKE) check-file-lines SET=
 	$(MAKE) check-process-exec SET=
+	$(MAKE) check-reachability SET=
+	$(MAKE) check-credential-parity SET=
 	$(MAKE) build check lint test test-release doc PACKAGE= FEATURES= ALL_FEATURES=1 NO_DEFAULT_FEATURES=0 SET=
 	$(MAKE) lint PACKAGE= FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=0 SET=
 	$(MAKE) test lint PACKAGE=forge-remote-https FEATURES= ALL_FEATURES=0 NO_DEFAULT_FEATURES=1 SET=

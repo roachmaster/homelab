@@ -9,11 +9,17 @@ use crate::audit_postgres::{audit_postgres_connections, PostgresConnectionSite};
 use crate::boot_check::{check_boot, BootReceipt};
 use crate::cargo_tools::{run_cargo_helper, CargoHelperOptions, CargoHelperOutcome};
 use crate::check_core_layers::{check_core_layers, CoreLayerFinding};
+use crate::check_credential_parity::{check_credential_parity, CredentialParityReport};
 use crate::check_dependencies::{check_dependencies, DependencyCheckReport};
 use crate::check_imports::{check_workspace_imports, ImportFinding};
 use crate::check_process_exec::{check_process_exec, ProcessExecReport};
+use crate::check_reachability::{check_reachability, ReachabilityReport};
 use crate::check_test_summary::{check_test_summary_file, TestSummary};
 use crate::conflict_scan::{run_conflict_scan, ConflictContext, ConflictScanInput};
+use crate::contract_validators::{
+    validate_comprehension_manifest_file, validate_requirement_contract_file,
+    ContractValidationReport,
+};
 use crate::dead_code::{run_dead_code, DeadCodeOptions, DeadCodeOutcome};
 use crate::error::RepoToolError;
 use crate::merge_orchestrate::{
@@ -239,6 +245,35 @@ where
         root: Option<&Path>,
     ) -> Result<ProcessExecReport, RepoToolError> {
         check_process_exec(&self.fs, root.unwrap_or(&self.rust_root))
+    }
+
+    pub fn check_reachability(
+        &self,
+        root: Option<&Path>,
+    ) -> Result<ReachabilityReport, RepoToolError> {
+        check_reachability(&self.fs, root.unwrap_or(&self.repo_root))
+    }
+
+    pub fn check_credential_parity(
+        &self,
+        root: Option<&Path>,
+    ) -> Result<CredentialParityReport, RepoToolError> {
+        check_credential_parity(&self.fs, root.unwrap_or(&self.repo_root))
+    }
+
+    pub fn validate_requirement_contract(
+        &self,
+        path: &Path,
+    ) -> Result<ContractValidationReport, RepoToolError> {
+        validate_requirement_contract_file(&self.fs, path)
+    }
+
+    pub fn validate_comprehension_manifest(
+        &self,
+        manifest_path: &Path,
+        contract_path: Option<&Path>,
+    ) -> Result<ContractValidationReport, RepoToolError> {
+        validate_comprehension_manifest_file(&self.fs, manifest_path, contract_path)
     }
 
     pub fn audit_postgres_connections(

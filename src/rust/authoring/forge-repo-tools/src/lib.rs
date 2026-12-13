@@ -12,11 +12,14 @@ pub mod boot;
 pub mod boot_check;
 pub mod cargo_tools;
 pub mod check_core_layers;
+pub mod check_credential_parity;
 pub mod check_dependencies;
 pub mod check_imports;
 pub mod check_process_exec;
+pub mod check_reachability;
 pub mod check_test_summary;
 pub mod conflict_scan;
+pub mod contract_validators;
 pub mod dead_code;
 pub mod error;
 pub mod merge_orchestrate;
@@ -54,6 +57,9 @@ pub use cargo_tools::{
     feature_args, run_cargo_helper, split_shell_words, CargoHelperOptions, CargoHelperOutcome,
 };
 pub use check_core_layers::{check_core_layers, CoreLayerFinding};
+pub use check_credential_parity::{
+    check_credential_parity, CredentialParityFinding, CredentialParityReport, UnitParitySummary,
+};
 pub use check_dependencies::{
     check_dependencies, validate_packages, DependencyCheckReport, ALLOWED_EDGES,
 };
@@ -62,11 +68,20 @@ pub use check_process_exec::{
     check_process_exec, ProcessExecReport, ProcessSiteEntry, LEGACY_DEBT, STREAMING_EXCEPTIONS,
     UNIVERSAL_ADAPTERS,
 };
+pub use check_reachability::{check_reachability, ReachabilityFinding, ReachabilityReport};
 pub use check_test_summary::{check_test_summary_file, parse_and_check_test_summary, TestSummary};
 pub use conflict_scan::{
     classify_conflicts, default_generated_rules, run_conflict_scan, ClassifiedConflict,
     ConflictAction, ConflictClass, ConflictContext, ConflictEvidence, ConflictFacts,
     ConflictScanInput, GeneratorRule, HumanEditEvidence, ScanVerdict,
+};
+pub use contract_validators::{
+    parse_contract_document, validate_comprehension_against_contract,
+    validate_comprehension_manifest_file, validate_comprehension_manifest_str,
+    validate_comprehension_manifest_value, validate_requirement_contract_file,
+    validate_requirement_contract_str, validate_requirement_contract_value, ContractKind,
+    ContractValidationReport, DocumentFormat, FieldValidationError, COMPREHENSION_MANIFEST_FIELDS,
+    REQUIREMENT_CONTRACT_FIELDS,
 };
 pub use dead_code::{
     analyze_rust_ast_layer, build_compiler_profiles, default_report_path, run_dead_code,
