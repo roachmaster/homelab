@@ -701,5 +701,6 @@ ORDER BY version;
 \ir verify-work-queue-claiming.sql
 \ir verify-stage1-evidence-authority.sql
 \ir verify-claim-workspace-order-binding.sql
+\ir verify-stage-scoped-policy-binding.sql
 
 COMMIT;

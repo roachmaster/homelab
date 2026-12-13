@@ -36,6 +36,10 @@ SELECT 'CREATE ROLE forge_event_relay LOGIN NOINHERIT'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'forge_event_relay')
 \gexec
 
+SELECT 'CREATE ROLE forge_ci_verifier LOGIN NOINHERIT'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'forge_ci_verifier')
+\gexec
+
 DO $check$
 BEGIN
     IF EXISTS (
@@ -43,17 +47,17 @@ BEGIN
         WHERE rolname IN (
             'forge_agent_owner', 'forge_agent', 'forge_gpu_worker',
             'forge_coding_worker', 'forge_coding_reconciler',
-            'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay', 'forge_workspace_supervisor'
+            'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay', 'forge_workspace_supervisor', 'forge_ci_verifier'
         )
           AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls
                OR rolcanlogin <> (rolname <> 'forge_agent_owner')
-               OR (rolname IN ('forge_gpu_worker', 'forge_coding_worker', 'forge_coding_reconciler', 'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay', 'forge_workspace_supervisor') AND rolinherit))
+               OR (rolname IN ('forge_gpu_worker', 'forge_coding_worker', 'forge_coding_reconciler', 'forge_pg_proxy', 'muse_proxy_writer', 'forge_event_relay', 'forge_workspace_supervisor', 'forge_ci_verifier') AND rolinherit))
     ) OR EXISTS (
         SELECT FROM pg_auth_members
-        WHERE roleid='forge_workspace_supervisor'::regrole OR member IN (
+        WHERE roleid IN ('forge_workspace_supervisor'::regrole, 'forge_ci_verifier'::regrole) OR member IN (
             'forge_agent_owner'::regrole, 'forge_agent'::regrole, 'forge_gpu_worker'::regrole,
             'forge_coding_worker'::regrole, 'forge_coding_reconciler'::regrole,
-            'forge_pg_proxy'::regrole, 'muse_proxy_writer'::regrole, 'forge_event_relay'::regrole, 'forge_workspace_supervisor'::regrole
+            'forge_pg_proxy'::regrole, 'muse_proxy_writer'::regrole, 'forge_event_relay'::regrole, 'forge_workspace_supervisor'::regrole, 'forge_ci_verifier'::regrole
         )
     ) THEN
         RAISE EXCEPTION 'Existing Forge roles have unexpected privileges';
@@ -80,3 +84,4 @@ GRANT CONNECT ON DATABASE forge_agent TO forge_pg_proxy;
 GRANT CONNECT ON DATABASE forge_agent TO muse_proxy_writer;
 GRANT CONNECT ON DATABASE forge_agent TO forge_event_relay;
 GRANT CONNECT ON DATABASE forge_agent TO forge_workspace_supervisor;
+GRANT CONNECT ON DATABASE forge_agent TO forge_ci_verifier;

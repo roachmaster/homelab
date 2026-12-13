@@ -1,6 +1,6 @@
 -- Idempotent production enrollment for `forge_kernel.{principals, capability_grants, frozen_policies}`.
 --
--- Runs strictly inside a `forge_agent_owner` management transaction (after M55/M83,
+-- Runs strictly inside a `forge_agent_owner` management transaction (after M96,
 -- runtime DB roles hold SELECT-only access on `principals` and `capability_grants`).
 -- Parameterized by psql variables `forge_owner` (default `mission-control`) and
 -- `forge_project` (default `homelab`). Re-running produces zero row drift.
@@ -30,6 +30,12 @@ BEGIN
          WHERE version = 83 AND name = 'fsm_event_kernel'
     ) THEN
         RAISE EXCEPTION 'migration 0083 (fsm_event_kernel) must be applied before kernel enrollment';
+    END IF;
+    IF NOT EXISTS (
+        SELECT FROM forge_agent.schema_migrations
+         WHERE version = 96 AND name = 'stage_scoped_policy_binding'
+    ) OR pg_catalog.to_regrole('forge_ci_verifier') IS NULL THEN
+        RAISE EXCEPTION 'Stage-1 enrollment requires migration 0096 and the provisioned forge_ci_verifier login';
     END IF;
 END;
 $guard$;
@@ -176,5 +182,52 @@ SELECT pg_catalog.encode(
        spec
   FROM desired_policies
 ON CONFLICT (policy_digest) DO NOTHING;
+
+-- Select the Stage-1 policy for subsequent admissions in this owner/project.
+-- The compact policy document uses the same key order as the Rust codec.
+WITH policy(spec) AS (
+    VALUES ('{"component_test_report":{"execution_profile":"stage1","suite":"component","verifier":"forge-ci-verifier"},"policy_version":"stage1-1","schema_version":1,"unit_test_run":{"execution_profile":"stage1","suite":"unit","verifier":"forge-ci-verifier"}}'::text)
+), frozen AS (
+    INSERT INTO forge_kernel.frozen_policies (policy_digest, policy_kind, spec)
+    SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(spec, 'UTF8')), 'hex'),
+           'stage1_feature_merge', spec::jsonb
+      FROM policy
+    ON CONFLICT (policy_digest) DO NOTHING
+)
+INSERT INTO forge_kernel.stage_policy_defaults (owner_id, project_alias, policy_scope, policy_digest)
+SELECT :'forge_owner', :'forge_project', 'stage1_feature_merge',
+       pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(spec, 'UTF8')), 'hex')
+  FROM policy
+ON CONFLICT (owner_id, project_alias, policy_scope) DO UPDATE
+   SET policy_digest = EXCLUDED.policy_digest
+ WHERE forge_kernel.stage_policy_defaults.policy_digest IS DISTINCT FROM EXCLUDED.policy_digest;
+
+SELECT pg_catalog.set_config('forge.kernel_owner', :'forge_owner', true),
+       pg_catalog.set_config('forge.kernel_boundary', 'internal', true);
+
+INSERT INTO forge_kernel.principal_session_bindings
+    (db_role, principal_id, owner_id, visibility_boundary, active)
+VALUES ('forge_ci_verifier', 'forge-ci-verifier', :'forge_owner', 'internal', true)
+ON CONFLICT (db_role) DO UPDATE
+   SET active = true, updated_at = pg_catalog.clock_timestamp()
+ WHERE forge_kernel.principal_session_bindings.principal_id = EXCLUDED.principal_id
+   AND forge_kernel.principal_session_bindings.owner_id = EXCLUDED.owner_id
+   AND forge_kernel.principal_session_bindings.visibility_boundary = EXCLUDED.visibility_boundary
+   AND NOT forge_kernel.principal_session_bindings.active;
+
+DO $verify_enrollment$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM forge_kernel.principal_session_bindings b
+          JOIN forge_kernel.principals p USING (principal_id, owner_id)
+         WHERE b.db_role = 'forge_ci_verifier'
+           AND b.principal_id = 'forge-ci-verifier'
+           AND b.visibility_boundary = 'internal'
+           AND b.active
+    ) THEN
+        RAISE EXCEPTION 'Dedicated Stage-1 verifier login has an incompatible principal binding';
+    END IF;
+END;
+$verify_enrollment$;
 
 COMMIT;
