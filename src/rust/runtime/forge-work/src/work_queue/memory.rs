@@ -12,6 +12,7 @@
 //! - `transition_block_decisions` (`authorization_gate`, `resolved_at = None`) without state change
 
 use super::port::{WorkQueueRequest, WorkQueueResponse};
+use super::telemetry::{compute_dora_metrics, compute_toc_telemetry, TelemetryDefectRcaRecord};
 use super::types::{
     compute_dynamic_rank, required_stage_facts_for_advance, touched_files_intersect,
     validate_owner_id, validate_project_alias, validate_terminal_closure, AdvanceStageInput,
@@ -55,6 +56,7 @@ struct State {
     stage_facts: Vec<StageFactRecord>,
     block_decisions: HashMap<Uuid, TransitionBlockDecision>,
     claim_workspace_bindings: HashMap<Uuid, WorkClaimWorkspaceBinding>,
+    defect_rcas: Vec<TelemetryDefectRcaRecord>,
     locked_work_items: HashSet<Uuid>,
 }
 
@@ -95,6 +97,12 @@ impl MemoryWorkQueueStore {
             visibility_boundary,
             state: Arc::clone(&self.state),
         }
+    }
+
+    /// Seed a `DefectRca` projection for in-memory DORA-5 / defect-escape telemetry tests.
+    pub fn seed_defect_rca(&self, record: TelemetryDefectRcaRecord) {
+        let mut st = self.state.lock().expect("memory work queue mutex");
+        st.defect_rcas.push(record);
     }
 
     /// Enroll or update a principal (`forge_kernel.principals`).
@@ -1223,6 +1231,74 @@ impl IoClient for MemoryWorkQueueStore {
                         .then_with(|| a.claim_id.cmp(&b.claim_id))
                 });
                 Ok(WorkQueueResponse::ClaimWorkspaceBindings(rows))
+            }
+            WorkQueueRequest::ReadDoraMetrics(query) => {
+                query.validate()?;
+                let st = self.state.lock().expect("memory work queue mutex");
+                let items: Vec<&WorkItemRecord> = st
+                    .work_items
+                    .values()
+                    .filter(|w| self.visible_item(w) && w.project_alias == query.project_alias)
+                    .collect();
+                let facts: Vec<&StageFactRecord> = st
+                    .stage_facts
+                    .iter()
+                    .filter(|f| {
+                        f.owner_id == self.owner_id
+                            && self.visibility_boundary.can_observe(f.visibility_boundary)
+                            && f.project_alias == query.project_alias
+                    })
+                    .collect();
+                let blocks: Vec<&TransitionBlockDecision> = st
+                    .block_decisions
+                    .values()
+                    .filter(|b| self.visible_block(b) && b.project_alias == query.project_alias)
+                    .collect();
+                let rcas: Vec<&TelemetryDefectRcaRecord> = st
+                    .defect_rcas
+                    .iter()
+                    .filter(|r| {
+                        r.owner_id == self.owner_id && r.project_alias == query.project_alias
+                    })
+                    .collect();
+                Ok(WorkQueueResponse::DoraMetrics(compute_dora_metrics(
+                    &self.owner_id,
+                    &query.project_alias,
+                    &items,
+                    &facts,
+                    &blocks,
+                    &rcas,
+                )))
+            }
+            WorkQueueRequest::ReadTocTelemetry(query) => {
+                query.validate()?;
+                let st = self.state.lock().expect("memory work queue mutex");
+                let items: Vec<&WorkItemRecord> = st
+                    .work_items
+                    .values()
+                    .filter(|w| self.visible_item(w) && w.project_alias == query.project_alias)
+                    .collect();
+                let blocks: Vec<&TransitionBlockDecision> = st
+                    .block_decisions
+                    .values()
+                    .filter(|b| self.visible_block(b) && b.project_alias == query.project_alias)
+                    .collect();
+                let rcas: Vec<&TelemetryDefectRcaRecord> = st
+                    .defect_rcas
+                    .iter()
+                    .filter(|r| {
+                        r.owner_id == self.owner_id && r.project_alias == query.project_alias
+                    })
+                    .collect();
+                Ok(WorkQueueResponse::TocTelemetry(compute_toc_telemetry(
+                    &self.owner_id,
+                    &query.project_alias,
+                    &items,
+                    &blocks,
+                    &rcas,
+                    query.include_resolved_gates,
+                    query.now_unix_ms,
+                )))
             }
         }
     }

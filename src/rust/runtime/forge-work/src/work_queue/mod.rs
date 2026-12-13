@@ -4,6 +4,7 @@ pub mod boot;
 pub mod memory;
 pub mod port;
 pub mod service;
+pub mod telemetry;
 pub mod types;
 
 #[cfg(test)]
@@ -17,6 +18,11 @@ pub use boot::{
 pub use memory::MemoryWorkQueueStore;
 pub use port::{WorkQueueRequest, WorkQueueResponse};
 pub use service::WorkQueueService;
+pub use telemetry::{
+    compute_dora_metrics, compute_toc_telemetry, percentile_cont, DefectEscapeRow,
+    DoraMetricsQuery, DoraMetricsView, TelemetryDefectRcaRecord, TocAuthorizationGateDwellRow,
+    TocAuthorizationGateSummaryView, TocTelemetryQuery, TocTelemetryView, TocWipAgingRow,
+};
 pub use types::{
     compute_dynamic_rank, empty_metadata, normalize_touched_files,
     required_stage_facts_for_advance, touched_files_intersect, validate_terminal_closure,

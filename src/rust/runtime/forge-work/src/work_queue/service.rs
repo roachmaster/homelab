@@ -3,6 +3,7 @@
 //! and authorization-gate block decisions).
 
 use super::port::{WorkQueueRequest, WorkQueueResponse};
+use super::telemetry::{DoraMetricsQuery, DoraMetricsView, TocTelemetryQuery, TocTelemetryView};
 use super::types::{
     empty_metadata, validate_owner_id, validate_project_alias, AdvanceStageInput,
     BacklogEnqueueInput, BlockKind, ClaimWorkInput, ClaimWorkspaceOrderBindingInput,
@@ -498,6 +499,46 @@ where
             WorkQueueResponse::ClaimWorkspaceBindings(rows) => Ok(rows),
             _ => Err(WorkQueueError::Store(
                 "unexpected store response for ListClaimWorkspaceBindings".into(),
+            )),
+        }
+    }
+
+    /// Read DORA-5 delivery metrics for `project_alias` from the `0090` telemetry surface.
+    pub fn read_dora_metrics(
+        &self,
+        project_alias: impl Into<String>,
+    ) -> Result<DoraMetricsView, WorkQueueError> {
+        let query = DoraMetricsQuery::new(project_alias);
+        query.validate()?;
+        self.ensure_project_allowed(&query.project_alias)?;
+        match self
+            .store
+            .execute(WorkQueueRequest::ReadDoraMetrics(query))?
+        {
+            WorkQueueResponse::DoraMetrics(view) => Ok(view),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ReadDoraMetrics".into(),
+            )),
+        }
+    }
+
+    /// Read TOC WIP aging, authorization-gate wait dwell intervals, and defect escape clusters.
+    pub fn read_toc_telemetry(
+        &self,
+        project_alias: impl Into<String>,
+        include_resolved_gates: bool,
+    ) -> Result<TocTelemetryView, WorkQueueError> {
+        let query =
+            TocTelemetryQuery::new(project_alias, include_resolved_gates, (self.clock_ms)());
+        query.validate()?;
+        self.ensure_project_allowed(&query.project_alias)?;
+        match self
+            .store
+            .execute(WorkQueueRequest::ReadTocTelemetry(query))?
+        {
+            WorkQueueResponse::TocTelemetry(view) => Ok(view),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ReadTocTelemetry".into(),
             )),
         }
     }

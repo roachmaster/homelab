@@ -1,5 +1,6 @@
 //! Driven `IoClient` port contract for `MemoryWorkQueueStore` and `PgWorkQueueStore`.
 
+use super::telemetry::{DoraMetricsQuery, DoraMetricsView, TocTelemetryQuery, TocTelemetryView};
 use super::types::{
     AdvanceStageInput, BacklogEnqueueInput, ClaimWorkInput, ClaimedWorkItem, EnqueuedWorkItem,
     OpenBlockDecisionInput, PacketSettleIntakeInput, RecordStageFactInput,
@@ -47,10 +48,15 @@ pub enum WorkQueueRequest {
     FindClaimBindingByWriterJobUid { writer_job_uid: Uuid },
     /// List immutable claim -> workspace-order bindings recorded for `work_item_id` (newest first).
     ListClaimWorkspaceBindings { work_item_id: Uuid },
+    /// Read DORA-5 metrics from the `0090` telemetry view (`forge_kernel.dora_metrics_v`).
+    ReadDoraMetrics(DoraMetricsQuery),
+    /// Read TOC WIP aging, authorization-gate dwell intervals, and defect escape clusters
+    /// from the `0090` telemetry views.
+    ReadTocTelemetry(TocTelemetryQuery),
 }
 
 /// Typed responses returned by `WorkQueueRequest`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum WorkQueueResponse {
     Enqueued(EnqueuedWorkItem),
     PacketEnqueued(Vec<EnqueuedWorkItem>),
@@ -69,4 +75,6 @@ pub enum WorkQueueResponse {
     ClaimSeq(i64),
     ClaimWorkspaceBinding(Option<WorkClaimWorkspaceBinding>),
     ClaimWorkspaceBindings(Vec<WorkClaimWorkspaceBinding>),
+    DoraMetrics(DoraMetricsView),
+    TocTelemetry(TocTelemetryView),
 }

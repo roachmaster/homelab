@@ -1,6 +1,6 @@
 //! Static MCP tool registry descriptors.
 
-use super::request::DRIVE_PACKET_NOTIFY_TOOL;
+use super::request::{DORA_METRICS_TOOL, DRIVE_PACKET_NOTIFY_TOOL, TOC_TELEMETRY_TOOL};
 
 /// Static description of one MCP tool. The registry is data, so the
 /// protocol layer, the help surface, and the contract tests all derive
@@ -55,6 +55,18 @@ pub const TOOLS: &[ToolDescriptor] = &[
         read_only: false,
         destructive: false,
         summary: "Notify Mission Control of a staged Google Drive packet.",
+    },
+    ToolDescriptor {
+        name: DORA_METRICS_TOOL,
+        read_only: true,
+        destructive: false,
+        summary: "Read DORA-5 delivery metrics computed from 0090 stage facts and defects.",
+    },
+    ToolDescriptor {
+        name: TOC_TELEMETRY_TOOL,
+        read_only: true,
+        destructive: false,
+        summary: "Read TOC WIP aging, authorization-gate wait dwell, and defect escape clusters.",
     },
 ];
 

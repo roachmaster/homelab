@@ -5,9 +5,10 @@ use crate::io_client::{ColumnError, DatabaseRow};
 use chrono::{DateTime, Utc};
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_queue::{
-    BlockKind, IntakeKind, StageFact, StageFactRecord, TerminalOutcome, TransitionBlockDecision,
-    WorkClaimWorkspaceBinding, WorkDependencyEdge, WorkItemKind, WorkItemRecord, WorkQueueError,
-    WorkState,
+    BlockKind, DefectEscapeRow, DoraMetricsView, IntakeKind, StageFact, StageFactRecord,
+    TerminalOutcome, TocAuthorizationGateDwellRow, TocAuthorizationGateSummaryView, TocWipAgingRow,
+    TransitionBlockDecision, WorkClaimWorkspaceBinding, WorkDependencyEdge, WorkItemKind,
+    WorkItemRecord, WorkQueueError, WorkState,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -188,5 +189,97 @@ pub(super) fn decode_claim_workspace_binding(
         workspace_order_lease: row.try_get("workspace_order_lease").map_err(col_err)?,
         writer_job_uid: row.try_get("writer_job_uid").map_err(col_err)?,
         claimed_at_ms: claimed_at.timestamp_millis(),
+    })
+}
+
+pub(super) fn decode_dora_metrics(row: &DatabaseRow) -> Result<DoraMetricsView, WorkQueueError> {
+    Ok(DoraMetricsView {
+        owner_id: row.try_get("owner_id").map_err(col_err)?,
+        project_alias: row.try_get("project_alias").map_err(col_err)?,
+        deployment_count: row.try_get("deployment_count").map_err(col_err)?,
+        active_span_days: row.try_get("active_span_days").map_err(col_err)?,
+        deployment_frequency_per_day: row
+            .try_get("deployment_frequency_per_day")
+            .map_err(col_err)?,
+        lead_time_seconds_avg: row.try_get("lead_time_seconds_avg").map_err(col_err)?,
+        lead_time_seconds_p50: row.try_get("lead_time_seconds_p50").map_err(col_err)?,
+        failed_deployment_count: row.try_get("failed_deployment_count").map_err(col_err)?,
+        change_fail_percentage: row.try_get("change_fail_percentage").map_err(col_err)?,
+        recovered_failure_count: row.try_get("recovered_failure_count").map_err(col_err)?,
+        failed_deployment_recovery_seconds_avg: row
+            .try_get("failed_deployment_recovery_seconds_avg")
+            .map_err(col_err)?,
+        failed_deployment_recovery_seconds_p50: row
+            .try_get("failed_deployment_recovery_seconds_p50")
+            .map_err(col_err)?,
+        rework_deployment_count: row.try_get("rework_deployment_count").map_err(col_err)?,
+        deployment_rework_rate_percentage: row
+            .try_get("deployment_rework_rate_percentage")
+            .map_err(col_err)?,
+    })
+}
+
+pub(super) fn decode_toc_wip_aging(row: &DatabaseRow) -> Result<TocWipAgingRow, WorkQueueError> {
+    let state_raw: String = row.try_get("work_state").map_err(col_err)?;
+    let oldest_entered_at: DateTime<Utc> = row.try_get("oldest_entered_at").map_err(col_err)?;
+    Ok(TocWipAgingRow {
+        owner_id: row.try_get("owner_id").map_err(col_err)?,
+        project_alias: row.try_get("project_alias").map_err(col_err)?,
+        work_state: WorkState::parse(&state_raw)?,
+        wip_count: row.try_get("wip_count").map_err(col_err)?,
+        min_dwell_seconds: row.try_get("min_dwell_seconds").map_err(col_err)?,
+        avg_dwell_seconds: row.try_get("avg_dwell_seconds").map_err(col_err)?,
+        max_dwell_seconds: row.try_get("max_dwell_seconds").map_err(col_err)?,
+        p95_dwell_seconds: row.try_get("p95_dwell_seconds").map_err(col_err)?,
+        oldest_entered_at_unix_ms: oldest_entered_at.timestamp_millis(),
+    })
+}
+
+pub(super) fn decode_toc_gate_summary(
+    row: &DatabaseRow,
+) -> Result<TocAuthorizationGateSummaryView, WorkQueueError> {
+    Ok(TocAuthorizationGateSummaryView {
+        owner_id: row.try_get("owner_id").map_err(col_err)?,
+        project_alias: row.try_get("project_alias").map_err(col_err)?,
+        total_gate_decisions: row.try_get("total_gate_decisions").map_err(col_err)?,
+        open_gate_decisions: row.try_get("open_gate_decisions").map_err(col_err)?,
+        resolved_gate_decisions: row.try_get("resolved_gate_decisions").map_err(col_err)?,
+        total_wait_dwell_seconds: row.try_get("total_wait_dwell_seconds").map_err(col_err)?,
+        avg_wait_dwell_seconds: row.try_get("avg_wait_dwell_seconds").map_err(col_err)?,
+        max_wait_dwell_seconds: row.try_get("max_wait_dwell_seconds").map_err(col_err)?,
+        p95_wait_dwell_seconds: row.try_get("p95_wait_dwell_seconds").map_err(col_err)?,
+    })
+}
+
+pub(super) fn decode_toc_gate_dwell(
+    row: &DatabaseRow,
+) -> Result<TocAuthorizationGateDwellRow, WorkQueueError> {
+    let blocked_at: DateTime<Utc> = row.try_get("blocked_at").map_err(col_err)?;
+    let resolved_at: Option<DateTime<Utc>> = row.try_get("resolved_at").map_err(col_err)?;
+    Ok(TocAuthorizationGateDwellRow {
+        decision_id: row.try_get("decision_id").map_err(col_err)?,
+        owner_id: row.try_get("owner_id").map_err(col_err)?,
+        project_alias: row.try_get("project_alias").map_err(col_err)?,
+        work_item_id: row.try_get("work_item_id").map_err(col_err)?,
+        transition: row.try_get("transition").map_err(col_err)?,
+        rule_id: row.try_get("rule_id").map_err(col_err)?,
+        policy_version: row.try_get("policy_version").map_err(col_err)?,
+        blocked_at_unix_ms: blocked_at.timestamp_millis(),
+        resolved_at_unix_ms: resolved_at.map(|dt| dt.timestamp_millis()),
+        is_open: row.try_get("is_open").map_err(col_err)?,
+        wait_dwell_seconds: row.try_get("wait_dwell_seconds").map_err(col_err)?,
+    })
+}
+
+pub(super) fn decode_defect_escape(row: &DatabaseRow) -> Result<DefectEscapeRow, WorkQueueError> {
+    Ok(DefectEscapeRow {
+        owner_id: row.try_get("owner_id").map_err(col_err)?,
+        project_alias: row.try_get("project_alias").map_err(col_err)?,
+        expected_catch_stage: row.try_get("expected_catch_stage").map_err(col_err)?,
+        caught_at_stage: row.try_get("caught_at_stage").map_err(col_err)?,
+        defect_code: row.try_get("defect_code").map_err(col_err)?,
+        defect_category: row.try_get("defect_category").map_err(col_err)?,
+        defect_count: row.try_get("defect_count").map_err(col_err)?,
+        escaped_count: row.try_get("escaped_count").map_err(col_err)?,
     })
 }

@@ -105,6 +105,12 @@ impl MissionControlPort for LivePort {
             McRequest::EventsList { limit } => {
                 self.reads.execute(ReadRequest::Events { limit }).await
             }
+            McRequest::DoraMetrics(query) => {
+                self.reads.execute(ReadRequest::DoraMetrics(query)).await
+            }
+            McRequest::TocTelemetry(query) => {
+                self.reads.execute(ReadRequest::TocTelemetry(query)).await
+            }
             McRequest::WorkSubmit(submit) => {
                 let request_id = uuid::Uuid::new_v4().to_string();
                 let value = self

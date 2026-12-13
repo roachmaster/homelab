@@ -18,8 +18,12 @@ pub use port::MissionControlPort;
 pub use prompt::TASK_AUTHORING_PROMPT;
 pub use registry::{tool_descriptor, ToolDescriptor, TOOLS};
 pub use request::{
-    Decide, DrivePacketKind, DrivePacketNotify, McRequest, WorkSubmit,
-    DRIVE_PACKET_NOTIFY_DESTINATION, DRIVE_PACKET_NOTIFY_TOOL, WORK_SUBMIT_DESTINATION,
-    WORK_SUBMIT_TOOL,
+    Decide, DoraMetricsQuery, DrivePacketKind, DrivePacketNotify, McRequest, TocTelemetryQuery,
+    WorkSubmit, DORA_METRICS_TOOL, DRIVE_PACKET_NOTIFY_DESTINATION, DRIVE_PACKET_NOTIFY_TOOL,
+    TOC_TELEMETRY_TOOL, WORK_SUBMIT_DESTINATION, WORK_SUBMIT_TOOL,
 };
-pub use response::{DrivePacketReceipt, EventView, McResponse, WorkView, WorkflowView};
+pub use response::{
+    DefectEscapeView, DoraMetricsView, DrivePacketReceipt, EventView, McResponse,
+    TocAuthorizationGateDwellView, TocAuthorizationGateSummaryView, TocTelemetryView,
+    TocWipAgingView, WorkView, WorkflowView,
+};

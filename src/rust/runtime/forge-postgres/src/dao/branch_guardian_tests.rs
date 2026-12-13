@@ -482,7 +482,10 @@ fn feature_merge_block_inserts_once_and_reconciles_an_identical_delivery() {
         work_item_id: Uuid::new_v4(),
         pr_number: 13,
         candidate_tree_sha: "2".repeat(40),
-        unit_test_run: StageOneArtifactRef { locator: "unit/13".into(), sha256: "1".repeat(64) },
+        unit_test_run: StageOneArtifactRef {
+            locator: "unit/13".into(),
+            sha256: "1".repeat(64),
+        },
         component_test_report: StageOneArtifactRef {
             locator: "component/13".into(),
             sha256: "2".repeat(64),
@@ -502,7 +505,9 @@ fn feature_merge_block_inserts_once_and_reconciles_an_identical_delivery() {
         };
         tx.push(Ok(StatementResult::Affected(1)));
         tx.push(Ok(StatementResult::Affected(1)));
-        store.record_feature_merge_block(event_id, &ready, &block).unwrap();
+        store
+            .record_feature_merge_block(event_id, &ready, &block)
+            .unwrap();
         let statements = tx.take_sqls();
         assert_eq!(statements.len(), 2);
         assert!(statements[1].contains("INSERT INTO forge_kernel.transition_block_decisions"));
@@ -514,7 +519,9 @@ fn feature_merge_block_inserts_once_and_reconciles_an_identical_delivery() {
         tx.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
             FixtureColumn::new("decision_id", Type::UUID, &event_id),
         ])])));
-        store.record_feature_merge_block(event_id, &ready, &block).unwrap();
+        store
+            .record_feature_merge_block(event_id, &ready, &block)
+            .unwrap();
         assert!(tx.take_sqls()[2].contains("SELECT decision_id"));
     }
     assert_eq!(*tx.commits.lock().unwrap(), 4);

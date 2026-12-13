@@ -5,7 +5,10 @@ use forge_mcp::host::boot::{
 use forge_mcp::host::{
     Backend, FakePort, LivePort, McpServer, ReadClient, ReadFuture, ReadRequest, ServerHandler,
 };
-use forge_mcp::{Decide, McError, McRequest, McResponse, MissionControlPort, WorkSubmit};
+use forge_mcp::{
+    Decide, DoraMetricsView, McError, McRequest, McResponse, MissionControlPort,
+    TocAuthorizationGateSummaryView, TocTelemetryView, WorkSubmit,
+};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -53,6 +56,21 @@ impl ReadClient for StubReads {
                     what: format!("workflow:{workflow_id}"),
                 }),
                 ReadRequest::Events { .. } => Ok(McResponse::Events(vec![])),
+                ReadRequest::DoraMetrics(q) => Ok(McResponse::DoraMetrics(DoraMetricsView::empty(
+                    q.owner_id,
+                    q.project_alias,
+                ))),
+                ReadRequest::TocTelemetry(q) => Ok(McResponse::TocTelemetry(TocTelemetryView {
+                    owner_id: q.owner_id.clone(),
+                    project_alias: q.project_alias.clone(),
+                    wip_aging: vec![],
+                    authorization_gate_summary: TocAuthorizationGateSummaryView::empty(
+                        q.owner_id,
+                        q.project_alias,
+                    ),
+                    authorization_gate_dwell: vec![],
+                    defect_escapes: vec![],
+                })),
             }
         })
     }
@@ -201,4 +219,133 @@ fn boot_config_validation_and_registration_paths_work() {
         "http://127.0.0.1:1/v1".into(),
         None,
     ));
+}
+
+#[test]
+fn cli_telemetry_subcommands_render_dora5_and_toc_views_and_reject_invalid_args() {
+    let dora_json = bin_cmd(env!("CARGO_BIN_EXE_forge-mcp-host"))
+        .env_remove("FORGE_MCP_PG_DSN")
+        .env_remove("FORGE_MCP_BACKEND")
+        .args([
+            "dora-metrics",
+            "--owner",
+            "mission-control",
+            "--project",
+            "homelab",
+            "--backend",
+            "fake",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        dora_json.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&dora_json.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&dora_json.stdout).unwrap();
+    assert_eq!(parsed["dora_metrics"]["deployment_count"], json!(2));
+    assert_eq!(
+        parsed["dora_metrics"]["change_fail_percentage"],
+        json!(50.0)
+    );
+
+    let toc_open = bin_cmd(env!("CARGO_BIN_EXE_forge-mcp-host"))
+        .env_remove("FORGE_MCP_PG_DSN")
+        .env_remove("FORGE_MCP_BACKEND")
+        .args([
+            "toc-telemetry",
+            "--owner",
+            "mission-control",
+            "--project",
+            "homelab",
+            "--open-only",
+            "--backend",
+            "fake",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        toc_open.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&toc_open.stderr)
+    );
+    let toc_val: Value = serde_json::from_slice(&toc_open.stdout).unwrap();
+    assert_eq!(
+        toc_val["toc_telemetry"]["authorization_gate_summary"]["open_gate_decisions"],
+        json!(1)
+    );
+    assert_eq!(
+        toc_val["toc_telemetry"]["authorization_gate_dwell"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let dora_text = bin_cmd(env!("CARGO_BIN_EXE_forge-mcp-host"))
+        .args([
+            "dora-metrics",
+            "--owner",
+            "mission-control",
+            "--project",
+            "homelab",
+            "--backend",
+            "fake",
+            "--format",
+            "text",
+        ])
+        .output()
+        .unwrap();
+    assert!(dora_text.status.success());
+    assert!(String::from_utf8_lossy(&dora_text.stdout).contains("DORA-5 (mission-control/homelab)"));
+
+    let toc_text = bin_cmd(env!("CARGO_BIN_EXE_forge-mcp-host"))
+        .args([
+            "toc-telemetry",
+            "--owner",
+            "mission-control",
+            "--project",
+            "homelab",
+            "--backend",
+            "fake",
+            "--format",
+            "text",
+        ])
+        .output()
+        .unwrap();
+    assert!(toc_text.status.success());
+    assert!(String::from_utf8_lossy(&toc_text.stdout).contains("TOC (mission-control/homelab)"));
+
+    let bad_boundary = bin_cmd(env!("CARGO_BIN_EXE_forge-mcp-host"))
+        .args([
+            "dora-metrics",
+            "--owner",
+            "mission-control",
+            "--project",
+            "homelab",
+            "--boundary",
+            "root",
+        ])
+        .output()
+        .unwrap();
+    assert!(!bad_boundary.status.success());
+
+    let missing_dsn = bin_cmd(env!("CARGO_BIN_EXE_forge-mcp-host"))
+        .env_remove("FORGE_MCP_PG_DSN")
+        .args([
+            "toc-telemetry",
+            "--owner",
+            "mission-control",
+            "--project",
+            "homelab",
+            "--backend",
+            "live",
+        ])
+        .output()
+        .unwrap();
+    assert!(!missing_dsn.status.success());
 }

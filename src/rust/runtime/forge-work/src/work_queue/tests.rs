@@ -1273,3 +1273,315 @@ fn claim_writes_immutable_workspace_binding_that_survives_stage_advance_lease_re
     );
     assert_eq!(service.current_claim_seq("homelab").unwrap(), seq_before);
 }
+
+#[test]
+fn percentile_cont_matches_postgres_linear_interpolation() {
+    assert_eq!(percentile_cont(&[], 0.5), None);
+    assert_eq!(percentile_cont(&[42.0], 0.95), Some(42.0));
+    assert_eq!(percentile_cont(&[10.0, 30.0], 0.5), Some(20.0));
+    assert_eq!(percentile_cont(&[60.0, 120.0, 180.0], 0.5), Some(120.0));
+    let p95 = percentile_cont(&[10.0, 20.0, 30.0, 40.0, 50.0], 0.95).unwrap();
+    assert!((p95 - 48.0).abs() < 1e-9);
+}
+
+#[test]
+fn telemetry_views_compute_dora5_and_toc_gate_dwell_from_stage_facts_and_blocks() {
+    let base_ms = 1_797_100_000_000i64;
+    let (store, service, clock) = test_service(base_ms);
+    enroll_worker(&store, "forge_coding_worker:agy", "coding.task.execute");
+
+    // Empty project returns zeroed DORA-5 and TOC views.
+    let empty_dora = service.read_dora_metrics("homelab").unwrap();
+    assert_eq!(empty_dora.deployment_count, 0);
+    assert_eq!(empty_dora.change_fail_percentage, None);
+    let empty_toc = service.read_toc_telemetry("homelab", true).unwrap();
+    assert!(empty_toc.wip_aging.is_empty());
+    assert_eq!(empty_toc.authorization_gate_summary.total_gate_decisions, 0);
+
+    // Unauthorized project is rejected fail-closed before store I/O.
+    assert!(matches!(
+        service.read_dora_metrics("other-project"),
+        Err(WorkQueueError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        service.read_toc_telemetry("other-project", true),
+        Err(WorkQueueError::Unauthorized(_))
+    ));
+
+    // Item 1: Feature deployed at t+120s (merged at t+60s -> 60s lead time),
+    // hits Stage-4 QA failure block at t+150s + DefectRca -> failed deployment.
+    let item1 = service
+        .enqueue_backlog(enqueue_spec("Feature A", 10, "coding.task.execute", &[]))
+        .unwrap()
+        .item;
+    let claimed1 = service
+        .claim_next(
+            "homelab",
+            "forge_coding_worker:agy",
+            Uuid::new_v4(),
+            Some(600),
+        )
+        .unwrap()
+        .unwrap()
+        .item;
+    let tree1 = "1".repeat(40);
+    clock.store(base_ms + 30_000, Ordering::SeqCst);
+    let s1 = service
+        .advance_stage(AdvanceStageInput {
+            work_item_id: claimed1.work_item_id,
+            expected_version: claimed1.version,
+            target_state: WorkState::Stage1Verify,
+            candidate_tree_sha: Some(tree1.clone()),
+            candidate_commit_oid: None,
+            now_unix_ms: base_ms + 30_000,
+        })
+        .unwrap();
+    clock.store(base_ms + 60_000, Ordering::SeqCst);
+    service
+        .record_stage_fact_simple(
+            "homelab",
+            &tree1,
+            Some(s1.work_item_id),
+            StageFact::Merged,
+            "forge-ci",
+            "ev://merged-1",
+        )
+        .unwrap();
+    let s2 = service
+        .advance_stage(AdvanceStageInput {
+            work_item_id: s1.work_item_id,
+            expected_version: s1.version,
+            target_state: WorkState::Stage2Main,
+            candidate_tree_sha: None,
+            candidate_commit_oid: None,
+            now_unix_ms: base_ms + 60_000,
+        })
+        .unwrap();
+    service
+        .record_stage_fact_simple(
+            "homelab",
+            &tree1,
+            Some(s2.work_item_id),
+            StageFact::MainEmbeddedPassed,
+            "forge-ci",
+            "ev://main-1",
+        )
+        .unwrap();
+    let s3 = service
+        .advance_stage(AdvanceStageInput {
+            work_item_id: s2.work_item_id,
+            expected_version: s2.version,
+            target_state: WorkState::Stage3Rc,
+            candidate_tree_sha: None,
+            candidate_commit_oid: None,
+            now_unix_ms: base_ms + 70_000,
+        })
+        .unwrap();
+    // Open an authorization_gate block at t+70s and resolve at t+100s (30s wait dwell).
+    // WorkState MUST stay `stage3_rc` (authorization_wait is NEVER a state).
+    clock.store(base_ms + 70_000, Ordering::SeqCst);
+    let gate1 = service
+        .open_block_decision(OpenBlockDecisionInput {
+            decision_id: None,
+            work_item_id: s3.work_item_id,
+            correlation_id: None,
+            transition: "stage3_rc->stage4_qa".into(),
+            to_state: Some(WorkState::Stage4Qa),
+            block_kind: BlockKind::AuthorizationGate,
+            rule_id: "gate.release_signoff".into(),
+            policy_version: "sdlc-v1".into(),
+            evidence_ref: Some("ev://rc-1".into()),
+            resolution: Some("awaiting owner approval".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: base_ms + 70_000,
+        })
+        .unwrap();
+    assert_eq!(
+        service
+            .get_work_item(s3.work_item_id)
+            .unwrap()
+            .unwrap()
+            .work_state,
+        WorkState::Stage3Rc
+    );
+    clock.store(base_ms + 100_000, Ordering::SeqCst);
+    service
+        .resolve_block_decision(gate1.decision_id, "leonardo", Some("approved".into()))
+        .unwrap();
+    service
+        .record_stage_fact_simple(
+            "homelab",
+            &tree1,
+            Some(s3.work_item_id),
+            StageFact::RcPassed,
+            "forge-rc-smoke",
+            "ev://rc-1",
+        )
+        .unwrap();
+    let s4 = service
+        .advance_stage(AdvanceStageInput {
+            work_item_id: s3.work_item_id,
+            expected_version: s3.version,
+            target_state: WorkState::Stage4Qa,
+            candidate_tree_sha: None,
+            candidate_commit_oid: None,
+            now_unix_ms: base_ms + 110_000,
+        })
+        .unwrap();
+    clock.store(base_ms + 120_000, Ordering::SeqCst);
+    service
+        .record_stage_fact_simple(
+            "homelab",
+            &tree1,
+            Some(s4.work_item_id),
+            StageFact::Deployed,
+            "forge-release-publisher",
+            "ev://deploy-1",
+        )
+        .unwrap();
+    // Stage-4 QA failure block + DefectRca
+    clock.store(base_ms + 150_000, Ordering::SeqCst);
+    service
+        .open_block_decision(OpenBlockDecisionInput {
+            decision_id: None,
+            work_item_id: s4.work_item_id,
+            correlation_id: None,
+            transition: "stage4_qa->done".into(),
+            to_state: Some(WorkState::Done),
+            block_kind: BlockKind::StageFailure,
+            rule_id: "qa.live".into(),
+            policy_version: "sdlc-v1".into(),
+            evidence_ref: Some("ev://qa-fail-1".into()),
+            resolution: Some("fix regression".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: base_ms + 150_000,
+        })
+        .unwrap();
+    store.seed_defect_rca(TelemetryDefectRcaRecord {
+        owner_id: "mission-control".into(),
+        project_alias: "homelab".into(),
+        work_item_id: Some(item1.work_item_id),
+        candidate_tree_sha: Some(tree1),
+        caught_at_stage: "stage4_qa".into(),
+        expected_catch_stage: "stage1_verify".into(),
+        defect_codes: vec!["IMP-01".into(), "TST-03".into()],
+    });
+
+    // Item 2: Defect repair (work_kind = Defect -> rework) merged at t+240s, deployed at t+360s
+    // (120s lead time, recovers Item 1 failure in 240s!), settled Done at t+370s.
+    let mut repair_spec = enqueue_spec("Repair A", 5, "coding.task.execute", &[]);
+    repair_spec.work_kind = WorkItemKind::Defect;
+    clock.store(base_ms + 200_000, Ordering::SeqCst);
+    let item2 = service.enqueue_backlog(repair_spec).unwrap().item;
+    let tree2 = "2".repeat(40);
+    clock.store(base_ms + 240_000, Ordering::SeqCst);
+    service
+        .record_stage_fact_simple(
+            "homelab",
+            &tree2,
+            Some(item2.work_item_id),
+            StageFact::Merged,
+            "forge-ci",
+            "ev://merged-2",
+        )
+        .unwrap();
+    clock.store(base_ms + 360_000, Ordering::SeqCst);
+    service
+        .record_stage_fact_simple(
+            "homelab",
+            &tree2,
+            Some(item2.work_item_id),
+            StageFact::Deployed,
+            "forge-release-publisher",
+            "ev://deploy-2",
+        )
+        .unwrap();
+
+    // Item 3: Queued item holding an OPEN authorization_gate block from t+300s (100s open dwell at t+400s).
+    clock.store(base_ms + 280_000, Ordering::SeqCst);
+    let item3 = service
+        .enqueue_backlog(enqueue_spec("Feature B", 20, "coding.task.execute", &[]))
+        .unwrap()
+        .item;
+    clock.store(base_ms + 300_000, Ordering::SeqCst);
+    let open_gate = service
+        .open_block_decision(OpenBlockDecisionInput {
+            decision_id: None,
+            work_item_id: item3.work_item_id,
+            correlation_id: None,
+            transition: "queued->in_progress".into(),
+            to_state: Some(WorkState::InProgress),
+            block_kind: BlockKind::AuthorizationGate,
+            rule_id: "gate.budget".into(),
+            policy_version: "sdlc-v1".into(),
+            evidence_ref: Some("ev://budget".into()),
+            resolution: Some("awaiting signoff".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: base_ms + 300_000,
+        })
+        .unwrap();
+
+    clock.store(base_ms + 400_000, Ordering::SeqCst);
+
+    // Assert all DORA-5 metrics
+    let dora = service.read_dora_metrics("homelab").unwrap();
+    assert_eq!(dora.deployment_count, 2);
+    assert!((dora.active_span_days - 1.0).abs() < 1e-9);
+    assert!((dora.deployment_frequency_per_day - 2.0).abs() < 1e-9);
+    assert!((dora.lead_time_seconds_avg.unwrap() - 90.0).abs() < 1e-9);
+    assert!((dora.lead_time_seconds_p50.unwrap() - 90.0).abs() < 1e-9);
+    assert_eq!(dora.failed_deployment_count, 1);
+    assert!((dora.change_fail_percentage.unwrap() - 50.0).abs() < 1e-9);
+    assert_eq!(dora.recovered_failure_count, 1);
+    assert!((dora.failed_deployment_recovery_seconds_avg.unwrap() - 240.0).abs() < 1e-9);
+    assert!((dora.failed_deployment_recovery_seconds_p50.unwrap() - 240.0).abs() < 1e-9);
+    assert_eq!(dora.rework_deployment_count, 2);
+    assert!((dora.deployment_rework_rate_percentage.unwrap() - 100.0).abs() < 1e-9);
+
+    // Assert TOC WIP aging + authorization-gate dwell (all + open-only) + defect escapes.
+    let toc_all = service.read_toc_telemetry("homelab", true).unwrap();
+    assert_eq!(toc_all.authorization_gate_summary.total_gate_decisions, 2);
+    assert_eq!(toc_all.authorization_gate_summary.open_gate_decisions, 1);
+    assert_eq!(
+        toc_all.authorization_gate_summary.resolved_gate_decisions,
+        1
+    );
+    assert!((toc_all.authorization_gate_summary.total_wait_dwell_seconds - 130.0).abs() < 1e-9);
+    assert!(
+        (toc_all
+            .authorization_gate_summary
+            .avg_wait_dwell_seconds
+            .unwrap()
+            - 65.0)
+            .abs()
+            < 1e-9
+    );
+    assert!(
+        (toc_all
+            .authorization_gate_summary
+            .max_wait_dwell_seconds
+            .unwrap()
+            - 100.0)
+            .abs()
+            < 1e-9
+    );
+    assert_eq!(toc_all.authorization_gate_dwell.len(), 2);
+    assert!(toc_all
+        .wip_aging
+        .iter()
+        .all(|row| !row.work_state.is_terminal()));
+    assert_eq!(toc_all.defect_escapes.len(), 2);
+    assert!(toc_all
+        .defect_escapes
+        .iter()
+        .all(|e| e.defect_count == 1 && e.escaped_count == 1));
+
+    let toc_open = service.read_toc_telemetry("homelab", false).unwrap();
+    assert_eq!(toc_open.authorization_gate_dwell.len(), 1);
+    assert_eq!(
+        toc_open.authorization_gate_dwell[0].decision_id,
+        open_gate.decision_id
+    );
+    assert!(toc_open.authorization_gate_dwell[0].is_open);
+    assert!((toc_open.authorization_gate_dwell[0].wait_dwell_seconds - 100.0).abs() < 1e-9);
+}

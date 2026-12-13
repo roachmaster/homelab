@@ -21,6 +21,8 @@ pub fn input_schema(name: &str) -> Map<String, Value> {
         }),
         crate::WORK_SUBMIT_TOOL => crate::WorkSubmit::input_schema(),
         crate::DRIVE_PACKET_NOTIFY_TOOL => crate::DrivePacketNotify::input_schema(),
+        crate::DORA_METRICS_TOOL => crate::DoraMetricsQuery::input_schema(),
+        crate::TOC_TELEMETRY_TOOL => crate::TocTelemetryQuery::input_schema(),
         "forge.work_cancel" => json!({
             "type": "object",
             "properties": {

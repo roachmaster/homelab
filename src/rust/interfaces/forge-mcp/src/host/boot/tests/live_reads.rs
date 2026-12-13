@@ -2,7 +2,10 @@
 
 use crate::host::boot::{assemble_with_reads, Config};
 use crate::host::{ReadClient, ReadFuture, ReadRequest};
-use crate::{McError, McRequest, McResponse, WorkView};
+use crate::{
+    DoraMetricsQuery, DoraMetricsView, McError, McRequest, McResponse,
+    TocAuthorizationGateSummaryView, TocTelemetryQuery, TocTelemetryView, WorkView,
+};
 use forge_core::provider::InstanceProvider;
 use std::sync::{Arc, Mutex};
 
@@ -23,6 +26,21 @@ impl ReadClient for ReadDouble {
                 ReadRequest::Workflow { workflow_id } => Err(McError::NotFound {
                     what: workflow_id.clone(),
                 }),
+                ReadRequest::DoraMetrics(q) => Ok(McResponse::DoraMetrics(DoraMetricsView::empty(
+                    q.owner_id.clone(),
+                    q.project_alias.clone(),
+                ))),
+                ReadRequest::TocTelemetry(q) => Ok(McResponse::TocTelemetry(TocTelemetryView {
+                    owner_id: q.owner_id.clone(),
+                    project_alias: q.project_alias.clone(),
+                    wip_aging: vec![],
+                    authorization_gate_summary: TocAuthorizationGateSummaryView::empty(
+                        q.owner_id.clone(),
+                        q.project_alias.clone(),
+                    ),
+                    authorization_gate_dwell: vec![],
+                    defect_escapes: vec![],
+                })),
             };
             self.0.lock().unwrap().push(request);
             outcome
@@ -56,6 +74,25 @@ async fn boot_injects_reads_into_the_live_mcp_server() {
         server.execute(McRequest::WorkflowGet { workflow_id: "missing".into() }).await,
         Err(McError::NotFound { what }) if what == "missing"
     ));
+    let dq = DoraMetricsQuery {
+        owner_id: "mission-control".into(),
+        project_alias: "homelab".into(),
+        visibility_boundary: "internal".into(),
+    };
+    assert!(matches!(
+        server.execute(McRequest::DoraMetrics(dq.clone())).await,
+        Ok(McResponse::DoraMetrics(v)) if v.deployment_count == 0
+    ));
+    let tq = TocTelemetryQuery {
+        owner_id: "mission-control".into(),
+        project_alias: "homelab".into(),
+        visibility_boundary: "internal".into(),
+        include_resolved_gates: false,
+    };
+    assert!(matches!(
+        server.execute(McRequest::TocTelemetry(tq.clone())).await,
+        Ok(McResponse::TocTelemetry(v)) if v.authorization_gate_summary.total_gate_decisions == 0
+    ));
     assert_eq!(
         *double.0.lock().unwrap(),
         [
@@ -66,6 +103,8 @@ async fn boot_injects_reads_into_the_live_mcp_server() {
             ReadRequest::Workflow {
                 workflow_id: "missing".into()
             },
+            ReadRequest::DoraMetrics(dq),
+            ReadRequest::TocTelemetry(tq),
         ]
     );
 }

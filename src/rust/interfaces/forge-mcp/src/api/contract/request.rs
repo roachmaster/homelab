@@ -26,6 +26,8 @@ pub enum McRequest {
     },
     Decide(Box<Decide>),
     DrivePacketNotify(Box<DrivePacketNotify>),
+    DoraMetrics(DoraMetricsQuery),
+    TocTelemetry(TocTelemetryQuery),
 }
 
 /// Submission payload; mirrors the dispatch `work_submit` DTO field for
@@ -47,6 +49,108 @@ pub const WORK_SUBMIT_DESTINATION: &str = "ide.work.submit";
 
 pub const DRIVE_PACKET_NOTIFY_TOOL: &str = "forge_drive_packet_notify";
 pub const DRIVE_PACKET_NOTIFY_DESTINATION: &str = "drive.packet.notify";
+
+pub const DORA_METRICS_TOOL: &str = "forge.dora_metrics";
+pub const TOC_TELEMETRY_TOOL: &str = "forge.toc_telemetry";
+
+fn default_internal_boundary() -> String {
+    "internal".to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Read-only query payload for `forge.dora_metrics` over `forge_kernel.dora_metrics_v`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoraMetricsQuery {
+    pub owner_id: String,
+    pub project_alias: String,
+    #[serde(default = "default_internal_boundary")]
+    pub visibility_boundary: String,
+}
+
+impl DoraMetricsQuery {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !valid_owner_id(&self.owner_id) {
+            return Err("owner_id must be 1..=128 non-blank printable bytes");
+        }
+        if !valid_alias(&self.project_alias, 64) {
+            return Err("project_alias must be 1..=64 ASCII identifier characters");
+        }
+        if !matches!(self.visibility_boundary.as_str(), "internal" | "external") {
+            return Err("visibility_boundary must be 'internal' or 'external'");
+        }
+        Ok(())
+    }
+
+    pub fn input_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "project_alias": {"type": "string", "minLength": 1, "maxLength": 64},
+                "visibility_boundary": {
+                    "type": "string",
+                    "enum": ["internal", "external"],
+                    "default": "internal"
+                }
+            },
+            "required": ["owner_id", "project_alias"],
+            "additionalProperties": false
+        })
+    }
+}
+
+/// Read-only query payload for `forge.toc_telemetry` over the `0090` TOC & escape views.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TocTelemetryQuery {
+    pub owner_id: String,
+    pub project_alias: String,
+    #[serde(default = "default_internal_boundary")]
+    pub visibility_boundary: String,
+    #[serde(default = "default_true")]
+    pub include_resolved_gates: bool,
+}
+
+impl TocTelemetryQuery {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !valid_owner_id(&self.owner_id) {
+            return Err("owner_id must be 1..=128 non-blank printable bytes");
+        }
+        if !valid_alias(&self.project_alias, 64) {
+            return Err("project_alias must be 1..=64 ASCII identifier characters");
+        }
+        if !matches!(self.visibility_boundary.as_str(), "internal" | "external") {
+            return Err("visibility_boundary must be 'internal' or 'external'");
+        }
+        Ok(())
+    }
+
+    pub fn input_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "owner_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "project_alias": {"type": "string", "minLength": 1, "maxLength": 64},
+                "visibility_boundary": {
+                    "type": "string",
+                    "enum": ["internal", "external"],
+                    "default": "internal"
+                },
+                "include_resolved_gates": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "When false, returns only currently open authorization_gate block intervals."
+                }
+            },
+            "required": ["owner_id", "project_alias"],
+            "additionalProperties": false
+        })
+    }
+}
 
 impl WorkSubmit {
     pub fn dispatch_body(&self, request_id: &str) -> Value {
@@ -301,6 +405,10 @@ impl Decide {
             "plan_sha256":self.plan_sha256,"decision":if self.approve {"resume"} else {"revise"},
             "agent_profile":self.agent_profile,"idempotency_key":self.idempotency_key,"note":self.note})
     }
+}
+
+fn valid_owner_id(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
 }
 
 fn valid_alias(value: &str, max_len: usize) -> bool {

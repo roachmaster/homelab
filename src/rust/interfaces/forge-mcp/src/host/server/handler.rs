@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crate::{
-    parse_tool_call, response_to_json, McError, McRequest, MissionControlPort,
-    TASK_AUTHORING_PROMPT, TOOLS,
+    parse_tool_call, response_to_json, DoraMetricsQuery, McError, McRequest, MissionControlPort,
+    TocTelemetryQuery, TASK_AUTHORING_PROMPT, TOOLS,
 };
 use rmcp::model::{
     CallToolRequestParam, CallToolResult, Content, GetPromptRequestParam, GetPromptResult,
@@ -164,6 +164,43 @@ impl ServerHandler for McpServer {
             McRequest::WorkGet {
                 task_id: id.to_owned(),
             }
+        } else if let Some(rest) = uri.strip_prefix("forge://telemetry/dora/") {
+            let Some((owner_id, project_alias)) = rest.split_once('/') else {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "telemetry URI must be forge://telemetry/dora/{{owner}}/{{project}}: {uri}"
+                    ),
+                    None,
+                ));
+            };
+            let query = DoraMetricsQuery {
+                owner_id: owner_id.to_owned(),
+                project_alias: project_alias.to_owned(),
+                visibility_boundary: "internal".into(),
+            };
+            if let Err(detail) = query.validate() {
+                return Err(McpError::invalid_params(detail.to_owned(), None));
+            }
+            McRequest::DoraMetrics(query)
+        } else if let Some(rest) = uri.strip_prefix("forge://telemetry/toc/") {
+            let Some((owner_id, project_alias)) = rest.split_once('/') else {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "telemetry URI must be forge://telemetry/toc/{{owner}}/{{project}}: {uri}"
+                    ),
+                    None,
+                ));
+            };
+            let query = TocTelemetryQuery {
+                owner_id: owner_id.to_owned(),
+                project_alias: project_alias.to_owned(),
+                visibility_boundary: "internal".into(),
+                include_resolved_gates: true,
+            };
+            if let Err(detail) = query.validate() {
+                return Err(McpError::invalid_params(detail.to_owned(), None));
+            }
+            McRequest::TocTelemetry(query)
         } else {
             return Err(McpError::invalid_params(
                 format!("unknown resource {uri}"),

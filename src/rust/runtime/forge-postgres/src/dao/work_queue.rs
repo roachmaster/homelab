@@ -2,8 +2,9 @@
 //! `WorkState` queue over migrations `0090` + `0091` (`forge_kernel.*`).
 
 use super::work_queue_rows::{
-    decode_block_decision, decode_claim_workspace_binding, decode_dependency,
-    decode_open_block_summary, decode_stage_fact, decode_work_item, map_adapter_err, ms_to_utc,
+    decode_block_decision, decode_claim_workspace_binding, decode_defect_escape, decode_dependency,
+    decode_dora_metrics, decode_open_block_summary, decode_stage_fact, decode_toc_gate_dwell,
+    decode_toc_gate_summary, decode_toc_wip_aging, decode_work_item, map_adapter_err, ms_to_utc,
 };
 use crate::boot::native_transactions;
 use crate::config::PgConfig;
@@ -15,11 +16,12 @@ use forge_core::io_client::IoClient;
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_queue::{
     required_stage_facts_for_advance, validate_terminal_closure, AdvanceStageInput,
-    BacklogEnqueueInput, ClaimWorkInput, ClaimedWorkItem, EnqueuedWorkItem, ExplicitDependencySpec,
-    IntakeKind, OpenBlockDecisionInput, PacketSettleIntakeInput, RecordStageFactInput,
-    ResolveBlockDecisionInput, StageFact, StageFactRecord, TerminalOutcome, TerminalSettleInput,
-    TransitionBlockDecision, WorkItemKind, WorkItemRecord, WorkQueueError, WorkQueueRequest,
-    WorkQueueResponse, WorkState,
+    BacklogEnqueueInput, ClaimWorkInput, ClaimedWorkItem, DoraMetricsQuery, DoraMetricsView,
+    EnqueuedWorkItem, ExplicitDependencySpec, IntakeKind, OpenBlockDecisionInput,
+    PacketSettleIntakeInput, RecordStageFactInput, ResolveBlockDecisionInput, StageFact,
+    StageFactRecord, TerminalOutcome, TerminalSettleInput, TocAuthorizationGateSummaryView,
+    TocTelemetryQuery, TocTelemetryView, TransitionBlockDecision, WorkItemKind, WorkItemRecord,
+    WorkQueueError, WorkQueueRequest, WorkQueueResponse, WorkState,
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -1113,6 +1115,119 @@ impl PgWorkQueueStore {
             decode_block_decision(row)
         })
     }
+
+    fn read_dora_metrics(
+        &self,
+        query: DoraMetricsQuery,
+    ) -> Result<DoraMetricsView, WorkQueueError> {
+        query.validate()?;
+        let owner_id = self.owner_id.clone();
+        let project_alias = query.project_alias;
+        self.run_tx(TransactionMode::RepeatableRead, |tx| {
+            let rows = tx
+                .query_rows(
+                    "SELECT owner_id, project_alias, deployment_count, active_span_days, \
+                            deployment_frequency_per_day, lead_time_seconds_avg, \
+                            lead_time_seconds_p50, failed_deployment_count, \
+                            change_fail_percentage, recovered_failure_count, \
+                            failed_deployment_recovery_seconds_avg, \
+                            failed_deployment_recovery_seconds_p50, \
+                            rework_deployment_count, deployment_rework_rate_percentage \
+                       FROM forge_kernel.dora_metrics_v \
+                      WHERE owner_id = $1 AND project_alias = $2",
+                    &[&owner_id, &project_alias],
+                )
+                .map_err(map_adapter_err)?;
+            match rows.first() {
+                Some(row) => decode_dora_metrics(row),
+                None => Ok(DoraMetricsView::empty(&owner_id, &project_alias)),
+            }
+        })
+    }
+
+    fn read_toc_telemetry(
+        &self,
+        query: TocTelemetryQuery,
+    ) -> Result<TocTelemetryView, WorkQueueError> {
+        query.validate()?;
+        let owner_id = self.owner_id.clone();
+        let project_alias = query.project_alias;
+        let include_resolved = query.include_resolved_gates;
+        self.run_tx(TransactionMode::RepeatableRead, |tx| {
+            let wip_rows = tx
+                .query_rows(
+                    "SELECT owner_id, project_alias, work_state, wip_count, \
+                            min_dwell_seconds, avg_dwell_seconds, max_dwell_seconds, \
+                            p95_dwell_seconds, oldest_entered_at \
+                       FROM forge_kernel.toc_wip_aging_v \
+                      WHERE owner_id = $1 AND project_alias = $2 \
+                      ORDER BY work_state ASC",
+                    &[&owner_id, &project_alias],
+                )
+                .map_err(map_adapter_err)?;
+            let wip_aging = wip_rows
+                .iter()
+                .map(decode_toc_wip_aging)
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let summary_rows = tx
+                .query_rows(
+                    "SELECT owner_id, project_alias, total_gate_decisions, open_gate_decisions, \
+                            resolved_gate_decisions, \
+                            COALESCE(EXTRACT(EPOCH FROM total_wait_dwell)::double precision, 0.0::double precision) AS total_wait_dwell_seconds, \
+                            avg_wait_dwell_seconds, max_wait_dwell_seconds, p95_wait_dwell_seconds \
+                       FROM forge_kernel.toc_authorization_gate_summary_v \
+                      WHERE owner_id = $1 AND project_alias = $2",
+                    &[&owner_id, &project_alias],
+                )
+                .map_err(map_adapter_err)?;
+            let authorization_gate_summary = match summary_rows.first() {
+                Some(row) => decode_toc_gate_summary(row)?,
+                None => TocAuthorizationGateSummaryView::empty(&owner_id, &project_alias),
+            };
+
+            let dwell_rows = tx
+                .query_rows(
+                    "SELECT decision_id, owner_id, project_alias, work_item_id, transition, \
+                            rule_id, policy_version, blocked_at, resolved_at, is_open, \
+                            wait_dwell_seconds \
+                       FROM forge_kernel.toc_authorization_gate_dwell_v \
+                      WHERE owner_id = $1 AND project_alias = $2 \
+                        AND ($3::boolean OR is_open) \
+                      ORDER BY blocked_at ASC, decision_id ASC",
+                    &[&owner_id, &project_alias, &include_resolved],
+                )
+                .map_err(map_adapter_err)?;
+            let authorization_gate_dwell = dwell_rows
+                .iter()
+                .map(decode_toc_gate_dwell)
+                .collect::<Result<Vec<_>, _>>()?;
+
+            let escape_rows = tx
+                .query_rows(
+                    "SELECT owner_id, project_alias, expected_catch_stage, caught_at_stage, \
+                            defect_code, defect_category, defect_count, escaped_count \
+                       FROM forge_kernel.defect_escape_distribution_v \
+                      WHERE owner_id = $1 AND project_alias = $2 \
+                      ORDER BY expected_catch_stage ASC, caught_at_stage ASC, defect_code ASC",
+                    &[&owner_id, &project_alias],
+                )
+                .map_err(map_adapter_err)?;
+            let defect_escapes = escape_rows
+                .iter()
+                .map(decode_defect_escape)
+                .collect::<Result<Vec<_>, _>>()?;
+
+            Ok(TocTelemetryView {
+                owner_id: owner_id.clone(),
+                project_alias: project_alias.clone(),
+                wip_aging,
+                authorization_gate_summary,
+                authorization_gate_dwell,
+                defect_escapes,
+            })
+        })
+    }
 }
 
 impl IoClient for PgWorkQueueStore {
@@ -1258,6 +1373,12 @@ impl IoClient for PgWorkQueueStore {
                     rows.iter().map(decode_claim_workspace_binding).collect()
                 })
                 .map(WorkQueueResponse::ClaimWorkspaceBindings),
+            WorkQueueRequest::ReadDoraMetrics(query) => self
+                .read_dora_metrics(query)
+                .map(WorkQueueResponse::DoraMetrics),
+            WorkQueueRequest::ReadTocTelemetry(query) => self
+                .read_toc_telemetry(query)
+                .map(WorkQueueResponse::TocTelemetry),
         }
     }
 }
