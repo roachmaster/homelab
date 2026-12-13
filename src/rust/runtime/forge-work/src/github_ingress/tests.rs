@@ -5,7 +5,9 @@ use super::*;
 use crate::branch_publish::{
     record_branch_published, BranchPublishRecordInput, SOURCE_WORKSPACE_PUBLISH,
 };
-use crate::event_delivery::{GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_STREAM};
+use crate::event_delivery::{
+    GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RC_EVALUATE_SUBJECT, GUARDIAN_STREAM,
+};
 use crate::kernel::{
     KernelStoreRequest, KernelStoreResponse, MemoryKernelStore, VisibilityBoundary,
 };
@@ -219,7 +221,10 @@ fn observer_etag_polling_respects_304_emits_hmac_signed_front_door_and_deduplica
     assert!(rows.iter().all(|r| r.stream_name == GUARDIAN_STREAM));
     assert!(rows
         .iter()
-        .all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+        .any(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+    assert!(rows
+        .iter()
+        .any(|r| r.subject == GUARDIAN_RC_EVALUATE_SUBJECT));
 }
 
 #[test]
@@ -381,7 +386,7 @@ fn github_ingress_bridge_registers_destination_and_enforces_admission_policy() {
     .unwrap();
     assert_eq!(accepted.request_id, "req-bridge-1");
     assert_eq!(accepted.stream_name, GUARDIAN_STREAM);
-    assert_eq!(accepted.subject, GUARDIAN_MAIN_EVALUATE_SUBJECT);
+    assert_eq!(accepted.subject, GUARDIAN_RC_EVALUATE_SUBJECT);
 }
 
 #[test]
@@ -508,4 +513,76 @@ fn stateless_webhook_adapter_enforces_256kib_cap_replay_ring_and_204_noop_filter
             ..
         })
     ));
+}
+
+#[test]
+fn observed_source_refs_route_to_the_next_tier_and_release_is_an_echo() {
+    use crate::event_delivery::{
+        DeliveryEvent, DeliveryKind, GUARDIAN_RELEASE_EVALUATE_SUBJECT, RELEASE_OBSERVED_SUBJECT,
+    };
+
+    let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
+    let ingest = GitHubIngestService::with_clock(
+        "mission-control",
+        BTreeSet::from(["homelab".into()]),
+        BTreeSet::from(["roachmaster/homelab".into()]),
+        store.clone(),
+        Arc::new(|| 1_796_951_005_000),
+    )
+    .unwrap();
+    let routes = [
+        ("feature/agy", Some(GUARDIAN_MAIN_EVALUATE_SUBJECT)),
+        ("feature/codex", Some(GUARDIAN_MAIN_EVALUATE_SUBJECT)),
+        ("feature/grok", Some(GUARDIAN_MAIN_EVALUATE_SUBJECT)),
+        ("feature/muse", Some(GUARDIAN_MAIN_EVALUATE_SUBJECT)),
+        ("main", Some(GUARDIAN_RC_EVALUATE_SUBJECT)),
+        ("rc", Some(GUARDIAN_RELEASE_EVALUATE_SUBJECT)),
+        ("release", None),
+    ];
+
+    for (index, (branch, evaluation)) in routes.iter().enumerate() {
+        let input = GitHubEventIngestInput {
+            request_id: format!("request-{index}"),
+            delivery_id: format!("delivery-{index}"),
+            project_alias: "homelab".into(),
+            repository: "roachmaster/homelab".into(),
+            ref_name: format!("refs/heads/{branch}"),
+            before_oid: "a".repeat(40),
+            after_oid: "b".repeat(40),
+            source: GitHubEventSource::EtagPoll,
+            etag: None,
+        };
+        let accepted = ingest.ingest(input.clone()).unwrap();
+        assert_eq!(
+            accepted.subject,
+            evaluation.unwrap_or(RELEASE_OBSERVED_SUBJECT)
+        );
+        assert!(!accepted.replayed);
+        let echo = ingest.ingest(input).unwrap();
+        assert!(echo.replayed);
+        assert_eq!(echo.sub_event_id, accepted.sub_event_id);
+    }
+    let KernelStoreResponse::OutboxReserved(rows) = store
+        .execute(KernelStoreRequest::ReserveOutbox {
+            relay_session: Uuid::new_v4(),
+            limit: 16,
+            lease_ttl_secs: 30,
+            now_unix_ms: 1_796_951_005_000,
+        })
+        .unwrap()
+    else {
+        panic!("expected recorded observations");
+    };
+    assert_eq!(rows.len(), routes.len());
+    for row in rows {
+        let event =
+            DeliveryEvent::from_payload(&serde_json::to_vec(&row.payload).unwrap()).unwrap();
+        let DeliveryKind::BranchPublished(observation) = &event.kind else {
+            panic!("expected branch observation");
+        };
+        let branch = observation.ref_name.strip_prefix("refs/heads/").unwrap();
+        let evaluation = routes.iter().find(|(name, _)| *name == branch).unwrap().1;
+        assert_eq!(observation.guardian_subject(), evaluation);
+        assert_eq!(row.subject, evaluation.unwrap_or(RELEASE_OBSERVED_SUBJECT));
+    }
 }

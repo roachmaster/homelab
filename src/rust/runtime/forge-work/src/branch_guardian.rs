@@ -1,6 +1,9 @@
 //! Candidate-bound branch guardian turn over injected Git, suite, and ledger ports.
 
-use crate::event_delivery::{DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION};
+use crate::event_delivery::{
+    BranchDefectNotice, DeliveryEvent, DeliveryKind, GuardianRcPromoted, ReleaseBuildRequested,
+    DELIVERY_SCHEMA_VERSION,
+};
 use forge_core::bridge::DispatchError;
 use forge_core::ingress::{Envelope, Header, Payload};
 use forge_core::io_client::IoClient;
@@ -79,8 +82,10 @@ pub struct BranchPublished {
 
 /// A `forge.guardian.main.excise` notice: the rc guardian's half of the
 /// coordinated rollback, consumed by the main guardian.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExciseNotice {
+    #[serde(with = "crate::event_delivery::uuid_wire")]
     pub defect_id: uuid::Uuid,
     pub culprit_oid: String,
     pub rc_healthy_oid: String,
@@ -424,25 +429,32 @@ impl<'a> BranchGuardian<'a> {
                 } else {
                     author.as_str()
                 };
-                let payload = serde_json::to_vec(&serde_json::json!({
-                    "defect_id": defect.defect_id.to_string(),
-                    "culprit_oid": defect.culprit_oid,
-                    "candidate_oid": event.after_oid,
-                    "candidate_tree_sha": inspected.candidate.tree,
-                    "healthy_anchor_oid": turn.healthy.oid,
-                    "source_branch": event.ref_name,
-                    "repro_target": failure.repro_target,
-                    "failure_artifact_sha256": failure.artifact_sha256,
-                    "repair_attempts": next_attempts,
-                    "attempt_remaining": attempt_remaining,
-                    "status": if escalated_to_pool { "unclaimed_pool" } else { "open" },
-                }))
-                .map_err(|_| GuardianError::Contract)?;
-                let notice = Notification {
-                    stream: "FORGE_DEFECTS",
-                    subject: format!("forge.defects.rc.{target}"),
-                    payload,
-                };
+                let notice = Self::notification(
+                    &turn,
+                    b"defect",
+                    DeliveryKind::BranchDefectNotice(BranchDefectNotice {
+                        tier: "rc".into(),
+                        target: target.into(),
+                        defect_id: defect.defect_id,
+                        culprit_oid: defect.culprit_oid.clone(),
+                        candidate_oid: Some(event.after_oid.clone()),
+                        candidate_tree_sha: Some(inspected.candidate.tree),
+                        healthy_anchor_oid: turn.healthy.oid.clone(),
+                        source_branch: event.ref_name.clone(),
+                        repro_target: failure.repro_target.clone(),
+                        failure_artifact_sha256: failure.artifact_sha256.clone(),
+                        repair_attempts: Some(next_attempts),
+                        attempt_remaining,
+                        status: Some(
+                            if escalated_to_pool {
+                                "unclaimed_pool"
+                            } else {
+                                "open"
+                            }
+                            .into(),
+                        ),
+                    }),
+                )?;
                 let decision = Decision::Quarantined {
                     restored: inspected.head,
                     failure,
@@ -482,7 +494,7 @@ impl<'a> BranchGuardian<'a> {
     /// Release promotion: no suite runs at this tier. The promoter advances
     /// `refs/heads/release` only when the store's claim carries a qualifying
     /// H_rc receipt for exactly the staged rc candidate, and emits
-    /// `forge.releases.ready` only after the fast-forward lands.
+    /// a publisher build request only after the fast-forward lands.
     pub fn evaluate_release(&self, event: BranchPublished) -> Result<Decision, GuardianError> {
         if self.config != BranchGuardianConfig::Release {
             return Err(GuardianError::Unsupported);
@@ -539,23 +551,17 @@ impl<'a> BranchGuardian<'a> {
         if observed != staged.candidate {
             return Err(GuardianError::Contract);
         }
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "candidate_oid": observed.oid,
-            "candidate_tree_sha": observed.tree,
-            "receipt_turn_id": qualified.turn_id.to_string(),
-        }))
-        .map_err(|_| GuardianError::Contract)?;
-        let decision = Decision::Promoted(observed);
-        self.settle(
-            turn,
-            event,
-            decision.clone(),
-            vec![Notification {
-                stream: "FORGE_RELEASES",
-                subject: "forge.releases.ready".to_owned(),
-                payload,
-            }],
+        let notice = Self::notification(
+            &turn,
+            b"release_build",
+            DeliveryKind::ReleaseBuildRequested(ReleaseBuildRequested {
+                candidate_oid: observed.oid.clone(),
+                candidate_tree_sha: observed.tree.clone(),
+                receipt_turn_id: qualified.turn_id,
+            }),
         )?;
+        let decision = Decision::Promoted(observed);
+        self.settle(turn, event, decision.clone(), vec![notice])?;
         Ok(decision)
     }
 
@@ -668,12 +674,24 @@ impl<'a> BranchGuardian<'a> {
     }
 
     fn wake_notification(&self, turn: &Turn) -> Result<Notification, GuardianError> {
-        let wake = DeliveryEvent {
-            schema_version: DELIVERY_SCHEMA_VERSION,
-            event_id: uuid::Uuid::new_v5(&turn.id, b"workspace_wake"),
-            kind: DeliveryKind::WorkspaceWake {
+        Self::notification(
+            turn,
+            b"workspace_wake",
+            DeliveryKind::WorkspaceWake {
                 project: self.project_alias.to_owned(),
             },
+        )
+    }
+
+    fn notification(
+        turn: &Turn,
+        identity: &[u8],
+        kind: DeliveryKind,
+    ) -> Result<Notification, GuardianError> {
+        let wake = DeliveryEvent {
+            schema_version: DELIVERY_SCHEMA_VERSION,
+            event_id: uuid::Uuid::new_v5(&turn.id, identity),
+            kind,
         };
         let payload = wake.to_payload().map_err(|_| GuardianError::Contract)?;
         Ok(Notification {
@@ -733,19 +751,15 @@ impl<'a> BranchGuardian<'a> {
                 }
                 let notice = match self.config {
                     BranchGuardianConfig::Main => self.wake_notification(turn)?,
-                    BranchGuardianConfig::Rc => {
-                        let payload = serde_json::to_vec(&serde_json::json!({
-                            "turn_id": turn.id.to_string(),
-                            "candidate_oid": observed.oid,
-                            "candidate_tree_sha": observed.tree,
-                        }))
-                        .map_err(|_| GuardianError::Contract)?;
-                        Notification {
-                            stream: "FORGE_GUARDIANS",
-                            subject: "forge.guardian.rc.promoted".to_owned(),
-                            payload,
-                        }
-                    }
+                    BranchGuardianConfig::Rc => Self::notification(
+                        turn,
+                        b"rc_promoted",
+                        DeliveryKind::GuardianRcPromoted(GuardianRcPromoted {
+                            turn_id: turn.id,
+                            candidate_oid: observed.oid.clone(),
+                            candidate_tree_sha: observed.tree.clone(),
+                        }),
+                    )?,
                     BranchGuardianConfig::Release => return Err(GuardianError::Unsupported),
                 };
                 (Decision::Promoted(observed), vec![notice])
@@ -762,26 +776,30 @@ impl<'a> BranchGuardian<'a> {
                     }
                     BranchGuardianConfig::Release => return Err(GuardianError::Unsupported),
                 };
-                let payload = serde_json::to_vec(&serde_json::json!({
-                    "defect_id": defect_id.to_string(),
-                    "culprit_oid": source.after_oid,
-                    "healthy_anchor_oid": turn.healthy.oid,
-                    "source_branch": defect_source,
-                    "repro_target": failure.repro_target,
-                    "failure_artifact_sha256": failure.artifact_sha256,
-                    "attempt_remaining": 3,
-                }))
-                .map_err(|_| GuardianError::Contract)?;
                 let tier = match self.config {
                     BranchGuardianConfig::Main => "main",
                     BranchGuardianConfig::Rc => "rc",
                     BranchGuardianConfig::Release => return Err(GuardianError::Unsupported),
                 };
-                let defect = Notification {
-                    stream: "FORGE_DEFECTS",
-                    subject: format!("forge.defects.{tier}.{author}"),
-                    payload,
-                };
+                let defect = Self::notification(
+                    turn,
+                    b"defect",
+                    DeliveryKind::BranchDefectNotice(BranchDefectNotice {
+                        tier: tier.into(),
+                        target: author.to_owned(),
+                        defect_id,
+                        culprit_oid: source.after_oid.clone(),
+                        candidate_oid: None,
+                        candidate_tree_sha: None,
+                        healthy_anchor_oid: turn.healthy.oid.clone(),
+                        source_branch: defect_source,
+                        repro_target: failure.repro_target.clone(),
+                        failure_artifact_sha256: failure.artifact_sha256.clone(),
+                        repair_attempts: None,
+                        attempt_remaining: 3,
+                        status: None,
+                    }),
+                )?;
                 match self.config {
                     BranchGuardianConfig::Main => {
                         let restored = self.restore_tree(&staged.head, &turn.healthy.tree)?;
@@ -795,19 +813,17 @@ impl<'a> BranchGuardian<'a> {
                         if restored != turn.healthy {
                             return Err(GuardianError::Contract);
                         }
-                        let excise_payload = serde_json::to_vec(&serde_json::json!({
-                            "defect_id": defect_id.to_string(),
-                            "culprit_oid": source.after_oid,
-                            "rc_healthy_oid": turn.healthy.oid,
-                            "rc_healthy_tree_sha": turn.healthy.tree,
-                            "author_agent": author,
-                        }))
-                        .map_err(|_| GuardianError::Contract)?;
-                        let excise = Notification {
-                            stream: "FORGE_GUARDIANS",
-                            subject: "forge.guardian.main.excise".to_owned(),
-                            payload: excise_payload,
-                        };
+                        let excise = Self::notification(
+                            turn,
+                            b"main_excise",
+                            DeliveryKind::GuardianMainExcise(ExciseNotice {
+                                defect_id,
+                                culprit_oid: source.after_oid.clone(),
+                                rc_healthy_oid: turn.healthy.oid.clone(),
+                                rc_healthy_tree_sha: turn.healthy.tree.clone(),
+                                author_agent: author.to_owned(),
+                            }),
+                        )?;
                         (
                             Decision::Quarantined { restored, failure },
                             vec![defect, excise],
@@ -873,3 +889,98 @@ mod tests;
 mod tier_fixture;
 #[cfg(test)]
 mod turn_fixture;
+
+#[cfg(test)]
+#[test]
+fn release_promotion_settles_only_a_typed_build_request() {
+    use turn_fixture::Double;
+
+    let candidate = Revision {
+        oid: "c".repeat(40),
+        tree: "d".repeat(40),
+    };
+    let healthy = Revision {
+        oid: "a".repeat(40),
+        tree: "b".repeat(40),
+    };
+    let receipt_id = uuid::Uuid::from_u128(17);
+    let turn = Turn {
+        id: uuid::Uuid::from_u128(18),
+        healthy: healthy.clone(),
+        author: "unclaimed".into(),
+        source_branch: None,
+        defect_anchor: None,
+        qualified: Some(QualifyingReceipt {
+            turn_id: receipt_id,
+            candidate: candidate.clone(),
+        }),
+        open_defect: None,
+    };
+    let store = Double::new(|request| match request {
+        StoreRequest::Claim {
+            config: BranchGuardianConfig::Release,
+            ..
+        } => Ok(StoreResponse::Claimed(turn.clone())),
+        StoreRequest::Settle {
+            decision: Decision::Promoted(revision),
+            notifications,
+            ..
+        } => {
+            assert_eq!(revision, candidate);
+            let [notification] = notifications.as_slice() else {
+                panic!("expected exactly one release promotion notification");
+            };
+            let event = DeliveryEvent::from_payload(&notification.payload).unwrap();
+            assert_eq!(
+                notification.subject,
+                crate::event_delivery::RELEASE_BUILD_REQUESTED_SUBJECT
+            );
+            assert_eq!(event.subject(), notification.subject);
+            assert_eq!(event.stream(), notification.stream);
+            assert_eq!(
+                event.kind,
+                DeliveryKind::ReleaseBuildRequested(ReleaseBuildRequested {
+                    candidate_oid: candidate.oid.clone(),
+                    candidate_tree_sha: candidate.tree.clone(),
+                    receipt_turn_id: receipt_id,
+                })
+            );
+            Ok(StoreResponse::Settled)
+        }
+        other => panic!("unexpected store effect: {other:?}"),
+    });
+    let git = Double::new(|request| match request {
+        GitRequest::InspectRef { .. } => Ok(GitResponse::Staged(Staged {
+            source_oid: candidate.oid.clone(),
+            head: healthy.clone(),
+            candidate: candidate.clone(),
+        })),
+        GitRequest::Promote {
+            expected,
+            candidate: tested,
+        } => {
+            assert_eq!(expected, healthy);
+            assert_eq!(tested, candidate);
+            Ok(GitResponse::Observed(tested))
+        }
+        other => panic!("unexpected git effect: {other:?}"),
+    });
+    let suite = Double::new(|_: Verify| panic!("release must use recorded RC verification"));
+    let guardian = BranchGuardian::new(
+        "forge/homelab",
+        "homelab",
+        BranchGuardianConfig::Release,
+        &git,
+        &suite,
+        &store,
+    );
+    assert_eq!(
+        guardian.evaluate_release(BranchPublished {
+            repository: "forge/homelab".into(),
+            ref_name: "refs/heads/rc".into(),
+            before_oid: healthy.oid.clone(),
+            after_oid: candidate.oid.clone(),
+        }),
+        Ok(Decision::Promoted(candidate))
+    );
+}

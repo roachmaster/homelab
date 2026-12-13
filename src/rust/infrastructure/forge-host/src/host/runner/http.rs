@@ -39,6 +39,7 @@ mod credentials;
 mod defect_dlq;
 mod github_ingest;
 mod rc_smoke;
+mod release_build;
 mod release_publish;
 mod release_staging;
 pub use credentials::{
@@ -53,6 +54,7 @@ pub use github_ingest::{
 pub use rc_smoke::{
     load_branch_guardian_token, CliRcSmokeJobLauncher, RcSmokeIngress, SharedRcSmokeRunner,
 };
+pub use release_build::{CliReleasePublisherJobLauncher, ReleaseBuildSubscription};
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
 pub use release_staging::{
     load_artifact_fetch_role_tokens, load_service_stager_token, GlobalReleaseDirReader,

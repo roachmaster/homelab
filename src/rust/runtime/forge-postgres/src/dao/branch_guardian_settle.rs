@@ -11,6 +11,7 @@ use forge_work::branch_guardian::{
     BranchPublished, Decision, GuardianError, Notification, Revision, StoreRequest, StoreResponse,
     Turn, VerificationOrder,
 };
+use forge_work::event_delivery::{DeliveryEvent, DeliveryKind};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -250,7 +251,46 @@ impl PgGuardianStore {
             }
         };
 
-        let next_seq = last_seq + 1;
+        let deliveries = notifications
+            .iter()
+            .map(|notice| {
+                let mut delivery = DeliveryEvent::from_payload(&notice.payload)
+                    .map_err(|_| GuardianError::Contract)?;
+                if delivery.stream() != notice.stream || delivery.subject() != notice.subject {
+                    return Err(GuardianError::Contract);
+                }
+                if let (DeliveryKind::BranchDefectNotice(defect), Some(receipt)) =
+                    (&mut delivery.kind, &precheck_receipt)
+                {
+                    let notification = receipt
+                        .notification
+                        .as_ref()
+                        .ok_or(GuardianError::Contract)?;
+                    defect.target = notification
+                        .subject
+                        .rsplit('.')
+                        .next()
+                        .ok_or(GuardianError::Contract)?
+                        .into();
+                    defect.repair_attempts = Some(receipt.repair_attempts);
+                    defect.attempt_remaining =
+                        receipt.max_attempts.saturating_sub(receipt.repair_attempts);
+                    defect.status = Some(receipt.status.as_str().into());
+                    if delivery.subject() != notification.subject {
+                        return Err(GuardianError::Contract);
+                    }
+                }
+                let bytes = delivery.to_payload().map_err(|_| GuardianError::Contract)?;
+                let payload =
+                    serde_json::from_slice::<Value>(&bytes).map_err(|_| GuardianError::Contract)?;
+                Ok((delivery, payload))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let extra_events = i64::try_from(deliveries.len().saturating_sub(1))
+            .map_err(|_| GuardianError::Contract)?;
+        let next_seq = last_seq
+            .checked_add(extra_events + 1)
+            .ok_or(GuardianError::Contract)?;
         tx.execute_count(
             "UPDATE forge_kernel.orchestrations \
                 SET current_stage = $1, \
@@ -272,7 +312,33 @@ impl PgGuardianStore {
         )
         .map_err(|_| GuardianError::Port)?;
 
-        let sub_event_id = Uuid::new_v4();
+        // Each relay confirmation is keyed by event_id == sub_event_id.
+        // Attach the last notice to the terminal event and give earlier notices their own stage event.
+        for (offset, (delivery, payload)) in
+            deliveries.iter().take(extra_events as usize).enumerate()
+        {
+            let seq = last_seq + offset as i64 + 1;
+            let key = format!("guardian-notification:{}", delivery.event_id);
+            tx.execute_count(
+                "INSERT INTO forge_kernel.sub_events ( \
+                     correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                     actor_id, idempotency_key, causation_ids, payload \
+                 ) VALUES ($1, $2, $3, 'stage', 'branch_guardian', 'notification', \
+                           $4, $5, '{}'::uuid[], $6)",
+                &[
+                    &turn.id,
+                    &seq,
+                    &delivery.event_id,
+                    &GUARDIAN_PRINCIPAL,
+                    &key,
+                    payload,
+                ],
+            )
+            .map_err(|_| GuardianError::Port)?;
+        }
+        let sub_event_id = deliveries
+            .last()
+            .map_or_else(Uuid::new_v4, |(event, _)| event.event_id);
         let idempotency_key = format!("guardian-settle:{}", turn.id);
         tx.execute_count(
             "INSERT INTO forge_kernel.sub_events ( \
@@ -292,28 +358,9 @@ impl PgGuardianStore {
         )
         .map_err(|_| GuardianError::Port)?;
 
-        for notice in notifications {
-            let mut payload: Value =
-                serde_json::from_slice(&notice.payload).map_err(|_| GuardianError::Contract)?;
-            if !payload.is_object() {
-                return Err(GuardianError::Contract);
-            }
-            let stream = notice.stream;
-            let mut subject = notice.subject.as_str();
-            if let Some(receipt) = precheck_receipt
-                .as_ref()
-                .filter(|_| stream == "FORGE_DEFECTS")
-            {
-                subject = &receipt
-                    .notification
-                    .as_ref()
-                    .ok_or(GuardianError::Contract)?
-                    .subject;
-                payload["repair_attempts"] = json!(receipt.repair_attempts);
-                payload["attempt_remaining"] =
-                    json!(receipt.max_attempts.saturating_sub(receipt.repair_attempts));
-                payload["status"] = json!(receipt.status.as_str());
-            }
+        for (delivery, payload) in deliveries {
+            let stream = delivery.stream();
+            let subject = delivery.subject();
             tx.execute_count(
                 "INSERT INTO forge_kernel.outbox ( \
                      owner_id, correlation_id, sub_event_id, stream_name, subject, payload \
@@ -321,7 +368,7 @@ impl PgGuardianStore {
                 &[
                     &owner_id,
                     &turn.id,
-                    &sub_event_id,
+                    &delivery.event_id,
                     &stream,
                     &subject,
                     &payload,

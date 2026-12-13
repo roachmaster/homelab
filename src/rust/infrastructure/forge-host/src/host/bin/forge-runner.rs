@@ -5,14 +5,16 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use forge_clients::jetstream::Credentials;
 use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
 use forge_host::runner_http::{
     configured_listener, load_artifact_fetch_role_tokens, load_branch_guardian_token,
     load_coding_worker_token, load_drive_packet_token, load_github_ingress_credentials,
     load_github_observer_credentials, load_release_publish_token, load_service_stager_token,
     load_task_control_token, load_task_submit_token, load_token, load_work_config,
-    serve_with_scoped_credentials, CliRcSmokeJobLauncher, DefectDlqIngress, GitHubObserverIngress,
-    RcSmokeIngress, ReleaseArtifactFetchIngress, ReleasePublisher, ServiceStagerIngress, Services,
+    serve_with_scoped_credentials, CliRcSmokeJobLauncher, CliReleasePublisherJobLauncher,
+    DefectDlqIngress, GitHubObserverIngress, RcSmokeIngress, ReleaseArtifactFetchIngress,
+    ReleaseBuildSubscription, ReleasePublisher, ServiceStagerIngress, Services,
 };
 use forge_postgres::runner_composition::{
     create_drive_packet_service, create_usage_service, create_work_service, runner_pg_config,
@@ -274,6 +276,47 @@ fn main() {
             credential,
         )
     });
+    let release_build = environ.get("FORGE_RELEASE_BUILD_NATS_URL").map(|endpoint| {
+        let required = |key| {
+            environ
+                .get(key)
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| {
+                    fail(&format!(
+                        "{key} is required for the release build subscriber"
+                    ))
+                })
+        };
+        let secret = |name| {
+            let path = required(name);
+            let value = std::fs::read_to_string(path)
+                .unwrap_or_else(|_| fail(&format!("cannot read {name}")));
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed.len() > 2048 {
+                fail(&format!("invalid {name}"));
+            }
+            trimmed.to_owned()
+        };
+        let subscription = ReleaseBuildSubscription {
+            endpoint: endpoint.clone(),
+            credentials: Credentials {
+                username: secret("FORGE_RELEASE_BUILD_NATS_USER_FILE"),
+                password: secret("FORGE_RELEASE_BUILD_NATS_PASSWORD_FILE"),
+            },
+            sequence_dir: required("FORGE_RELEASE_BUILD_SEQUENCE_DIR").into(),
+        };
+        let launcher = CliReleasePublisherJobLauncher::new(
+            Arc::new(ProcessService::from_io(SystemProcessClient::new(
+                ProcessConfig::default(),
+            ))),
+            required("FORGE_RELEASE_BUILD_CHART_DIR").into(),
+            required("FORGE_RELEASE_BUILD_VALUES_FILE").into(),
+            environ
+                .get("FORGE_RELEASE_BUILD_KUBECONFIG")
+                .map(Into::into),
+        );
+        (subscription, launcher)
+    });
     let release_publisher = release_publish_token
         .map(|credential| ReleasePublisher::new(workspace.clone(), credential));
     let stop = Arc::new(AtomicBool::new(false));
@@ -296,6 +339,11 @@ fn main() {
         if let (Some(start), Some(service)) = (workflow_thread, &work_service) {
             background.push(start.spawn(Arc::clone(service), Arc::clone(&stop)));
         }
+    }
+
+    if let Some((subscription, launcher)) = release_build {
+        let stop = Arc::clone(&stop);
+        background.push(std::thread::spawn(move || subscription.run(launcher, stop)));
     }
 
     let services = Arc::new(Services {
