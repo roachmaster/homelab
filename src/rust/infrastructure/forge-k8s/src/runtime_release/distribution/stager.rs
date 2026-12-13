@@ -3,7 +3,7 @@
 //! slice into `/owned/versions/<version>`, atomically rotates `/owned/previous`
 //! and `/owned/latest`, and emits `release.service.restart_request@1`.
 
-use super::pvc::{AbiManifest, RELEASE_STREAM, RELEASE_SUBJECT};
+use super::pvc::{AbiManifest, BundleIdentity, RELEASE_STREAM, RELEASE_SUBJECT};
 use super::{sha256_bytes, ReleaseManifest};
 use crate::error::K8sError;
 use crate::mcp_release::invalid;
@@ -171,6 +171,13 @@ pub enum StageOutcome {
     },
 }
 
+/// Observable outcome of first-boot owned-tree priming (`--prime-first-boot`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrimeOutcome {
+    Primed { version: String },
+    AlreadyPrimed { version: String },
+}
+
 /// Narrow read-only source of immutable global release bytes (local PVC or `mac-mini` HTTPS fetch).
 pub trait ReleaseArtifactSource {
     fn read_manifest(&self, version: &str, manifest_sha256: &str) -> Result<Vec<u8>, K8sError>;
@@ -182,6 +189,21 @@ pub trait ReleaseArtifactSource {
         relative_path: &str,
         manifest_sha256: &str,
     ) -> Result<Vec<u8>, K8sError>;
+
+    /// Relative paths of empty directories present in the source release tree
+    /// that must be preserved when staging into `/owned/versions/<version>`.
+    /// Defaults to `["lib"]` so `stage-owned-libraries` always finds `/owned/latest/lib`.
+    fn list_empty_dirs(&self, _version: &str) -> Result<Vec<String>, K8sError> {
+        Ok(vec!["lib".into()])
+    }
+
+    /// Read the active release identity pointer (`latest.json`) for self-priming
+    /// an empty owned release tree on first boot.
+    fn read_latest_identity(&self) -> Result<Vec<u8>, K8sError> {
+        Err(invalid(
+            "artifact source does not expose latest release identity",
+        ))
+    }
 }
 
 /// Mission Control read-only `/global-release` PVC source over `FsOps`.
@@ -222,6 +244,20 @@ impl<F: FsOps> ReleaseArtifactSource for GlobalPvcArtifactSource<F> {
             .join(version)
             .join(relative_path);
         Ok(self.fs.read_bytes(path)?)
+    }
+
+    fn list_empty_dirs(&self, version: &str) -> Result<Vec<String>, K8sError> {
+        validate_version(version)?;
+        let release_dir = self.global_root.join("releases").join(version);
+        let mut empty_dirs = Vec::new();
+        collect_empty_dirs(&release_dir, &release_dir, &mut empty_dirs)?;
+        empty_dirs.sort();
+        empty_dirs.dedup();
+        Ok(empty_dirs)
+    }
+
+    fn read_latest_identity(&self) -> Result<Vec<u8>, K8sError> {
+        Ok(self.fs.read_bytes(self.global_root.join("latest.json"))?)
     }
 }
 
@@ -403,6 +439,225 @@ impl<F: FsOps> OwnedPvcStager<F> {
         &self.config
     }
 
+    /// Self-prime an empty or absent `/owned` tree from the active global
+    /// release (`latest.json`) with full stager layout (`versions/<v>/`,
+    /// in-version `active.json`, `latest` + `previous` symlinks, root
+    /// `active.json` symlink), declared `target_uid:owned_dir_gid` ownership,
+    /// and `0o2775` directory modes. When `/owned` is already primed, returns
+    /// [`PrimeOutcome::AlreadyPrimed`] as a zero-mutation no-op.
+    pub fn prime_first_boot<S: ReleaseArtifactSource>(
+        &self,
+        source: &S,
+        target_uid: Option<u32>,
+    ) -> Result<PrimeOutcome, K8sError> {
+        self.config.validate()?;
+        if !io(self.config.owned_root.try_exists())? {
+            io(fs::create_dir_all(&self.config.owned_root))?;
+        }
+        let owned_root = io(self.config.owned_root.canonicalize())?;
+
+        // Fast no-op path for already-primed trees (second boot touches nothing).
+        if let Some((cur_ver, _)) = read_current_active(&self.fs, &owned_root)? {
+            let active_link = owned_root.join("active.json");
+            if matches!(fs::read_link(&active_link), Ok(ref t) if t == Path::new("latest/active.json"))
+            {
+                return Ok(PrimeOutcome::AlreadyPrimed { version: cur_ver });
+            }
+        }
+
+        // Verify the active global release BEFORE mutating /owned beyond locking.
+        let identity_bytes = source.read_latest_identity()?;
+        let identity: BundleIdentity = decode(&identity_bytes)?;
+        let announcement = ReleaseReadyAnnouncement {
+            schema_version: 1,
+            event_id: format!("first-boot-prime-{}", identity.version),
+            kind: RELEASE_BUNDLE_KIND.into(),
+            version: identity.version,
+            promotion_seq: identity.promotion_seq,
+            commit: identity.commit,
+            abi_epoch: identity.abi_epoch,
+            manifest_sha256: identity.manifest_sha256,
+            roles: vec![self.config.role.clone()],
+        };
+        announcement.validate()?;
+
+        let (manifest_bytes, verified_files, _abi, preserved_empty_dirs) =
+            self.verify_release_slice(&announcement, source, None)?;
+
+        // Align root ownership before opening lock so non-root stager owns the lock too.
+        ensure_owned_dir_ownership_and_mode(&owned_root, target_uid, self.owned_dir_gid)?;
+        let lock = open_stager_lock(&owned_root)?;
+        io(lock.lock())?;
+        if let Some(uid) = target_uid {
+            io(chown(
+                owned_root.join(".stager.lock"),
+                Some(uid),
+                Some(self.owned_dir_gid),
+            ))?;
+        }
+        if let Some((cur_ver, _)) = read_current_active(&self.fs, &owned_root)? {
+            ensure_active_metadata_link(&owned_root)?;
+            return Ok(PrimeOutcome::AlreadyPrimed { version: cur_ver });
+        }
+
+        let version = &announcement.version;
+        let version_dir = owned_root.join("versions").join(version);
+        let staged_dir = owned_root.join("staged").join(version);
+        let active_meta = OwnedActiveMetadata {
+            version: version.clone(),
+            promotion_seq: announcement.promotion_seq,
+            abi_epoch: announcement.abi_epoch,
+            manifest_sha256: announcement.manifest_sha256.clone(),
+        };
+        let active_meta_bytes = json(&active_meta)?;
+
+        if io(version_dir.try_exists())? {
+            verify_directory_contents(
+                &self.fs,
+                &version_dir,
+                &verified_files,
+                &announcement.manifest_sha256,
+                &sha256_bytes(&active_meta_bytes),
+            )?;
+            for rel_dir in &preserved_empty_dirs {
+                create_owned_dir_all(&version_dir, &version_dir.join(rel_dir), self.owned_dir_gid)?;
+            }
+        } else {
+            remove_dir_if_exists(&staged_dir)?;
+            create_owned_dir_all(&owned_root, &staged_dir, self.owned_dir_gid)?;
+            for (rel, (bytes, _)) in &verified_files {
+                let dest = staged_dir.join(rel);
+                if let Some(parent) = dest.parent() {
+                    create_owned_dir_all(&staged_dir, parent, self.owned_dir_gid)?;
+                }
+                self.fs.write_bytes(dest.clone(), bytes.clone())?;
+                let mode = if rel.starts_with("bin/") {
+                    0o755
+                } else {
+                    0o644
+                };
+                io(fs::set_permissions(&dest, fs::Permissions::from_mode(mode)))?;
+            }
+            for rel_dir in &preserved_empty_dirs {
+                create_owned_dir_all(&staged_dir, &staged_dir.join(rel_dir), self.owned_dir_gid)?;
+            }
+            self.fs
+                .write_bytes(staged_dir.join("manifest.json"), manifest_bytes)?;
+            self.fs
+                .write_bytes(staged_dir.join("active.json"), active_meta_bytes.clone())?;
+            if let Err(err) = verify_directory_contents(
+                &self.fs,
+                &staged_dir,
+                &verified_files,
+                &announcement.manifest_sha256,
+                &sha256_bytes(&active_meta_bytes),
+            ) {
+                let _ = fs::remove_dir_all(&staged_dir);
+                return Err(err);
+            }
+            sync_tree(&staged_dir)?;
+            let versions_dir = owned_root.join("versions");
+            create_owned_dir_all(&owned_root, &versions_dir, self.owned_dir_gid)?;
+            io(fs::rename(&staged_dir, &version_dir))?;
+            sync_dir(&versions_dir)?;
+        }
+
+        // Create full selector layout: latest, previous, and root active.json.
+        let version_rel = Path::new("versions").join(version);
+        atomic_symlink(&owned_root, ".latest.next", "latest", &version_rel)?;
+        atomic_symlink(&owned_root, ".previous.next", "previous", &version_rel)?;
+        ensure_active_metadata_link(&owned_root)?;
+
+        // Align ownership (target_uid:owned_dir_gid) and 0o2775 directory modes across
+        // the entire owned tree so the non-root stager sidecar never hits chown EPERM.
+        ensure_owned_tree_ownership_and_modes(&owned_root, target_uid, self.owned_dir_gid)?;
+        sync_dir(&owned_root)?;
+        Ok(PrimeOutcome::Primed {
+            version: version.clone(),
+        })
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn verify_release_slice<S: ReleaseArtifactSource>(
+        &self,
+        announcement: &ReleaseReadyAnnouncement,
+        source: &S,
+        current_abi_epoch: Option<u32>,
+    ) -> Result<
+        (
+            Vec<u8>,
+            BTreeMap<String, (Vec<u8>, String)>,
+            AbiManifest,
+            Vec<String>,
+        ),
+        K8sError,
+    > {
+        let manifest_bytes =
+            source.read_manifest(&announcement.version, &announcement.manifest_sha256)?;
+        if sha256_bytes(&manifest_bytes) != announcement.manifest_sha256 {
+            return Err(invalid(
+                "global release manifest SHA-256 disagrees with announcement",
+            ));
+        }
+        let manifest: ReleaseManifest = decode(&manifest_bytes)?;
+        if manifest.version != announcement.version
+            || manifest.promotion_seq != announcement.promotion_seq
+            || manifest.commit != announcement.commit
+        {
+            return Err(invalid("global release manifest identity mismatch"));
+        }
+        let Some(role_paths) = manifest.roles.get(&self.config.role) else {
+            return Err(invalid("announced role absent from release manifest"));
+        };
+        if role_paths.is_empty() {
+            return Err(invalid("release manifest declares empty role slice"));
+        }
+        let mut required_paths: Vec<String> = role_paths.clone();
+        if !required_paths.iter().any(|p| p == "abi/abi.json") {
+            required_paths.push("abi/abi.json".into());
+        }
+        required_paths.sort();
+        required_paths.dedup();
+
+        let mut verified_files: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
+        for rel in &required_paths {
+            validate_relative_path(rel)?;
+            let expected_sha = manifest
+                .artifacts
+                .get(rel)
+                .filter(|sha| is_hex(sha, 64))
+                .ok_or_else(|| invalid("manifest missing SHA-256 digest for role artifact"))?;
+            let bytes = source.read_artifact(
+                &announcement.version,
+                &self.config.role,
+                rel,
+                &announcement.manifest_sha256,
+            )?;
+            if bytes.is_empty() || &sha256_bytes(&bytes) != expected_sha {
+                return Err(invalid(&format!(
+                    "global artifact `{rel}` failed manifest SHA-256 verification"
+                )));
+            }
+            verified_files.insert(rel.clone(), (bytes, expected_sha.clone()));
+        }
+
+        let (abi_bytes, _) = verified_files
+            .get("abi/abi.json")
+            .ok_or_else(|| invalid("missing verified abi/abi.json"))?;
+        let abi: AbiManifest = decode(abi_bytes)?;
+        validate_abi(&abi, announcement, current_abi_epoch)?;
+
+        let mut preserved_empty_dirs = source.list_empty_dirs(&announcement.version)?;
+        preserved_empty_dirs.push("lib".into());
+        for rel_dir in &preserved_empty_dirs {
+            validate_relative_dir_path(rel_dir)?;
+        }
+        preserved_empty_dirs.sort();
+        preserved_empty_dirs.dedup();
+
+        Ok((manifest_bytes, verified_files, abi, preserved_empty_dirs))
+    }
+
     /// Recover any interrupted `/owned/latest` + `/owned/previous` rotation
     /// recorded in `.rotation.intent` and repair `/owned` directory modes
     /// (`0o2775`) and orchestrator group ownership before handling deliveries.
@@ -518,64 +773,12 @@ impl<F: FsOps> OwnedPvcStager<F> {
         // Phase 1: Verify manifest, ABI, and every role slice artifact BEFORE staging
         // any release files or mutating /owned selectors (only the claim-local
         // .stager.lock file exists prior to verification).
-        let manifest_bytes =
-            source.read_manifest(&announcement.version, &announcement.manifest_sha256)?;
-        if sha256_bytes(&manifest_bytes) != announcement.manifest_sha256 {
-            return Err(invalid(
-                "global release manifest SHA-256 disagrees with announcement",
-            ));
-        }
-        let manifest: ReleaseManifest = decode(&manifest_bytes)?;
-        if manifest.version != announcement.version
-            || manifest.promotion_seq != announcement.promotion_seq
-            || manifest.commit != announcement.commit
-        {
-            return Err(invalid("global release manifest identity mismatch"));
-        }
-        let Some(role_paths) = manifest.roles.get(&self.config.role) else {
-            return Err(invalid("announced role absent from release manifest"));
-        };
-        if role_paths.is_empty() {
-            return Err(invalid("release manifest declares empty role slice"));
-        }
-        let mut required_paths: Vec<String> = role_paths.clone();
-        if !required_paths.iter().any(|p| p == "abi/abi.json") {
-            required_paths.push("abi/abi.json".into());
-        }
-        required_paths.sort();
-        required_paths.dedup();
-
-        let mut verified_files: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
-        for rel in &required_paths {
-            validate_relative_path(rel)?;
-            let expected_sha = manifest
-                .artifacts
-                .get(rel)
-                .filter(|sha| is_hex(sha, 64))
-                .ok_or_else(|| invalid("manifest missing SHA-256 digest for role artifact"))?;
-            let bytes = source.read_artifact(
-                &announcement.version,
-                &self.config.role,
-                rel,
-                &announcement.manifest_sha256,
+        let (manifest_bytes, verified_files, abi, preserved_empty_dirs) = self
+            .verify_release_slice(
+                announcement,
+                source,
+                current.as_ref().map(|(_, m)| m.abi_epoch),
             )?;
-            if bytes.is_empty() || &sha256_bytes(&bytes) != expected_sha {
-                return Err(invalid(&format!(
-                    "global artifact `{rel}` failed manifest SHA-256 verification"
-                )));
-            }
-            verified_files.insert(rel.clone(), (bytes, expected_sha.clone()));
-        }
-
-        let (abi_bytes, _) = verified_files
-            .get("abi/abi.json")
-            .ok_or_else(|| invalid("missing verified abi/abi.json"))?;
-        let abi: AbiManifest = decode(abi_bytes)?;
-        validate_abi(
-            &abi,
-            announcement,
-            current.as_ref().map(|(_, m)| m.abi_epoch),
-        )?;
 
         // Phase 2: Stage into /owned/staged/<version>, read-back verify, promote to /owned/versions/<version>.
         let version = &announcement.version;
@@ -597,6 +800,9 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 &announcement.manifest_sha256,
                 &sha256_bytes(&active_meta_bytes),
             )?;
+            for rel_dir in &preserved_empty_dirs {
+                create_owned_dir_all(&version_dir, &version_dir.join(rel_dir), self.owned_dir_gid)?;
+            }
             repair_owned_dir_tree(&owned_root, self.owned_dir_gid)?;
             sync_dir(&owned_root)?;
         } else {
@@ -614,6 +820,9 @@ impl<F: FsOps> OwnedPvcStager<F> {
                     0o644
                 };
                 io(fs::set_permissions(&dest, fs::Permissions::from_mode(mode)))?;
+            }
+            for rel_dir in &preserved_empty_dirs {
+                create_owned_dir_all(&staged_dir, &staged_dir.join(rel_dir), self.owned_dir_gid)?;
             }
             self.fs
                 .write_bytes(staged_dir.join("manifest.json"), manifest_bytes)?;
@@ -1013,22 +1222,49 @@ fn remove_dir_if_exists(path: &Path) -> Result<(), K8sError> {
     }
 }
 
-fn ensure_owned_dir_mode(path: &Path, gid: u32) -> Result<(), K8sError> {
+fn ensure_owned_dir_ownership_and_mode(
+    path: &Path,
+    uid: Option<u32>,
+    gid: u32,
+) -> Result<(), K8sError> {
     let meta = io(fs::symlink_metadata(path))?;
     if !meta.file_type().is_dir() {
         return Err(invalid(
             "expected directory when setting owned directory mode",
         ));
     }
-    // Align group ownership before applying 0o2775 so EPERM fails closed
+    // Align ownership before applying 0o2775 so EPERM fails closed
     // without mutating permissions and Linux preserves S_ISGID on the target GID.
-    io(chown(path, None, Some(gid)))?;
+    io(chown(path, uid, Some(gid)))?;
     let current_mode = io(fs::symlink_metadata(path))?.permissions().mode() & 0o7777;
     if current_mode != OWNED_DIR_MODE {
         io(fs::set_permissions(
             path,
             fs::Permissions::from_mode(OWNED_DIR_MODE),
         ))?;
+    }
+    Ok(())
+}
+
+fn ensure_owned_dir_mode(path: &Path, gid: u32) -> Result<(), K8sError> {
+    ensure_owned_dir_ownership_and_mode(path, None, gid)
+}
+
+fn ensure_owned_tree_ownership_and_modes(
+    dir: &Path,
+    uid: Option<u32>,
+    gid: u32,
+) -> Result<(), K8sError> {
+    ensure_owned_dir_ownership_and_mode(dir, uid, gid)?;
+    for entry in io(fs::read_dir(dir))? {
+        let entry = io(entry)?;
+        let path = entry.path();
+        let kind = io(entry.file_type())?;
+        if kind.is_dir() {
+            ensure_owned_tree_ownership_and_modes(&path, uid, gid)?;
+        } else if kind.is_file() {
+            io(chown(&path, uid, Some(gid)))?;
+        }
     }
     Ok(())
 }
@@ -1089,6 +1325,41 @@ fn validate_version(version: &str) -> Result<(), K8sError> {
         || !is_hex(short_commit, 8)
     {
         return Err(invalid("invalid release version format"));
+    }
+    Ok(())
+}
+
+fn validate_relative_dir_path(path: &str) -> Result<(), K8sError> {
+    if path.is_empty()
+        || path.len() > 256
+        || path.contains(['\\', '\0'])
+        || path
+            .split('/')
+            .any(|seg| seg.is_empty() || matches!(seg, "." | ".."))
+    {
+        return Err(invalid("invalid release directory path"));
+    }
+    Ok(())
+}
+
+fn collect_empty_dirs(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), K8sError> {
+    let mut has_entries = false;
+    for entry in io(fs::read_dir(dir))? {
+        let entry = io(entry)?;
+        has_entries = true;
+        if io(entry.file_type())?.is_dir() {
+            collect_empty_dirs(root, &entry.path(), out)?;
+        }
+    }
+    if !has_entries && dir != root {
+        let rel = dir
+            .strip_prefix(root)
+            .map_err(|_| invalid("empty release directory escaped release root"))?;
+        let rel_str = rel
+            .to_str()
+            .ok_or_else(|| invalid("non-UTF-8 release directory path"))?;
+        validate_relative_dir_path(rel_str)?;
+        out.push(rel_str.to_string());
     }
     Ok(())
 }
