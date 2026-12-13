@@ -89,6 +89,7 @@ fn ci_service_supervisor_and_http_serve_dispatch_history_and_errors_offline() {
         bearer_token: token.clone(),
         state_dir: state_dir.clone(),
         results_root,
+        order2_command: None,
         check_command: vec!["/usr/local/bin/forge-native-ci-check".into()],
         timeout_seconds: 60,
         max_output_bytes: 64 * 1024,

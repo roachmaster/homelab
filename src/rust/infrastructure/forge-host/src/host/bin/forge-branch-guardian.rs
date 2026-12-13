@@ -5,8 +5,10 @@
 //! `PgGuardianStore` (`forge_kernel.branch_anchors` / `branch_defects`),
 //! executes ref mutations via `GitHubRefPort` using an edge-only GitHub token
 //! Secret, and routes Order-3 verification (`rc` and `main` `QuarantinePrecheck`)
-//! to `charts/forge-rc-smoke` through the runner front door.
+//! to `charts/forge-rc-smoke` through the runner front door. Order-2 verification
+//! dispatches the exact main candidate to the CI service.
 
+use forge_ci_common::order2::{Candidate, Outcome, Receipt, DESTINATION, KIND};
 use forge_clients::jetstream::{
     AcknowledgeClient, Credentials, JetStreamSession, PullClient, PullRequest, GUARDIAN_STREAM,
 };
@@ -347,15 +349,125 @@ impl IoClient for HttpRcSmokeDispatchClient {
     }
 }
 
-struct Order2PassThroughVerifier;
+struct HttpOrder2CiClient<StoreArtifact> {
+    dispatch_url: String,
+    bearer_token: String,
+    store_artifact: StoreArtifact,
+    agent: ureq::Agent,
+}
 
-impl IoClient for Order2PassThroughVerifier {
+impl<StoreArtifact> HttpOrder2CiClient<StoreArtifact> {
+    fn new(dispatch_url: String, bearer_token: String, store_artifact: StoreArtifact) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(960)))
+            .build()
+            .into();
+        Self {
+            dispatch_url,
+            bearer_token,
+            store_artifact,
+            agent,
+        }
+    }
+
+    fn dispatch(&self, request: &Order2VerifyRequest) -> Result<SuiteOutcome, String> {
+        let req_id = format!("guardian-order2-{}", Uuid::new_v4());
+        let candidate = Candidate {
+            oid: request.candidate.oid.clone(),
+            tree: request.candidate.tree.clone(),
+        };
+        let body = json!({"kind": KIND, "candidate": candidate});
+        let mut response = self
+            .agent
+            .post(&self.dispatch_url)
+            .header("Authorization", format!("Bearer {}", self.bearer_token))
+            .header("Content-Type", "application/json")
+            .header("Forge-Envelope-Version", "1")
+            .header("Forge-Contract-Version", "1")
+            .header("Forge-Destination", DESTINATION)
+            .header("Forge-Request-Id", &req_id)
+            .send(body.to_string().as_bytes())
+            .map_err(|_| "Order-2 CI dispatch failed".to_owned())?;
+        if response.status().as_u16() != 200 {
+            return Err(format!(
+                "Order-2 CI returned HTTP {}",
+                response.status().as_u16()
+            ));
+        }
+        let raw = response
+            .body_mut()
+            .with_config()
+            .limit(256 * 1024)
+            .read_to_vec()
+            .map_err(|_| "Order-2 CI response could not be read".to_owned())?;
+        let parsed = forge_ci_common::strict_json::strict_parse(&raw)
+            .map_err(|_| "Order-2 CI returned invalid JSON".to_owned())?;
+        let receipt: Receipt = serde_json::from_value(parsed["payload"]["receipt"].clone())
+            .map_err(|_| "Order-2 CI returned an invalid verdict".to_owned())?;
+        if parsed["payload"]["kind"] != "order2_verified" || receipt.candidate != candidate {
+            return Err("Order-2 CI returned a mismatched receipt".into());
+        }
+        Ok(match receipt.outcome {
+            Outcome::Pass => SuiteOutcome::Pass,
+            Outcome::Fail {
+                repro_target,
+                summary,
+                artifact_sha256,
+            } => SuiteOutcome::Fail {
+                repro_target,
+                summary,
+                artifact_sha256,
+            },
+        })
+    }
+}
+
+impl<StoreArtifact> IoClient for HttpOrder2CiClient<StoreArtifact>
+where
+    StoreArtifact: Fn(&str, &[u8]) -> Result<String, GuardianError>,
+{
     type Request = Order2VerifyRequest;
     type Response = SuiteOutcome;
     type Error = GuardianError;
 
-    fn execute(&self, _request: Order2VerifyRequest) -> Result<SuiteOutcome, GuardianError> {
-        Ok(SuiteOutcome::Pass)
+    fn execute(&self, request: Order2VerifyRequest) -> Result<SuiteOutcome, GuardianError> {
+        let (repro_target, summary, artifact_sha256) = match self.dispatch(&request) {
+            Ok(SuiteOutcome::Pass) => return Ok(SuiteOutcome::Pass),
+            Ok(SuiteOutcome::Fail {
+                repro_target,
+                summary,
+                artifact_sha256,
+            }) if !repro_target.is_empty()
+                && repro_target.len() <= 256
+                && !summary.is_empty()
+                && summary.len() <= 4096 =>
+            {
+                (repro_target, summary, Some(artifact_sha256))
+            }
+            outcome => (
+                format!("order2:{}", request.candidate.oid),
+                outcome
+                    .err()
+                    .unwrap_or_else(|| "Order-2 CI returned invalid failure details".into()),
+                None,
+            ),
+        };
+        let report = json!({
+            "repro_target": repro_target,
+            "summary": summary,
+            "runner_artifact_sha256": artifact_sha256,
+            "candidate_oid": request.candidate.oid,
+            "candidate_tree": request.candidate.tree,
+        });
+        let stored_sha = (self.store_artifact)("application/json", report.to_string().as_bytes())?;
+        Ok(SuiteOutcome::Fail {
+            repro_target,
+            summary,
+            artifact_sha256: stored_sha,
+        })
     }
 }
 
@@ -403,6 +515,10 @@ fn run() -> Result<(), String> {
         .map_err(|_| "FORGE_DISPATCH_BASE_URL is required".to_owned())?;
     let dispatch_token_file = env::var("FORGE_GUARDIAN_DISPATCH_TOKEN_FILE")
         .map_err(|_| "FORGE_GUARDIAN_DISPATCH_TOKEN_FILE is required".to_owned())?;
+    let ci_dispatch_url = env::var("FORGE_CI_DISPATCH_URL")
+        .map_err(|_| "FORGE_CI_DISPATCH_URL is required".to_owned())?;
+    let ci_dispatch_token_file = env::var("FORGE_CI_DISPATCH_TOKEN_FILE")
+        .map_err(|_| "FORGE_CI_DISPATCH_TOKEN_FILE is required".to_owned())?;
     let rc_source_path = env_or("FORGE_RC_SMOKE_SOURCE_PATH", "/var/lib/forge/rc-source");
     let rc_owner = env_or("FORGE_RC_SMOKE_OWNER", "rc-smoke-mission-control");
     let rc_binary = env::var("FORGE_RC_SMOKE_BINARY_PATH")
@@ -411,6 +527,7 @@ fn run() -> Result<(), String> {
 
     let github_token = read_secret(Path::new(&github_token_file))?;
     let dispatch_token = read_secret(Path::new(&dispatch_token_file))?;
+    let ci_dispatch_token = read_secret(Path::new(&ci_dispatch_token_file))?;
     let nats_user = read_secret(&Path::new(NATS_CRED_DIR).join("username"))?;
     let nats_pass = read_secret(&Path::new(NATS_CRED_DIR).join("password"))?;
 
@@ -490,7 +607,11 @@ fn run() -> Result<(), String> {
             };
             let suite_runner = GuardianSuiteRunner::new(
                 rc_cfg,
-                Order2PassThroughVerifier,
+                HttpOrder2CiClient::new(
+                    ci_dispatch_url.clone(),
+                    ci_dispatch_token.clone(),
+                    |media_type: &str, body: &[u8]| store.store_artifact(media_type, body),
+                ),
                 HttpRcSmokeDispatchClient::new(
                     dispatch_url.clone(),
                     dispatch_token.clone(),
@@ -607,6 +728,139 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("forge-branch-guardian: {err}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod order2_tests {
+    use super::*;
+    use forge_work::branch_guardian::Revision;
+    use std::cell::RefCell;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    fn request() -> Order2VerifyRequest {
+        Order2VerifyRequest {
+            candidate: Revision {
+                oid: "a".repeat(40),
+                tree: "b".repeat(40),
+            },
+        }
+    }
+
+    #[test]
+    fn dispatch_verdicts_and_errors_persist_only_failures() {
+        let cases = [
+            (Some((200, r#"{"status":"pass"}"#)), None),
+            (
+                Some((
+                    200,
+                    r#"{"status":"fail","repro_target":"embedded-e2e","summary":"suite failed","artifact_sha256":"report"}"#,
+                )),
+                Some("suite failed"),
+            ),
+            (
+                Some((200, "incomplete JSON")),
+                Some("Order-2 CI returned invalid JSON"),
+            ),
+            (
+                Some((200, r#"{"status":"unknown"}"#)),
+                Some("Order-2 CI returned an invalid verdict"),
+            ),
+            (
+                Some((503, r#"{"status":"pass"}"#)),
+                Some("Order-2 CI returned HTTP 503"),
+            ),
+            (None, Some("Order-2 CI dispatch failed")),
+        ];
+        for (reply, expected_failure) in cases {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!(
+                "http://{}/forge/v1/dispatch",
+                listener.local_addr().unwrap()
+            );
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(&mut stream);
+                let mut headers = String::new();
+                loop {
+                    let read = reader.read_line(&mut headers).unwrap();
+                    assert_ne!(read, 0, "unexpected end of request headers");
+                    if read == 2 {
+                        break;
+                    }
+                }
+                let headers = headers.to_ascii_lowercase();
+                assert!(headers.starts_with("post /forge/v1/dispatch "));
+                assert!(headers.contains("\r\nauthorization: bearer configured-test-token\r\n"));
+                assert!(headers.contains("\r\nforge-destination: guardian.order2.verify\r\n"));
+                let length = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap();
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["candidate"]["oid"], request().candidate.oid);
+                assert_eq!(body["candidate"]["tree"], request().candidate.tree);
+                if let Some((status, body)) = reply {
+                    let body = serde_json::from_str::<Value>(body).map_or_else(
+                        |_| body.to_owned(),
+                        |outcome| {
+                            json!({"payload": {
+                            "kind": "order2_verified",
+                            "receipt": {"candidate": {
+                                "oid": request().candidate.oid, "tree": request().candidate.tree,
+                            }, "outcome": outcome},
+                        }}).to_string()
+                        },
+                    );
+                    write!(stream, "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                }
+            });
+            let reports = RefCell::new(Vec::new());
+            let digest = "d".repeat(64);
+            let client = HttpOrder2CiClient::new(
+                url,
+                "configured-test-token".into(),
+                |media: &str, report: &[u8]| {
+                    assert_eq!(media, "application/json");
+                    reports
+                        .borrow_mut()
+                        .push(serde_json::from_slice::<Value>(report).unwrap());
+                    Ok(digest.clone())
+                },
+            );
+            let outcome = client.execute(request()).unwrap();
+            server.join().unwrap();
+            match expected_failure {
+                None => {
+                    assert_eq!(outcome, SuiteOutcome::Pass);
+                    assert!(reports.borrow().is_empty());
+                }
+                Some(expected) => {
+                    let SuiteOutcome::Fail {
+                        summary,
+                        artifact_sha256,
+                        ..
+                    } = outcome
+                    else {
+                        panic!("expected failed suite");
+                    };
+                    assert_eq!(summary, expected);
+                    assert_eq!(artifact_sha256, digest);
+                    let reports = reports.borrow();
+                    assert_eq!(reports.len(), 1);
+                    assert_eq!(reports[0]["candidate_oid"], request().candidate.oid);
+                    assert_eq!(reports[0]["summary"], expected);
+                }
+            }
         }
     }
 }

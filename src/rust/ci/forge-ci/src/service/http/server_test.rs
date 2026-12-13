@@ -336,3 +336,77 @@ fn enforces_loopback_bearer_auth_405_unknown_headers_and_escaped_html_history() 
     let _ = server.join();
     engine.stop();
 }
+
+#[test]
+fn order2_dispatch_executes_the_configured_verifier_and_binds_the_receipt() {
+    use forge_ci_common::order2::{Candidate, Outcome, Receipt, DESTINATION, KIND};
+    use forge_clients::process::boot::memory::MemoryProcessClient;
+
+    let token = "test-bearer-token-0123456789";
+    let process = MemoryProcessClient::new();
+    let candidate = Candidate {
+        oid: "a".repeat(40),
+        tree: "b".repeat(40),
+    };
+    let mut config = ServiceConfig::default_for_state_dir("/unused-ci-state", token);
+    config.bind_addr.set_port(0);
+    config.mode = ServiceMode::Planning;
+    config.check_command.clear();
+    config.order2_command = Some("/trusted/order2-check".into());
+    let frozen = Registry::new()
+        .register(
+            register_clients(FacadeConfig::empty().with_process(CoreMode::Memory(process.clone())))
+                .unwrap(),
+        )
+        .unwrap()
+        .register(register(config).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap();
+    let (((), clients), service) = frozen.into_factories();
+    let runtime = service.bind(clients.create().unwrap()).create().unwrap();
+    let addr = runtime.bound_addr();
+    let body = json!({"kind": KIND, "candidate": candidate}).to_string();
+    let dispatch = |auth: &str| {
+        raw_http(addr, &format!(
+            "POST /forge/v1/dispatch HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {auth}\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {DESTINATION}\r\nForge-Request-Id: order2-test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len(),
+        ))
+    };
+    assert_eq!(dispatch("wrong-token").0, 401);
+    assert!(process.recorded_requests().is_empty());
+
+    let pass = Receipt {
+        candidate: candidate.clone(),
+        outcome: Outcome::Pass,
+    };
+    let failure = Receipt {
+        candidate: candidate.clone(),
+        outcome: Outcome::Fail {
+            repro_target: "embedded-e2e".into(),
+            summary: "embedded suite failed".into(),
+            artifact_sha256: "c".repeat(64),
+        },
+    };
+    for (exit, receipt) in [(0, &pass), (1, &failure)] {
+        process.push_exit(exit, serde_json::to_vec(receipt).unwrap(), []);
+        let (status, _, response) = dispatch(token);
+        assert_eq!(status, 200, "{response}");
+        let response = strict_parse(response.as_bytes()).unwrap();
+        assert_eq!(response["payload"]["receipt"], json!(receipt));
+    }
+    let mut wrong_candidate = pass.clone();
+    wrong_candidate.candidate.tree = "c".repeat(40);
+    for (exit, receipt) in [(1, pass), (0, wrong_candidate)] {
+        process.push_exit(exit, serde_json::to_vec(&receipt).unwrap(), []);
+        assert_eq!(dispatch(token).0, 503);
+    }
+    let requests = process.recorded_requests();
+    assert_eq!(requests.len(), 4);
+    for request in requests {
+        assert_eq!(
+            request.argv,
+            ["/trusted/order2-check", &candidate.oid, &candidate.tree]
+        );
+    }
+}

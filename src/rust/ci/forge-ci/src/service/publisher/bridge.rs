@@ -3,9 +3,11 @@
 use crate::service::ledger::{LedgerError, RunRecord, RunStatus};
 use crate::service::supervisor::SupervisorEngine;
 use forge_ci_common::native_policy::NATIVE_PROFILE;
+use forge_ci_common::order2::{Candidate, Receipt, DESTINATION};
 use forge_ci_common::pipeline_policy::{
     plan_pipeline, PipelinePlan, PipelineScope, PIPELINE_PROFILE,
 };
+use forge_clients::process::{EnvPolicy, StdioPolicy, TeardownPolicy};
 use forge_core::bridge::{Bridge, DuplicateRoute, RegistryBuilder};
 use forge_core::ingress::{AdmissionDenied, AdmissionPolicy, Header, Payload, RouteKey};
 use serde::{Deserialize, Serialize};
@@ -68,6 +70,7 @@ pub enum CiServiceKind {
     Cancel,
     History,
     PipelinePlan,
+    Order2Verify,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +133,7 @@ pub enum CiServicePayload {
     Cancel(RunLookupArgs),
     History(HistoryQueryArgs),
     PipelinePlan(PipelinePlanArgs),
+    Order2Verify(Order2Args),
 }
 
 impl Payload for CiServicePayload {
@@ -143,6 +147,7 @@ impl Payload for CiServicePayload {
             Self::Cancel(_) => CiServiceKind::Cancel,
             Self::History(_) => CiServiceKind::History,
             Self::PipelinePlan(_) => CiServiceKind::PipelinePlan,
+            Self::Order2Verify(_) => CiServiceKind::Order2Verify,
         }
     }
 }
@@ -173,6 +178,9 @@ pub enum CiServiceResponse {
         next_run_number: u64,
         active_run: Option<u64>,
         queue_depth: usize,
+    },
+    Order2Verified {
+        receipt: Receipt,
     },
     PipelinePlanned {
         profile: &'static str,
@@ -239,6 +247,68 @@ fn resolve_run_record(
             "either run_number or action_id is required".into(),
         )),
     }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct Order2Args {
+    pub candidate: Candidate,
+}
+
+fn verify_order2(
+    engine: &SupervisorEngine,
+    args: Order2Args,
+) -> Result<CiServiceResponse, CiServiceError> {
+    use forge_ci_common::order2::Outcome;
+    use std::time::Duration;
+
+    if !args.candidate.valid() {
+        return Err(CiServiceError::InvalidRequest(
+            "invalid Order-2 candidate identity".into(),
+        ));
+    }
+    let unavailable = || CiServiceError::Storage("Order-2 verifier unavailable".into());
+    let command = engine
+        .config()
+        .order2_command
+        .as_ref()
+        .and_then(|path| path.to_str())
+        .ok_or_else(unavailable)?;
+    let result = engine
+        .facade()
+        .process_call(command)
+        .map_err(|_| unavailable())?
+        .args([&args.candidate.oid, &args.candidate.tree])
+        .env(EnvPolicy::Cleared {
+            retain: Vec::new(),
+            set: Default::default(),
+        })
+        .stdio(StdioPolicy::Capture {
+            max_stdout: Some(64 * 1024),
+            max_stderr: None,
+            discard_stderr: true,
+        })
+        .bounded_timeout(Duration::from_secs(900))
+        .teardown(TeardownPolicy::ProcessGroup {
+            grace: Duration::from_secs(5),
+            kill_wait: Duration::from_secs(5),
+        })
+        .execute()
+        .map_err(|_| unavailable())?;
+    let invalid_receipt = || CiServiceError::Storage("invalid Order-2 verifier receipt".into());
+    if result.timed_out || result.stdout_truncated || !result.cleanup_confirmed {
+        return Err(invalid_receipt());
+    }
+    let value = forge_ci_common::strict_json::strict_parse(&result.stdout)
+        .map_err(|_| invalid_receipt())?;
+    let receipt: Receipt = serde_json::from_value(value).map_err(|_| invalid_receipt())?;
+    let expected_exit = match receipt.outcome {
+        Outcome::Pass => 0,
+        Outcome::Fail { .. } => 1,
+    };
+    if receipt.candidate != args.candidate || result.status.code() != Some(expected_exit) {
+        return Err(invalid_receipt());
+    }
+    Ok(CiServiceResponse::Order2Verified { receipt })
 }
 
 pub type VerifierBridge = Bridge<
@@ -360,6 +430,15 @@ pub fn build_bridge(engine: Arc<SupervisorEngine>) -> Result<VerifierBridge, Dup
                 profile: PIPELINE_PROFILE,
                 plan: plan_pipeline(args.scope),
             }),
+            _ => Err(CiServiceError::InvalidRequest("variant mismatch".into())),
+        },
+    )?;
+
+    reg.register(
+        RouteKey::new(DESTINATION, CONTRACT_VERSION).expect("static valid route"),
+        CiServiceKind::Order2Verify,
+        move |payload, _| match payload {
+            CiServicePayload::Order2Verify(args) => verify_order2(&engine, args),
             _ => Err(CiServiceError::InvalidRequest("variant mismatch".into())),
         },
     )?;

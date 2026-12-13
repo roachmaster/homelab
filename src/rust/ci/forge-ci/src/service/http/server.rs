@@ -2,9 +2,9 @@
 
 use crate::service::bridge::{
     build_bridge, CiServiceError, CiServicePayload, CiServiceResponse, HistoryQueryArgs,
-    PipelinePlanArgs, ResultLookupArgs, RunLookupArgs, SubmitArgs, VerifiedCallerContext,
-    CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN, ROUTE_RESULT, ROUTE_STATUS,
-    ROUTE_SUBMIT,
+    Order2Args, PipelinePlanArgs, ResultLookupArgs, RunLookupArgs, SubmitArgs,
+    VerifiedCallerContext, CONTRACT_VERSION, ROUTE_CANCEL, ROUTE_HISTORY, ROUTE_PIPELINE_PLAN,
+    ROUTE_RESULT, ROUTE_STATUS, ROUTE_SUBMIT,
 };
 use crate::service::config::ServiceMode;
 use crate::service::ledger::{RunRecord, RunStatus};
@@ -274,6 +274,7 @@ fn decode_dispatch_payload(
         None => parsed,
     };
     let expected_tag = match destination {
+        forge_ci_common::order2::DESTINATION => forge_ci_common::order2::KIND,
         ROUTE_SUBMIT => "submit",
         ROUTE_STATUS => "status",
         ROUTE_RESULT => "result",
@@ -292,6 +293,9 @@ fn decode_dispatch_payload(
     }
 
     match destination {
+        forge_ci_common::order2::DESTINATION => serde_json::from_value::<Order2Args>(inner)
+            .map(CiServicePayload::Order2Verify)
+            .map_err(|_| (400, "invalid Order-2 payload".into())),
         ROUTE_SUBMIT => serde_json::from_value::<SubmitArgs>(inner)
             .map(CiServicePayload::Submit)
             .map_err(|e| (400, format!("invalid submit payload: {e}"))),

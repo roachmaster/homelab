@@ -4,6 +4,7 @@
 pub mod events;
 pub mod hmac;
 pub mod native_policy;
+pub mod order2;
 pub mod pipeline_policy;
 pub mod release_inputs;
 pub mod strict_json;
