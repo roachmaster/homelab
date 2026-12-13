@@ -243,7 +243,6 @@ fn assert_rendered_overlay(
             release = "forge-ci-planner".into();
             "forge-runtime"
         }
-        "forge-ci" => "forge-native-ci",
         _ if name.ends_with("-workbench") => "forge-agent-workbench",
         _ if name.ends_with("-coverage") => {
             let phase = values["phase"].as_str().expect("coverage phase");
@@ -282,18 +281,6 @@ fn assert_rendered_overlay(
         set_values: BTreeMap::new(),
         set_string_values,
     });
-    if name == "forge-ci" && values["release"].is_null() {
-        // Native CI needs an operator-supplied image and release binding.
-        let error = out.err().expect("unbound native CI unexpectedly rendered");
-        assert!(
-            error
-                .to_string()
-                .contains("pin the native CI execution image"),
-            "{error}"
-        );
-        reject_placeholder_release(path, &raw, root, process);
-        return;
-    }
 
     let out = out.unwrap_or_else(|e| {
         panic!(
