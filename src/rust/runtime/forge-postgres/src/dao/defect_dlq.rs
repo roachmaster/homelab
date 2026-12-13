@@ -25,6 +25,8 @@ use uuid::Uuid;
 
 #[path = "defect_notices.rs"]
 mod defect_notices;
+#[path = "defect_rca.rs"]
+mod defect_rca;
 
 const DEFECT_COLUMNS: &str = "defect_id, owner_id, project_alias, guardian_turn_id, failed_tier, \
     required_order, healthy_anchor_oid, healthy_tree_sha, culprit_oid, author_agent, \

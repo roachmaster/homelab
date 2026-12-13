@@ -355,12 +355,22 @@ pub enum DeployResponse {
 /// Owned-slice pointer port. The revert is a symlink replace, not a shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PointerRequest {
-    RevertLatestToPrevious { role: String },
-    PruneExcept { role: String, keep: Vec<String> },
+    EnsureLatest {
+        role: String,
+        target_version: String,
+    },
+    RevertLatestToPrevious {
+        role: String,
+    },
+    PruneExcept {
+        role: String,
+        keep: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PointerResponse {
+    LatestEnsured,
     Reverted {
         previous_version: String,
     },
@@ -575,6 +585,13 @@ where
             })
             .collect::<Result<_, _>>()?;
         for request in &requests {
+            let response = self.pointers.execute(PointerRequest::EnsureLatest {
+                role: request.service_role.clone(),
+                target_version: request.target_version.clone(),
+            })?;
+            if response != PointerResponse::LatestEnsured {
+                return Err(K8sError::Io("pointer adapter did not ensure latest".into()));
+            }
             self.restart(request)?;
         }
         let mut watches = Vec::with_capacity(requests.len());
@@ -667,6 +684,11 @@ where
                         "owned pointer revert returned a prune result".into(),
                     ))
                 }
+                PointerResponse::LatestEnsured => {
+                    return Err(K8sError::Validation(
+                        "owned pointer revert returned an ensure result".into(),
+                    ))
+                }
             }
         };
         if previous_version.is_some() {
@@ -704,7 +726,19 @@ where
             previous_version: previous_version.map(str::to_string),
             abi_epoch: request.abi_epoch,
             staged_manifest_sha256: request.staged_manifest_sha256.clone(),
-            startup_log: log,
+            rca: RollbackRcaEvidence {
+                role: &request.service_role,
+                version: &request.target_version,
+                failure_signal: if log.is_empty() {
+                    "release readiness failed"
+                } else {
+                    &log
+                },
+                restart_event_id: &request.event_id,
+                caught_at_stage: "stage4_qa",
+                discovery_source: "release_readiness",
+            },
+            startup_log: &log,
             reverted,
         };
         let payload = serde_json::to_vec(&body).map_err(|err| K8sError::Parse(err.to_string()))?;
@@ -1068,7 +1102,7 @@ where
 }
 
 #[derive(Serialize)]
-struct DefectBody {
+struct DefectBody<'a> {
     schema_version: u16,
     failed_tier: &'static str,
     service_role: String,
@@ -1078,8 +1112,19 @@ struct DefectBody {
     previous_version: Option<String>,
     abi_epoch: u32,
     staged_manifest_sha256: String,
-    startup_log: String,
+    startup_log: &'a str,
     reverted: bool,
+    rca: RollbackRcaEvidence<'a>,
+}
+
+#[derive(Serialize)]
+struct RollbackRcaEvidence<'a> {
+    role: &'a str,
+    version: &'a str,
+    failure_signal: &'a str,
+    restart_event_id: &'a str,
+    caught_at_stage: &'static str,
+    discovery_source: &'static str,
 }
 
 /// Parse the `release.service.restart_request@1` broker payload.
@@ -1287,6 +1332,50 @@ where
 
     fn execute(&self, request: PointerRequest) -> Result<PointerResponse, K8sError> {
         match request {
+            PointerRequest::EnsureLatest {
+                role,
+                target_version,
+            } => {
+                if !valid_version(&target_version) {
+                    return Err(K8sError::Validation("invalid owned release version".into()));
+                }
+                let root = self.root(&role)?;
+                let latest = root.join("latest");
+                let target = Path::new("versions").join(target_version);
+                let existing = read_link_optional(&self.fs, &latest)?;
+                if existing.as_ref() != Some(&target) {
+                    if !self.fs.is_dir(root.join(&target)).map_err(fs_err)? {
+                        return Err(K8sError::Io("target owned release is absent".into()));
+                    }
+                    let FsResponse::Path(staging) = self
+                        .fs
+                        .execute(FsRequest::CreateTempDir {
+                            parent: Some(root.to_path_buf()),
+                            prefix: ".ensure-latest".into(),
+                        })
+                        .map_err(fs_err)?
+                    else {
+                        return Err(K8sError::Io("pointer staging returned no path".into()));
+                    };
+                    let pending = staging.join("latest");
+                    let replace = self
+                        .fs
+                        .execute(FsRequest::SymlinkDir {
+                            target,
+                            link: pending.clone(),
+                        })
+                        .and_then(|_| {
+                            self.fs.execute(FsRequest::Rename {
+                                from: pending,
+                                to: latest,
+                            })
+                        });
+                    let cleanup = self.fs.execute(FsRequest::RemoveDirAll(staging));
+                    replace.map_err(fs_err)?;
+                    cleanup.map_err(fs_err)?;
+                }
+                Ok(PointerResponse::LatestEnsured)
+            }
             PointerRequest::RevertLatestToPrevious { role } => {
                 let root = self.root(&role)?;
                 let previous_link = root.join("previous");

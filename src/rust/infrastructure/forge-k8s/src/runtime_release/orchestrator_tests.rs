@@ -99,6 +99,7 @@ impl IoClient for ScriptedPointer {
 
     fn execute(&self, request: PointerRequest) -> Result<PointerResponse, K8sError> {
         match request {
+            PointerRequest::EnsureLatest { .. } => Ok(PointerResponse::LatestEnsured),
             PointerRequest::RevertLatestToPrevious { role } => {
                 self.log.push(format!("revert:{role}"));
                 Ok(PointerResponse::Reverted {
@@ -274,6 +275,9 @@ fn startup_failure_reverts_latest_and_files_one_release_defect() {
     assert_eq!(body["reverted"], true);
     assert_eq!(body["previous_version"], version(1));
     assert_eq!(body["startup_log"], "probe timed out");
+    assert_eq!(body["rca"]["role"], "pg-proxy");
+    assert_eq!(body["rca"]["version"], version(2));
+    assert_eq!(body["rca"]["failure_signal"], "probe timed out");
     assert!(!harness.orchestrator.is_pending("pg-proxy"));
 }
 
@@ -437,6 +441,105 @@ fn filesystem_pointer_rewrites_latest_onto_previous_and_prunes() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn rollback_then_redrive_reasserts_latest_before_restart() {
+    struct BootingDeploy {
+        fs: FsService,
+        latest: PathBuf,
+        boots: Arc<Mutex<Vec<PathBuf>>>,
+        ready: bool,
+    }
+
+    impl IoClient for BootingDeploy {
+        type Request = DeployRequest;
+        type Response = DeployResponse;
+        type Error = K8sError;
+
+        fn execute(&self, request: DeployRequest) -> Result<DeployResponse, K8sError> {
+            match request {
+                DeployRequest::Restart { .. } => {
+                    let FsResponse::Path(target) = self
+                        .fs
+                        .execute(FsRequest::ReadLink(self.latest.clone()))
+                        .unwrap()
+                    else {
+                        panic!("missing latest symlink");
+                    };
+                    self.boots.lock().unwrap().push(target);
+                    Ok(DeployResponse::Restarted)
+                }
+                DeployRequest::WatchReadiness { .. } => Ok(DeployResponse::Readiness {
+                    ready: self.ready,
+                    startup_log: String::new(),
+                }),
+            }
+        }
+    }
+
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let role = "event-relay";
+    let FsResponse::Path(root) = fs
+        .execute(FsRequest::CreateTempDir {
+            parent: None,
+            prefix: "forge-orchestrator-redrive".into(),
+        })
+        .unwrap()
+    else {
+        panic!("missing fixture directory");
+    };
+    let latest = root.join("latest");
+    let previous = PathBuf::from("versions").join(version(6));
+    let target = PathBuf::from("versions").join(version(7));
+    for (name, path) in [("previous", &previous), ("latest", &target)] {
+        fs.execute(FsRequest::CreateDirAll(root.join(path)))
+            .unwrap();
+        fs.execute(FsRequest::SymlinkDir {
+            target: path.clone(),
+            link: root.join(name),
+        })
+        .unwrap();
+    }
+
+    let boots = Arc::new(Mutex::new(Vec::new()));
+    let restart = request(role, "cicd", "forge-event-relay", 7, 5);
+    let drive = |ready| {
+        let mut orchestrator = ReleaseOrchestrator::new(
+            BootingDeploy {
+                fs: fs.clone(),
+                latest: latest.clone(),
+                boots: Arc::clone(&boots),
+                ready,
+            },
+            FsOwnedPointer::new(fs.clone(), BTreeMap::from([(role.into(), root.clone())])),
+            ScriptedDefects {
+                log: Log::default(),
+                records: Arc::default(),
+            },
+        );
+        orchestrator
+            .drive(vec![restart.clone()])
+            .unwrap()
+            .remove(0)
+            .settlement
+    };
+
+    assert_eq!(
+        drive(false),
+        Settlement::RolledBack {
+            previous_version: Some(version(6))
+        }
+    );
+    assert_eq!(
+        drive(true),
+        Settlement::Activated {
+            version: version(7)
+        }
+    );
+    assert_eq!(*boots.lock().unwrap(), [target.clone(), previous, target]);
+    fs.execute(FsRequest::RemoveDirAll(root)).unwrap();
+}
+
 struct RecordingDeploy {
     log: Log,
     observed_bounds: Arc<Mutex<Vec<Duration>>>,
@@ -487,6 +590,7 @@ where
 
     fn execute(&self, request: PointerRequest) -> Result<PointerResponse, K8sError> {
         match &request {
+            PointerRequest::EnsureLatest { .. } => {}
             PointerRequest::RevertLatestToPrevious { role } => {
                 self.log.push(format!("revert:{role}"));
             }
