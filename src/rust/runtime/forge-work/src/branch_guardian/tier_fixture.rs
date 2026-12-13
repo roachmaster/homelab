@@ -308,15 +308,20 @@ pub(super) fn evaluate_release(qualified: Option<QualifyingReceipt>) -> Decision
             if expect_promotion {
                 assert_eq!(decision, Decision::Promoted(candidate.clone()));
                 assert_eq!(notifications.len(), 1);
-                assert_eq!(notifications[0].stream, "FORGE_RELEASES");
-                assert_eq!(notifications[0].subject, "forge.releases.ready");
-                let payload: serde_json::Value =
-                    serde_json::from_slice(&notifications[0].payload).unwrap();
-                assert_eq!(payload["candidate_oid"], candidate.oid);
+                assert_eq!(notifications[0].stream, "FORGE_GUARDIANS");
                 assert_eq!(
-                    payload["receipt_turn_id"],
-                    uuid::Uuid::from_u128(7).to_string()
+                    notifications[0].subject,
+                    "forge.guardian.release.build"
                 );
+                let delivered =
+                    DeliveryEvent::from_payload(&notifications[0].payload).unwrap();
+                match delivered.kind {
+                    DeliveryKind::ReleaseBuildRequested(request) => {
+                        assert_eq!(request.candidate_oid, candidate.oid);
+                        assert_eq!(request.receipt_turn_id, uuid::Uuid::from_u128(7));
+                    }
+                    other => panic!("expected ReleaseBuildRequested, got {other:?}"),
+                }
             } else {
                 let reason = if qualified.is_none() {
                     RefusalReason::NoQualifyingReceipt

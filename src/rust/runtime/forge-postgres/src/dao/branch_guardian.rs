@@ -189,6 +189,86 @@ impl PgGuardianStore {
         outcome
     }
 
+    /// Record an operator-approved baseline for the tier's current healthy revision.
+    /// The anchor lock serializes seeding with claims and promotion settlement.
+    pub fn seed_baseline_promotion(
+        &self,
+        config: BranchGuardianConfig,
+        baseline_oid: &str,
+    ) -> Result<(), GuardianError> {
+        if !valid_hex(baseline_oid, 40) || baseline_oid.bytes().all(|byte| byte == b'0') {
+            return Err(GuardianError::InvalidEvent);
+        }
+        let owner = self.owner_id.as_str();
+        let project = self.project_alias.as_str();
+        let tier = tier_name(config);
+        let mut outcome = Ok(());
+        let tx_result = execute_transaction(
+            self.transactions.as_ref(),
+            TransactionMode::Default,
+            |tx| {
+                outcome = (|| {
+                    bind_internal_rls(tx, owner)?;
+                    let rows = tx
+                        .query_rows(
+                            "SELECT healthy_tree_sha FROM forge_kernel.branch_anchors \
+                      WHERE owner_id = $1 AND project_alias = $2 AND branch_tier = $3 \
+                        AND healthy_oid = $4 FOR UPDATE",
+                            &[&owner, &project, &tier, &baseline_oid],
+                        )
+                        .map_err(|_| GuardianError::Port)?;
+                    let row = rows.first().ok_or(GuardianError::InvalidEvent)?;
+                    let tree: String = row.get(0);
+                    let scope = json!([owner, project, tier, baseline_oid]).to_string();
+                    let id = Uuid::new_v5(&Uuid::NAMESPACE_OID, scope.as_bytes());
+                    let event_id = Uuid::new_v5(&id, b"baseline_promotion");
+                    let overview = json!({
+                        "tier": tier,
+                        "decision": "promoted",
+                        "source": "operator_baseline",
+                        "promoted_oid": baseline_oid,
+                        "promoted_tree": tree,
+                    });
+                    let inserted = tx
+                        .execute_count(
+                            "INSERT INTO forge_kernel.orchestrations ( \
+                             correlation_id, owner_id, project_alias, lifecycle_kind, \
+                             visibility_boundary, current_stage, status, overview, completed_at \
+                         ) SELECT $1, $2, $3, 'branch_guardian', 'internal', 'promoted', \
+                                  'succeeded', $4, pg_catalog.clock_timestamp() \
+                            WHERE NOT EXISTS ( \
+                                SELECT 1 FROM forge_kernel.orchestrations old \
+                                 WHERE old.owner_id = $2 AND old.project_alias = $3 \
+                                   AND old.lifecycle_kind = 'branch_guardian' \
+                                   AND old.current_stage = 'promoted' AND old.status = 'succeeded' \
+                                   AND old.overview->>'tier' = $4::jsonb->>'tier' \
+                                   AND old.overview->>'promoted_oid' = $4::jsonb->>'promoted_oid' \
+                            ) ON CONFLICT (correlation_id) DO NOTHING",
+                            &[&id, &owner, &project, &overview],
+                        )
+                        .map_err(|_| GuardianError::Port)?;
+                    // The sub-event RLS policy must see the newly inserted parent.
+                    if inserted == 1 {
+                        tx.execute_count(
+                            "INSERT INTO forge_kernel.sub_events ( \
+                                 correlation_id, seq, sub_event_id, node_role, node_kind, node_name, \
+                                 actor_id, idempotency_key, payload \
+                             ) VALUES ($1, 1, $2, 'starting', 'branch_guardian', \
+                                       'baseline_promotion', $3, 'baseline_promotion', $4)",
+                            &[&id, &event_id, &GUARDIAN_PRINCIPAL, &overview],
+                        ).map_err(|_| GuardianError::Port)?;
+                    }
+                    Ok(())
+                })();
+                outcome.as_ref().map(|_| ()).map_err(|_| {
+                    crate::error::AdapterError::Unavailable("baseline promotion failed".into())
+                })
+            },
+        );
+        outcome?;
+        tx_result.map_err(|_| GuardianError::Port)
+    }
+
     /// Read the current `forge_kernel.branch_anchors` state for `config`.
     pub fn read_anchor(
         &self,

@@ -9,15 +9,19 @@ use crate::io_client::{
 };
 use forge_core::io_client::IoClient;
 use forge_work::branch_guardian::{
-    Decision, GateFailure, Notification, StoreRequest, StoreResponse,
+    Decision, ExciseNotice, GateFailure, Notification, StoreRequest, StoreResponse,
+};
+use forge_work::event_delivery::{
+    BranchDefectNotice, DeliveryEvent, DeliveryKind, DELIVERY_SCHEMA_VERSION,
 };
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use tokio_postgres::types::Type;
+use tokio_postgres::types::{FromSql, Type};
 
 struct ScriptedTx {
     replies: Mutex<VecDeque<Result<StatementResult, AdapterError>>>,
     sqls: Mutex<Vec<String>>,
+    outbox_events: Mutex<Vec<DeliveryEvent>>,
     commits: Mutex<usize>,
     rollbacks: Mutex<usize>,
 }
@@ -27,6 +31,7 @@ impl ScriptedTx {
         Self {
             replies: Mutex::new(VecDeque::new()),
             sqls: Mutex::new(Vec::new()),
+            outbox_events: Mutex::new(Vec::new()),
             commits: Mutex::new(0),
             rollbacks: Mutex::new(0),
         }
@@ -46,6 +51,31 @@ struct Handle<'a>(&'a ScriptedTx);
 impl StatementClient for Handle<'_> {
     fn execute(&mut self, stmt: Statement<'_>) -> Result<StatementResult, AdapterError> {
         self.0.sqls.lock().unwrap().push(stmt.sql.to_owned());
+        if stmt.sql.contains("INSERT INTO forge_kernel.outbox") {
+            let mut buffer = bytes::BytesMut::new();
+            let parameter = |index: usize, ty: &Type, buffer: &mut bytes::BytesMut| {
+                buffer.clear();
+                stmt.parameters[index].to_sql_checked(ty, buffer).unwrap();
+            };
+            parameter(2, &Type::UUID, &mut buffer);
+            let sub_event_id = Uuid::from_sql(&Type::UUID, &buffer).unwrap();
+            parameter(5, &Type::JSONB, &mut buffer);
+            let payload = serde_json::Value::from_sql(&Type::JSONB, &buffer).unwrap();
+            let event =
+                DeliveryEvent::from_payload(&serde_json::to_vec(&payload).unwrap()).unwrap();
+            assert_eq!(event.event_id, sub_event_id);
+            parameter(3, &Type::TEXT, &mut buffer);
+            assert_eq!(
+                event.stream(),
+                String::from_sql(&Type::TEXT, &buffer).unwrap()
+            );
+            parameter(4, &Type::TEXT, &mut buffer);
+            assert_eq!(
+                event.subject(),
+                String::from_sql(&Type::TEXT, &buffer).unwrap()
+            );
+            self.0.outbox_events.lock().unwrap().push(event);
+        }
         self.0
             .replies
             .lock()
@@ -94,6 +124,60 @@ fn anchor_row(tier: &str, ref_name: &str, oid: &str, tree: &str, epoch: i64) -> 
         FixtureColumn::new("active_candidate_oid", Type::TEXT, &none_cand),
         FixtureColumn::new("last_action", Type::TEXT, &action),
     ])
+}
+
+fn notice(kind: DeliveryKind) -> Notification {
+    let event = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: Uuid::new_v4(),
+        kind,
+    };
+    Notification {
+        stream: event.stream(),
+        subject: event.subject(),
+        payload: event.to_payload().unwrap(),
+    }
+}
+
+#[test]
+fn baseline_promotion_uses_the_supplied_current_anchor_and_is_idempotent() {
+    let tx = Arc::new(ScriptedTx::new());
+    let store = PgGuardianStore::with_transactions("mission-control", "homelab", tx.clone());
+    let tree = "d".repeat(40);
+    let first = "a".repeat(40);
+    let second = "b".repeat(40);
+    for (oid, inserted) in [(&first, 1), (&first, 0), (&second, 1)] {
+        tx.push(Ok(StatementResult::Affected(1)));
+        tx.push(Ok(StatementResult::Rows(vec![anchor_row(
+            "rc",
+            "refs/heads/rc",
+            oid,
+            &tree,
+            1,
+        )])));
+        tx.push(Ok(StatementResult::Affected(inserted)));
+        if inserted == 1 {
+            tx.push(Ok(StatementResult::Affected(1)));
+        }
+        store
+            .seed_baseline_promotion(BranchGuardianConfig::Rc, oid)
+            .unwrap();
+        let sqls = tx.take_sqls();
+        assert!(sqls[1].contains("healthy_oid = $4 FOR UPDATE"));
+        assert!(sqls[2].contains("ON CONFLICT (correlation_id) DO NOTHING"));
+        assert!(sqls[2].contains("'promoted'"));
+        assert_eq!(sqls.len(), 3 + inserted as usize);
+    }
+
+    tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Rows(vec![])));
+    assert_eq!(
+        store.seed_baseline_promotion(BranchGuardianConfig::Rc, &"e".repeat(40)),
+        Err(GuardianError::InvalidEvent),
+    );
+    assert_eq!(tx.take_sqls().len(), 2);
+    assert_eq!(*tx.commits.lock().unwrap(), 3);
+    assert_eq!(*tx.rollbacks.lock().unwrap(), 1);
 }
 
 #[test]
@@ -166,11 +250,9 @@ fn main_claim_and_promote_settle_commit_anchor_event_and_outbox_atomically() {
     tx.push(Ok(StatementResult::Affected(1))); // insert terminal sub_event
     tx.push(Ok(StatementResult::Affected(1))); // insert outbox
 
-    let notice = Notification {
-        stream: "FORGE_WORKSPACES",
-        subject: "forge.workspaces.wake".into(),
-        payload: br#"{"kind":"workspace_wake","project":"homelab"}"#.to_vec(),
-    };
+    let notice = notice(DeliveryKind::WorkspaceWake {
+        project: "homelab".into(),
+    });
     let resp = store
         .execute(StoreRequest::Settle {
             turn,
@@ -235,21 +317,35 @@ fn rc_quarantine_settle_writes_branch_defects_and_dual_outbox_or_rolls_back_on_f
     tx.push(Ok(StatementResult::Affected(1))); // rewind anchor
     tx.push(Ok(StatementResult::Affected(1))); // insert branch_defects
     tx.push(Ok(StatementResult::Affected(1))); // update orch
+    tx.push(Ok(StatementResult::Affected(1))); // insert stage sub_event
     tx.push(Ok(StatementResult::Affected(1))); // insert terminal sub_event
     tx.push(Ok(StatementResult::Affected(1))); // outbox #1 (FORGE_DEFECTS)
     tx.push(Ok(StatementResult::Affected(1))); // outbox #2 (FORGE_GUARDIANS excise)
 
+    let defect_id = Uuid::new_v5(&turn.id, b"branch_defect");
     let notices = vec![
-        Notification {
-            stream: "FORGE_DEFECTS",
-            subject: "forge.defects.rc.codex".into(),
-            payload: br#"{"defect_id":"00000000-0000-0000-0000-000000000001"}"#.to_vec(),
-        },
-        Notification {
-            stream: "FORGE_GUARDIANS",
-            subject: "forge.guardian.main.excise".into(),
-            payload: br#"{"culprit_oid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#.to_vec(),
-        },
+        notice(DeliveryKind::BranchDefectNotice(BranchDefectNotice {
+            tier: "rc".into(),
+            target: turn.author.clone(),
+            defect_id,
+            culprit_oid: event.after_oid.clone(),
+            candidate_oid: None,
+            candidate_tree_sha: None,
+            healthy_anchor_oid: healthy.oid.clone(),
+            source_branch: turn.source_branch.clone().unwrap(),
+            repro_target: failure.repro_target.clone(),
+            failure_artifact_sha256: failure.artifact_sha256.clone(),
+            repair_attempts: None,
+            attempt_remaining: 3,
+            status: None,
+        })),
+        notice(DeliveryKind::GuardianMainExcise(ExciseNotice {
+            defect_id,
+            culprit_oid: event.after_oid.clone(),
+            rc_healthy_oid: healthy.oid.clone(),
+            rc_healthy_tree_sha: healthy.tree.clone(),
+            author_agent: turn.author.clone(),
+        })),
     ];
     let resp = store
         .execute(StoreRequest::Settle {
@@ -274,6 +370,16 @@ fn rc_quarantine_settle_writes_branch_defects_and_dual_outbox_or_rolls_back_on_f
         2
     );
 
+    {
+        let events = tx.outbox_events.lock().unwrap();
+        let [defect, excise] = events.as_slice() else {
+            panic!("expected two decodable outbox deliveries");
+        };
+        assert!(matches!(defect.kind, DeliveryKind::BranchDefectNotice(_)));
+        assert!(matches!(excise.kind, DeliveryKind::GuardianMainExcise(_)));
+        assert_ne!(defect.event_id, excise.event_id);
+    }
+
     // Outbox failure rolls back the entire transaction cleanly.
     tx.push(Ok(StatementResult::Affected(1)));
     tx.push(Ok(StatementResult::Rows(vec![make_orch_row()])));
@@ -281,6 +387,7 @@ fn rc_quarantine_settle_writes_branch_defects_and_dual_outbox_or_rolls_back_on_f
     tx.push(Ok(StatementResult::Affected(1)));
     tx.push(Ok(StatementResult::Affected(1)));
     tx.push(Ok(StatementResult::Affected(1)));
+    tx.push(Ok(StatementResult::Affected(1))); // terminal sub_event
     tx.push(Err(AdapterError::Unavailable("disk full".into())));
 
     let err = store
@@ -296,4 +403,60 @@ fn rc_quarantine_settle_writes_branch_defects_and_dual_outbox_or_rolls_back_on_f
         .unwrap_err();
     assert_eq!(err, GuardianError::Port);
     assert_eq!(*tx.rollbacks.lock().unwrap(), 1);
+}
+
+#[test]
+fn baseline_promotion_supplies_release_provenance_in_postgres() {
+    use crate::pg_fixture::{pg16_available, DisposablePostgresCluster};
+
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let store = PgGuardianStore::new(
+        PgConfig {
+            host: cluster.root.display().to_string(),
+            user: "forge_coding_reconciler".into(),
+            ..PgConfig::new("mission-control")
+        },
+        "homelab",
+    );
+    let baseline = Revision {
+        oid: "a".repeat(40),
+        tree: "b".repeat(40),
+    };
+    store
+        .initialize_anchor(BranchGuardianConfig::Rc, &baseline)
+        .unwrap();
+    store
+        .initialize_anchor(BranchGuardianConfig::Release, &baseline)
+        .unwrap();
+
+    let wrong_oid = "c".repeat(40);
+    assert_eq!(
+        store.seed_baseline_promotion(BranchGuardianConfig::Rc, &wrong_oid),
+        Err(GuardianError::InvalidEvent),
+    );
+    for _ in 0..2 {
+        store
+            .seed_baseline_promotion(BranchGuardianConfig::Rc, &baseline.oid)
+            .unwrap();
+    }
+    let event = BranchPublished {
+        repository: "roachmaster/homelab".into(),
+        ref_name: "refs/heads/rc".into(),
+        before_oid: wrong_oid,
+        after_oid: baseline.oid.clone(),
+    };
+    let StoreResponse::Claimed(turn) = store
+        .execute(StoreRequest::Claim {
+            config: BranchGuardianConfig::Release,
+            event,
+        })
+        .unwrap()
+    else {
+        panic!("expected a release claim");
+    };
+    let receipt = turn.qualified.unwrap();
+    assert_eq!(receipt.candidate, baseline);
 }

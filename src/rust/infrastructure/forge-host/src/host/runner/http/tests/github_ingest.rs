@@ -13,7 +13,9 @@ use forge_core::io_client::IoClient;
 use forge_work::branch_publish::{
     record_branch_published, BranchPublishRecordInput, SOURCE_WORKSPACE_PUBLISH,
 };
-use forge_work::event_delivery::{GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_STREAM};
+use forge_work::event_delivery::{
+    GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RC_EVALUATE_SUBJECT, GUARDIAN_STREAM,
+};
 use forge_work::github_ingress::{
     compute_hmac_sha256_header, FrontDoorRequest, FrontDoorResponse, GitHubApiRequest,
     GitHubApiResponse, GitHubIngestService, GitHubObserver, GitHubObserverConfig,
@@ -448,7 +450,10 @@ fn github_event_ingest_enforces_front_door_contract_hmac_and_deduplicates_with_i
     assert!(rows.iter().all(|r| r.stream_name == GUARDIAN_STREAM));
     assert!(rows
         .iter()
-        .all(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+        .any(|r| r.subject == GUARDIAN_MAIN_EVALUATE_SUBJECT));
+    assert!(rows
+        .iter()
+        .any(|r| r.subject == GUARDIAN_RC_EVALUATE_SUBJECT));
 
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();

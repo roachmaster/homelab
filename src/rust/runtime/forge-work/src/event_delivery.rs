@@ -29,6 +29,10 @@ pub const ORCHESTRATOR_RESTART_PREFIX: &str = "forge.orchestrator.restart";
 pub const GUARDIAN_MAIN_EVALUATE_SUBJECT: &str = "forge.guardian.main.evaluate";
 pub const GUARDIAN_RC_EVALUATE_SUBJECT: &str = "forge.guardian.rc.evaluate";
 pub const GUARDIAN_RELEASE_EVALUATE_SUBJECT: &str = "forge.guardian.release.evaluate";
+pub const RELEASE_BUILD_REQUESTED_SUBJECT: &str = "forge.guardian.release.build";
+pub const RELEASE_OBSERVED_SUBJECT: &str = "forge.guardian.release.observed";
+const GUARDIAN_RC_PROMOTED_SUBJECT: &str = "forge.guardian.rc.promoted";
+const GUARDIAN_MAIN_EXCISE_SUBJECT: &str = "forge.guardian.main.excise";
 pub const MAX_BATCH: usize = 256;
 const MAX_PAYLOAD_BYTES: usize = 8 * 1024;
 
@@ -47,6 +51,57 @@ pub enum DeliveryKind {
     ReleaseBundlePublished(ReleaseBundleIdentity),
     ServiceRestartRequest(ServiceRestartRequestEvent),
     BranchPublished(BranchPublishedEvent),
+    GuardianRcPromoted(GuardianRcPromoted),
+    GuardianMainExcise(crate::branch_guardian::ExciseNotice),
+    BranchDefectNotice(BranchDefectNotice),
+    ReleaseBuildRequested(ReleaseBuildRequested),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuardianRcPromoted {
+    #[serde(with = "uuid_wire")]
+    pub turn_id: Uuid,
+    pub candidate_oid: String,
+    pub candidate_tree_sha: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BranchDefectNotice {
+    pub tier: String,
+    pub target: String,
+    #[serde(with = "uuid_wire")]
+    pub defect_id: Uuid,
+    pub culprit_oid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_oid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_tree_sha: Option<String>,
+    pub healthy_anchor_oid: String,
+    pub source_branch: String,
+    pub repro_target: String,
+    pub failure_artifact_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair_attempts: Option<u16>,
+    pub attempt_remaining: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseBuildRequested {
+    pub candidate_oid: String,
+    pub candidate_tree_sha: String,
+    #[serde(with = "uuid_wire")]
+    pub receipt_turn_id: Uuid,
+}
+
+fn valid_git_oid(oid: &str) -> bool {
+    oid.len() == 40
+        && oid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && oid.bytes().any(|b| b != b'0')
 }
 
 /// Canonical `branch.published` event routed onto `FORGE_GUARDIANS`.
@@ -119,11 +174,15 @@ impl BranchPublishedEvent {
         Ok(())
     }
 
-    pub fn guardian_subject(&self) -> &'static str {
+    pub fn guardian_subject(&self) -> Option<&'static str> {
         match self.ref_name.as_str() {
-            "refs/heads/rc" => GUARDIAN_RC_EVALUATE_SUBJECT,
-            "refs/heads/release" => GUARDIAN_RELEASE_EVALUATE_SUBJECT,
-            _ => GUARDIAN_MAIN_EVALUATE_SUBJECT,
+            "refs/heads/feature/agy"
+            | "refs/heads/feature/codex"
+            | "refs/heads/feature/grok"
+            | "refs/heads/feature/muse" => Some(GUARDIAN_MAIN_EVALUATE_SUBJECT),
+            "refs/heads/main" => Some(GUARDIAN_RC_EVALUATE_SUBJECT),
+            "refs/heads/rc" => Some(GUARDIAN_RELEASE_EVALUATE_SUBJECT),
+            _ => None,
         }
     }
 }
@@ -285,6 +344,35 @@ impl DeliveryEvent {
             DeliveryKind::ReleaseBundlePublished(bundle) => bundle.validate()?,
             DeliveryKind::ServiceRestartRequest(restart) => restart.validate()?,
             DeliveryKind::BranchPublished(branch) => branch.validate()?,
+            DeliveryKind::GuardianRcPromoted(event) => validate_candidate(
+                &event.candidate_oid,
+                &event.candidate_tree_sha,
+                event.turn_id,
+            )?,
+            DeliveryKind::GuardianMainExcise(event) => {
+                validate_candidate(
+                    &event.rc_healthy_oid,
+                    &event.rc_healthy_tree_sha,
+                    event.defect_id,
+                )?;
+                if !valid_git_oid(&event.culprit_oid) || !identifier(&event.author_agent, 64) {
+                    return Err(DeliveryError::InvalidEvent("invalid excise notice"));
+                }
+            }
+            DeliveryKind::BranchDefectNotice(event) => {
+                if !matches!(event.tier.as_str(), "main" | "rc")
+                    || !identifier(&event.target, 64)
+                    || event.target.contains('.')
+                    || event.defect_id.is_nil()
+                {
+                    return Err(DeliveryError::InvalidEvent("invalid branch defect notice"));
+                }
+            }
+            DeliveryKind::ReleaseBuildRequested(event) => validate_candidate(
+                &event.candidate_oid,
+                &event.candidate_tree_sha,
+                event.receipt_turn_id,
+            )?,
         }
         Ok(())
     }
@@ -299,7 +387,16 @@ impl DeliveryEvent {
             }
             DeliveryKind::ServiceRestartRequest(restart) => restart.orchestrator_subject(),
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_SUBJECT.into(),
-            DeliveryKind::BranchPublished(branch) => branch.guardian_subject().into(),
+            DeliveryKind::BranchPublished(branch) => branch
+                .guardian_subject()
+                .unwrap_or(RELEASE_OBSERVED_SUBJECT)
+                .into(),
+            DeliveryKind::GuardianRcPromoted(_) => GUARDIAN_RC_PROMOTED_SUBJECT.into(),
+            DeliveryKind::GuardianMainExcise(_) => GUARDIAN_MAIN_EXCISE_SUBJECT.into(),
+            DeliveryKind::BranchDefectNotice(event) => {
+                format!("forge.defects.{}.{}", event.tier, event.target)
+            }
+            DeliveryKind::ReleaseBuildRequested(_) => RELEASE_BUILD_REQUESTED_SUBJECT.into(),
         }
     }
 
@@ -311,7 +408,11 @@ impl DeliveryEvent {
             }
             DeliveryKind::ServiceRestartRequest(_) => ORCHESTRATOR_STREAM,
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_STREAM,
-            DeliveryKind::BranchPublished(_) => GUARDIAN_STREAM,
+            DeliveryKind::BranchPublished(_)
+            | DeliveryKind::GuardianRcPromoted(_)
+            | DeliveryKind::GuardianMainExcise(_)
+            | DeliveryKind::ReleaseBuildRequested(_) => GUARDIAN_STREAM,
+            DeliveryKind::BranchDefectNotice(_) => "FORGE_DEFECTS",
         }
     }
 
@@ -355,6 +456,18 @@ impl DeliveryEvent {
                 "source": branch.source,
                 "agent": branch.agent,
             }),
+            DeliveryKind::GuardianRcPromoted(event) => {
+                self.envelope("guardian.rc.promoted", json!(event))
+            }
+            DeliveryKind::GuardianMainExcise(event) => {
+                self.envelope("guardian.main.excise", json!(event))
+            }
+            DeliveryKind::BranchDefectNotice(event) => {
+                self.envelope("branch.defect.notice", json!(event))
+            }
+            DeliveryKind::ReleaseBuildRequested(event) => {
+                self.envelope("release.build.requested", json!(event))
+            }
             DeliveryKind::ReleaseReady { version, roles } => json!({
                 "schema_version": schema_version,
                 "event_id": id,
@@ -363,8 +476,19 @@ impl DeliveryEvent {
                 "roles": roles,
             }),
         };
-        serde_json::to_vec(&payload)
-            .map_err(|_| DeliveryError::InvalidEvent("cannot encode event payload"))
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|_| DeliveryError::InvalidEvent("cannot encode event payload"))?;
+        if bytes.len() > MAX_PAYLOAD_BYTES {
+            return Err(DeliveryError::InvalidEvent("event payload too large"));
+        }
+        Ok(bytes)
+    }
+
+    fn envelope(&self, kind: &str, mut body: Value) -> Value {
+        body["schema_version"] = json!(self.schema_version);
+        body["event_id"] = json!(self.event_id.to_string());
+        body["kind"] = json!(kind);
+        body
     }
 
     pub fn from_payload(payload: &[u8]) -> Result<Self, DeliveryError> {
@@ -375,6 +499,19 @@ impl DeliveryEvent {
         let text = std::str::from_utf8(payload).map_err(|_| invalid.clone())?;
         let event = crate::strict_json::parse_strict(text).map_err(|_| invalid.clone())?;
         let fields = match event["kind"].as_str() {
+            Some("guardian.rc.promoted" | "release.build.requested") => 6,
+            Some("guardian.main.excise") => 8,
+            Some("branch.defect.notice") => {
+                12 + [
+                    "candidate_oid",
+                    "candidate_tree_sha",
+                    "repair_attempts",
+                    "status",
+                ]
+                .iter()
+                .filter(|field| event.get(**field).is_some())
+                .count()
+            }
             Some("workspace_wake") => 4,
             Some("release.bundle.publish@1" | "branch.published") => 9,
             Some("release.service.restart_request@1") => 12,
@@ -413,6 +550,12 @@ impl DeliveryEvent {
                 DeliveryKind::ServiceRestartRequest(
                     serde_json::from_value(Value::Object(body)).map_err(|_| invalid.clone())?,
                 )
+            }
+            Some("guardian.rc.promoted") => DeliveryKind::GuardianRcPromoted(decode_body(&event)?),
+            Some("guardian.main.excise") => DeliveryKind::GuardianMainExcise(decode_body(&event)?),
+            Some("branch.defect.notice") => DeliveryKind::BranchDefectNotice(decode_body(&event)?),
+            Some("release.build.requested") => {
+                DeliveryKind::ReleaseBuildRequested(decode_body(&event)?)
             }
             Some("branch.published") => {
                 let agent = match &event["agent"] {
@@ -469,6 +612,42 @@ impl DeliveryEvent {
         event.validate()?;
         Ok(event)
     }
+}
+
+pub(crate) mod uuid_wire {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use uuid::Uuid;
+
+    pub fn serialize<S: Serializer>(id: &Uuid, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(id)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let id = Uuid::parse_str(&text).map_err(serde::de::Error::custom)?;
+        if id.to_string() != text {
+            return Err(serde::de::Error::custom("UUID must use canonical form"));
+        }
+        Ok(id)
+    }
+}
+
+fn decode_body<T: serde::de::DeserializeOwned>(event: &Value) -> Result<T, DeliveryError> {
+    let invalid = DeliveryError::InvalidEvent("invalid event payload");
+    let mut body = event.as_object().cloned().ok_or(invalid.clone())?;
+    for field in ["kind", "event_id", "schema_version"] {
+        body.remove(field);
+    }
+    serde_json::from_value(Value::Object(body)).map_err(|_| invalid)
+}
+
+fn validate_candidate(oid: &str, tree: &str, turn: Uuid) -> Result<(), DeliveryError> {
+    if !valid_git_oid(oid) || !valid_git_oid(tree) || turn.is_nil() {
+        return Err(DeliveryError::InvalidEvent(
+            "invalid guardian revision or identity",
+        ));
+    }
+    Ok(())
 }
 
 fn identifier(value: &str, max_len: usize) -> bool {
@@ -624,5 +803,61 @@ where
             }
         }
         first_publish_error.map_or(Ok(count), Err)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn guardian_notifications_round_trip() {
+    use crate::branch_guardian::ExciseNotice;
+
+    let oid = "a".repeat(40);
+    let tree = "b".repeat(40);
+    let id = Uuid::from_u128(1);
+    let events = [
+        DeliveryKind::GuardianRcPromoted(GuardianRcPromoted {
+            turn_id: id,
+            candidate_oid: oid.clone(),
+            candidate_tree_sha: tree.clone(),
+        }),
+        DeliveryKind::GuardianMainExcise(ExciseNotice {
+            defect_id: id,
+            culprit_oid: oid.clone(),
+            rc_healthy_oid: "c".repeat(40),
+            rc_healthy_tree_sha: tree.clone(),
+            author_agent: "codex".into(),
+        }),
+        DeliveryKind::BranchDefectNotice(BranchDefectNotice {
+            tier: "rc".into(),
+            target: "unclaimed".into(),
+            defect_id: id,
+            culprit_oid: oid.clone(),
+            candidate_oid: Some(oid.clone()),
+            candidate_tree_sha: Some(tree.clone()),
+            healthy_anchor_oid: "c".repeat(40),
+            source_branch: "refs/heads/main".into(),
+            repro_target: "rc-smoke".into(),
+            failure_artifact_sha256: "d".repeat(64),
+            repair_attempts: Some(3),
+            attempt_remaining: 0,
+            status: Some("unclaimed_pool".into()),
+        }),
+        DeliveryKind::ReleaseBuildRequested(ReleaseBuildRequested {
+            candidate_oid: oid,
+            candidate_tree_sha: tree,
+            receipt_turn_id: id,
+        }),
+    ];
+    for kind in events {
+        let event = DeliveryEvent {
+            schema_version: DELIVERY_SCHEMA_VERSION,
+            event_id: Uuid::from_u128(2),
+            kind,
+        };
+        let payload = event.to_payload().unwrap();
+        assert_eq!(DeliveryEvent::from_payload(&payload).unwrap(), event);
+        let mut invalid: Value = serde_json::from_slice(&payload).unwrap();
+        invalid["unexpected"] = json!(true);
+        assert!(DeliveryEvent::from_payload(&serde_json::to_vec(&invalid).unwrap()).is_err());
     }
 }
