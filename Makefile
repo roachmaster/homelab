@@ -41,6 +41,9 @@ forge_repo_manifest := $(FORGE_RUST_ROOT)/authoring/forge-repo-tools/Cargo.toml
 forge_repo = cargo run --quiet --manifest-path "$(forge_repo_manifest)" --offline --locked -p forge-repo-tools --bin forge-repo --
 # Builders and consumers of generated binaries must agree on the output path.
 export CARGO_TARGET_DIR ?= $(FORGE_RUST_ROOT)/target
+# Portal emits an unhashed rlib. Keep intermediate artifacts workspace-local
+# while retaining the shared final paths used by the UI and release tooling.
+export CARGO_BUILD_BUILD_DIR ?= $(CARGO_TARGET_DIR)/workspace-build/{workspace-path-hash}
 manifest_for = "$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" $(1))"
 selected_rows = if [ -n "$$SET" ]; then \
 	manifest=$$($(forge_repo) workspace-set "$$FORGE_RUST_ROOT" "$$SET" "$$PACKAGE") || exit $$?; \
@@ -205,7 +208,7 @@ check-deps: check-workspaces check-cargo-locks check-feature-matrix
 	@$(forge_repo) check-deps "$$FORGE_RUST_ROOT"
 check-feature-matrix:
 	@set -eu; \
-	for package in forge-work forge-postgres forge-host forge-k8s; do \
+	for package in forge-work forge-postgres forge-host forge-k8s forge-portal-web; do \
 		manifest=$$($(forge_repo) workspace-manifests "$$FORGE_RUST_ROOT" "$$package"); \
 		metadata=$$(cargo metadata --manifest-path "$$manifest" --offline --locked --no-deps --format-version 1); \
 		features=$$(printf '%s' "$$metadata" | node -e 'const {packages} = JSON.parse(require("node:fs").readFileSync(0, "utf8")); console.log(Object.keys(packages.find(pkg => pkg.name === process.argv[1]).features).sort().join(" "));' "$$package"); \
