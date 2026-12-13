@@ -2,7 +2,7 @@
 
 use super::{
     failed, Credentials, Delivery, DeliveryMetadata, JetStreamError, PublishReceipt,
-    PublishRequest, ADVISORY_STREAM, TASK_STREAM, TIMEOUT,
+    PublishRequest, StoredMessage, ADVISORY_STREAM, TASK_STREAM, TIMEOUT,
 };
 use async_nats::jetstream::{
     consumer::{self, pull, FromConsumer},
@@ -74,6 +74,12 @@ pub(crate) trait JetStreamDriver: Send + Sync {
     ) -> Result<ConsumerState, JetStreamError>;
     fn delete_consumer(&self, stream: &str, name: &str) -> Result<(), JetStreamError>;
     fn publish(&self, request: PublishRequest) -> Result<PublishReceipt, JetStreamError>;
+    fn list_subject_messages(
+        &self,
+        stream: &str,
+        subject: &str,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, JetStreamError>;
 }
 
 struct NativeDeliveryOps {
@@ -192,6 +198,7 @@ impl JetStreamDriver for AsyncNatsDriver {
                         .info()
                         .map(|m| DeliveryMetadata {
                             delivered: m.delivered,
+                            stream_sequence: m.stream_sequence,
                             stream: m.stream.to_string(),
                             consumer: m.consumer.to_string(),
                             published_nanos: m.published.unix_timestamp_nanos(),
@@ -411,6 +418,44 @@ impl JetStreamDriver for AsyncNatsDriver {
             })
         })
     }
+
+    fn list_subject_messages(
+        &self,
+        stream_name: &str,
+        subject: &str,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, JetStreamError> {
+        self.runtime.block_on(async {
+            let stream = self
+                .context
+                .get_stream_no_info(stream_name)
+                .await
+                .map_err(|_| failed("stream lookup"))?;
+            let mut records = Vec::new();
+            let mut next_seq: u64 = 1;
+            while records.len() < limit {
+                match stream
+                    .get_first_raw_message_by_subject(subject, next_seq)
+                    .await
+                {
+                    Ok(msg) => {
+                        next_seq = msg.sequence.saturating_add(1);
+                        records.push(StoredMessage {
+                            sequence: msg.sequence,
+                            subject: msg.subject.to_string(),
+                            payload: msg.payload.to_vec(),
+                            published_nanos: msg.time.unix_timestamp_nanos(),
+                        });
+                    }
+                    Err(e) if matches!(e.kind(), stream::RawMessageErrorKind::NoMessageFound) => {
+                        break;
+                    }
+                    Err(_) => return Err(failed("stream message listing")),
+                }
+            }
+            Ok(records)
+        })
+    }
 }
 
 #[cfg(any(test, feature = "test-doubles"))]
@@ -426,6 +471,7 @@ pub mod memory {
         pub payload: Vec<u8>,
         pub ack_wait: Duration,
         pub delivered: i64,
+        pub stream_sequence: u64,
         pub stream: String,
         pub consumer: String,
         pub published_nanos: i128,
@@ -446,6 +492,7 @@ pub mod memory {
                 payload: payload.into(),
                 ack_wait: Duration::from_secs(30),
                 delivered: 1,
+                stream_sequence: 1,
                 stream: stream.into(),
                 consumer: consumer.into(),
                 published_nanos: 1_000_000_000,
@@ -460,6 +507,7 @@ pub mod memory {
     pub enum AckAction {
         Progress,
         Nak(Option<Duration>),
+        Term,
         DoubleAck,
     }
 
@@ -474,6 +522,7 @@ pub mod memory {
             let action = match kind {
                 AckKind::Progress => AckAction::Progress,
                 AckKind::Nak(delay) => AckAction::Nak(delay),
+                AckKind::Term => AckAction::Term,
                 _ => AckAction::Progress,
             };
             self.actions
@@ -505,11 +554,12 @@ pub mod memory {
         raw_messages: BTreeMap<(String, u64), RawStreamMsg>,
         pull_queue: VecDeque<Result<Option<ScriptedDeliverySpec>, JetStreamError>>,
         pull_calls: Vec<(String, String, Duration)>,
-        published: Vec<PublishRequest>,
+        published: Vec<(u64, PublishRequest)>,
         ack_actions: Arc<Mutex<Vec<AckAction>>>,
         connection_error: Option<JetStreamError>,
         stream_lookup_error: BTreeMap<String, JetStreamError>,
         consumer_lookup_error: BTreeMap<(String, String), JetStreamError>,
+        update_consumer_error: Option<JetStreamError>,
         raw_lookup_error: Option<JetStreamError>,
         publish_error: Option<JetStreamError>,
         update_stream_preserve_created: bool,
@@ -566,6 +616,22 @@ pub mod memory {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .publish_error = err;
+        }
+
+        pub fn set_update_consumer_error(&self, err: Option<JetStreamError>) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .update_consumer_error = err;
+        }
+
+        pub fn consumer_max_deliver(&self, stream: &str, name: &str) -> Option<i64> {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .consumers
+                .get(&(stream.to_string(), name.to_string()))
+                .map(|c| c.config.max_deliver)
         }
 
         pub fn set_update_stream_preserve_created(&self, preserve: bool) {
@@ -667,7 +733,9 @@ pub mod memory {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .published
-                .clone()
+                .iter()
+                .map(|(_, req)| req.clone())
+                .collect()
         }
 
         pub fn pull_calls(&self) -> Vec<(String, String, Duration)> {
@@ -719,6 +787,7 @@ pub mod memory {
                     } else {
                         Ok(DeliveryMetadata {
                             delivered: spec.delivered,
+                            stream_sequence: spec.stream_sequence,
                             stream: spec.stream,
                             consumer: spec.consumer,
                             published_nanos: spec.published_nanos,
@@ -871,6 +940,9 @@ pub mod memory {
             cfg: consumer::Config,
         ) -> Result<ConsumerState, JetStreamError> {
             let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(err) = &state.update_consumer_error {
+                return Err(err.clone());
+            }
             let name = cfg.durable_name.clone().unwrap_or_default();
             let key = (stream.to_string(), name);
             let entry = state
@@ -898,11 +970,35 @@ pub mod memory {
             let seq = state.next_sequence;
             state.next_sequence += 1;
             let stream = request.stream.clone();
-            state.published.push(request);
+            state.published.push((seq, request));
             Ok(PublishReceipt {
                 stream,
                 sequence: seq,
             })
+        }
+
+        fn list_subject_messages(
+            &self,
+            stream: &str,
+            subject: &str,
+            limit: usize,
+        ) -> Result<Vec<StoredMessage>, JetStreamError> {
+            let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some(err) = state.stream_lookup_error.get(stream) {
+                return Err(err.clone());
+            }
+            Ok(state
+                .published
+                .iter()
+                .filter(|(_, req)| req.stream == stream && req.subject == subject)
+                .take(limit)
+                .map(|(seq, req)| StoredMessage {
+                    sequence: *seq,
+                    subject: req.subject.clone(),
+                    payload: req.payload.clone(),
+                    published_nanos: i128::from(*seq) * 1_000_000_000,
+                })
+                .collect())
         }
     }
 }

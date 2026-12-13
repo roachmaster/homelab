@@ -5,18 +5,15 @@
 #[cfg(unix)]
 mod orchestrator_bin {
     use forge_clients::fs::{FsConfig, FsService, SystemFsClient};
-    use forge_clients::jetstream::{
-        AcknowledgeClient, Credentials, JetStreamSession, PublishRequest, PullClient, PullRequest,
-        ORCHESTRATOR_STREAM,
-    };
+    use forge_clients::jetstream::{Credentials, JetStreamSession};
     use forge_core::io_client::IoClient;
     use forge_k8s::error::K8sError;
     use forge_k8s::runtime_release::orchestrator::{
-        parse_readiness_bound, parse_restart_payload, DefectRecord, DeployRequest, DeployResponse,
-        FsOwnedPointer, ReleaseOrchestrator, ORCHESTRATOR_CONSUMER, ORCHESTRATOR_READY_TIMEOUT_ENV,
-        RESTART_ORDER,
+        consume_orchestrator_batch, ensure_orchestrator_consumer_policy, parse_max_deliver,
+        parse_readiness_bound, ConsumerBatchConfig, DeliveryDisposition, DeployRequest,
+        DeployResponse, FsOwnedPointer, JetStreamDefectSink, ReleaseOrchestrator,
+        ORCHESTRATOR_MAX_DELIVER_ENV, ORCHESTRATOR_READY_TIMEOUT_ENV, RESTART_ORDER,
     };
-    use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -178,29 +175,6 @@ mod orchestrator_bin {
             .unwrap_or_else(|| "deployment has not reported a readiness condition".into())
     }
 
-    struct JetDefects<'a> {
-        session: &'a JetStreamSession,
-    }
-
-    impl IoClient for JetDefects<'_> {
-        type Request = DefectRecord;
-        type Response = ();
-        type Error = K8sError;
-
-        fn execute(&self, request: DefectRecord) -> Result<(), K8sError> {
-            let message_id = format!("{:x}", Sha256::digest(&request.payload));
-            self.session
-                .execute(PublishRequest {
-                    stream: request.stream,
-                    subject: request.subject,
-                    message_id,
-                    payload: request.payload,
-                })
-                .map(|_| ())
-                .map_err(|err| K8sError::NotReady(err.to_string()))
-        }
-    }
-
     fn env_required(name: &str) -> Result<String, String> {
         std::env::var(name)
             .ok()
@@ -264,6 +238,16 @@ mod orchestrator_bin {
             "_INBOX.orchestrator",
         )
         .map_err(|err| err.to_string())?;
+        let configured_max_deliver =
+            parse_max_deliver(std::env::var(ORCHESTRATOR_MAX_DELIVER_ENV).ok().as_deref());
+        let policy = ensure_orchestrator_consumer_policy(&session, configured_max_deliver);
+        if let Some(warning) = &policy.warning {
+            eprintln!("forge-release-orchestrator: {warning}");
+        }
+        let batch_config = ConsumerBatchConfig {
+            max_deliver: policy.effective_max_deliver,
+            ..ConsumerBatchConfig::default()
+        };
         let readiness_bound = parse_readiness_bound(
             std::env::var(ORCHESTRATOR_READY_TIMEOUT_ENV)
                 .ok()
@@ -273,63 +257,59 @@ mod orchestrator_bin {
         let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
             kube_client()?,
             FsOwnedPointer::new(fs, owned_roots()?),
-            JetDefects { session: &session },
+            JetStreamDefectSink::new(&session),
             readiness_bound,
         );
         loop {
-            let mut deliveries = Vec::new();
-            let mut wait = Duration::from_secs(1);
-            while deliveries.len() < RESTART_ORDER.len() {
-                let pull = PullClient(&session);
-                let delivery = pull
-                    .execute(PullRequest {
-                        stream: ORCHESTRATOR_STREAM,
-                        consumer: ORCHESTRATOR_CONSUMER.into(),
-                        wait,
-                    })
-                    .map_err(|err| err.to_string())?;
-                let Some(delivery) = delivery else {
-                    break;
-                };
-                if !delivery
-                    .subject()
-                    .starts_with("forge.orchestrator.restart.")
-                {
-                    return Err(format!(
-                        "unexpected orchestrator subject {}",
-                        delivery.subject()
-                    ));
+            let now_unix_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            let report = consume_orchestrator_batch(
+                &session,
+                &mut orchestrator,
+                &batch_config,
+                now_unix_secs,
+            )
+            .map_err(|err| err.to_string())?;
+            for disposition in &report.dispositions {
+                match disposition {
+                    DeliveryDisposition::DeadLettered(record) => {
+                        eprintln!(
+                            "forge-release-orchestrator: dead-lettered subject={} seq={} delivery={}/{} sha256={} class={:?} reason={}",
+                            record.subject,
+                            record.stream_sequence,
+                            record.delivery_count,
+                            record.max_deliver,
+                            record.payload_sha256,
+                            record.failure_class,
+                            record.failure_reason,
+                        );
+                    }
+                    DeliveryDisposition::Retried {
+                        subject,
+                        stream_sequence,
+                        delivery_count,
+                        failure_reason,
+                    } => {
+                        eprintln!(
+                            "forge-release-orchestrator: retrying subject={} seq={} delivery={}/{} reason={}",
+                            subject,
+                            stream_sequence,
+                            delivery_count,
+                            batch_config.max_deliver,
+                            failure_reason,
+                        );
+                    }
+                    DeliveryDisposition::Acked { .. }
+                    | DeliveryDisposition::PendingCoupled { .. } => {}
                 }
-                deliveries.push(delivery);
-                wait = Duration::from_millis(50);
             }
-            if deliveries.is_empty() {
+            if report.pulled == 0 {
                 if once {
                     return Ok(());
                 }
                 continue;
-            }
-            let mut requests = Vec::with_capacity(deliveries.len());
-            for delivery in &deliveries {
-                requests.push(
-                    parse_restart_payload(delivery.payload()).map_err(|err| err.to_string())?,
-                );
-            }
-            orchestrator
-                .drive(requests)
-                .map_err(|err| err.to_string())?;
-            for delivery in &deliveries {
-                let request =
-                    parse_restart_payload(delivery.payload()).map_err(|err| err.to_string())?;
-                if orchestrator.is_pending(&request.service_role) {
-                    continue;
-                }
-                AcknowledgeClient {
-                    session: &session,
-                    delivery,
-                }
-                .execute(())
-                .map_err(|err| err.to_string())?;
             }
             if once {
                 return Ok(());

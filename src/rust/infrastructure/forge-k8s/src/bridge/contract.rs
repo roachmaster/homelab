@@ -42,6 +42,7 @@ pub const ROUTE_K3S_NAMESPACES: &str = "k3s.namespaces";
 pub const ROUTE_K3S_KUBECONFIG: &str = "k3s.kubeconfig";
 pub const ROUTE_K3S_INSTALL: &str = "k3s.install";
 pub const ROUTE_JETSTREAM_CONFIGURE: &str = "k3s.jetstream_configure";
+pub const ROUTE_ORCHESTRATOR_DLQ_LIST: &str = "k3s.orchestrator_dlq_list";
 pub const ROUTE_HELM_INSTALL_CLI: &str = "helm.install_cli";
 pub const ROUTE_POSTGRES_PLAN: &str = "helm.postgres_plan";
 pub const ROUTE_POSTGRES_INSTALL: &str = "helm.postgres_install";
@@ -83,6 +84,7 @@ pub const ROUTE_MAC_NODE_VALIDATE_CONFIG: &str = "k3s.mac_node_validate_config";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum K8sKind {
     ConfigureJetStream,
+    OrchestratorDlqList,
     ControlHostService,
     K3sStatus,
     K3sResources,
@@ -130,6 +132,7 @@ pub enum K8sKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum K8sPayload {
     ConfigureJetStream(PathBuf),
+    OrchestratorDlqList(usize),
     ControlHostService {
         service: crate::port::HostService,
         enabled: bool,
@@ -186,6 +189,7 @@ impl Payload for K8sPayload {
     fn kind(&self) -> Self::Kind {
         match self {
             Self::ConfigureJetStream(_) => K8sKind::ConfigureJetStream,
+            Self::OrchestratorDlqList(_) => K8sKind::OrchestratorDlqList,
             Self::ControlHostService { .. } => K8sKind::ControlHostService,
             Self::K3sStatus => K8sKind::K3sStatus,
             Self::K3sResources => K8sKind::K3sResources,
@@ -235,6 +239,7 @@ impl Payload for K8sPayload {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum K8sResponse {
     JetStreamConfigured(crate::jetstream::Report),
+    OrchestratorDeadLetters(Vec<crate::runtime_release::orchestrator::ListedDeadLetter>),
     HostServiceControlled {
         enabled: bool,
     },

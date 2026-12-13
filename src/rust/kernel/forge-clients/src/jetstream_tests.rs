@@ -105,6 +105,7 @@ fn pull_and_acknowledge_clients_enforce_bounds_ownership_and_errors_offline() {
         .unwrap();
     assert_eq!(delivery.ack_wait(), Duration::from_secs(30));
     assert_eq!(delivery.delivery_count().unwrap(), 2);
+    assert_eq!(delivery.stream_sequence().unwrap(), 1);
     assert_eq!(delivery.payload(), b"hello-payload");
     assert_eq!(delivery.subject(), "forge.tasks.dispatch.codex-primary");
 
@@ -116,12 +117,14 @@ fn pull_and_acknowledge_clients_enforce_bounds_ownership_and_errors_offline() {
     assert!(ack.retry_after(Duration::ZERO).is_err());
     assert!(ack.retry_after(Duration::from_secs(31)).is_err());
     ack.retry_after(Duration::from_secs(4)).unwrap();
+    ack.terminate().unwrap();
     ack.execute(()).unwrap();
     assert_eq!(
         driver.ack_actions(),
         vec![
             AckAction::Progress,
             AckAction::Nak(Some(Duration::from_secs(4))),
+            AckAction::Term,
             AckAction::DoubleAck,
         ]
     );
@@ -406,4 +409,118 @@ fn guardian_streams_use_declared_subjects_and_bounded_file_storage() {
         assert_eq!(config.max_bytes, topology.release_max_bytes);
         assert_eq!(config.max_age, topology.release_max_age);
     }
+}
+
+#[test]
+fn orchestrator_consumer_max_deliver_and_subject_listing_work_offline() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+
+    // Fresh configure_topology bounds FORGE_ORCHESTRATOR / forge-release-orchestrator.
+    session.configure_topology(base_topology()).unwrap();
+    assert_eq!(
+        driver.consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER),
+        Some(ORCHESTRATOR_MAX_DELIVER)
+    );
+
+    // Migrating an existing unbounded (-1) orchestrator consumer upgrades in place.
+    let mig_driver = ScriptedJetStreamDriver::new();
+    let mig_session = JetStreamSession::from_scripted(mig_driver.clone());
+    mig_driver.seed_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        ORCHESTRATOR_SUBJECT,
+        -1,
+        1,
+    );
+    mig_session.configure_topology(base_topology()).unwrap();
+    assert_eq!(
+        mig_driver.consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER),
+        Some(ORCHESTRATOR_MAX_DELIVER)
+    );
+
+    // ensure_consumer_max_deliver upgrades -1 in place, respects stricter broker bound,
+    // rejects invalid bounds, and surfaces update failures.
+    let boot_driver = ScriptedJetStreamDriver::new();
+    let boot_session = JetStreamSession::from_scripted(boot_driver.clone());
+    boot_driver.seed_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        ORCHESTRATOR_SUBJECT,
+        -1,
+        0,
+    );
+    assert!(boot_session
+        .ensure_consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER, 1)
+        .is_err());
+    assert_eq!(
+        boot_session
+            .ensure_consumer_max_deliver(
+                ORCHESTRATOR_STREAM,
+                ORCHESTRATOR_CONSUMER,
+                ORCHESTRATOR_MAX_DELIVER,
+            )
+            .unwrap(),
+        ORCHESTRATOR_MAX_DELIVER
+    );
+    assert_eq!(
+        boot_driver.consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER),
+        Some(ORCHESTRATOR_MAX_DELIVER)
+    );
+    // Broker has 5, local asks for 10 -> effective ceiling is 5.
+    assert_eq!(
+        boot_session
+            .ensure_consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER, 10)
+            .unwrap(),
+        ORCHESTRATOR_MAX_DELIVER
+    );
+    // Broker has -1 and update is denied -> error propagated.
+    boot_driver.seed_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        ORCHESTRATOR_SUBJECT,
+        -1,
+        0,
+    );
+    boot_driver.set_update_consumer_error(Some(failed("permission denied")));
+    assert!(boot_session
+        .ensure_consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER, 5)
+        .is_err());
+
+    // list_subject_messages filters by stream and subject in sequence order.
+    session
+        .execute(PublishRequest {
+            stream: DEFECT_STREAM.into(),
+            subject: "forge.defects.release.pg-proxy".into(),
+            message_id: "m1".into(),
+            payload: b"rollback".to_vec(),
+        })
+        .unwrap();
+    session
+        .execute(PublishRequest {
+            stream: DEFECT_STREAM.into(),
+            subject: "forge.defects.release.dlq".into(),
+            message_id: "m2".into(),
+            payload: b"poison-1".to_vec(),
+        })
+        .unwrap();
+    session
+        .execute(PublishRequest {
+            stream: DEFECT_STREAM.into(),
+            subject: "forge.defects.release.dlq".into(),
+            message_id: "m3".into(),
+            payload: b"poison-2".to_vec(),
+        })
+        .unwrap();
+    let listed = session
+        .list_subject_messages(DEFECT_STREAM, "forge.defects.release.dlq", 10)
+        .unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].sequence, 2);
+    assert_eq!(listed[0].payload, b"poison-1");
+    assert_eq!(listed[1].sequence, 3);
+    assert_eq!(listed[1].payload, b"poison-2");
+    assert!(session
+        .list_subject_messages(DEFECT_STREAM, "forge.defects.release.dlq", 0)
+        .is_err());
 }

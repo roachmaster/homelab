@@ -159,6 +159,21 @@ where
         },
     )?;
     builder.register(
+        RouteKey::new(ROUTE_ORCHESTRATOR_DLQ_LIST, CONTRACT_VERSION)?,
+        K8sKind::OrchestratorDlqList,
+        |payload, ctx| {
+            let K8sPayload::OrchestratorDlqList(limit) = payload else {
+                unreachable!("bridge guarantees variant match");
+            };
+            let records = crate::jetstream::list_orchestrator_dlq(
+                &ctx.state.k3s,
+                &crate::jetstream::SystemOrchestratorDlqReader,
+                limit,
+            )?;
+            Ok(K8sResponse::OrchestratorDeadLetters(records))
+        },
+    )?;
+    builder.register(
         RouteKey::new(ROUTE_AGENT_SMOKE_CHECK, CONTRACT_VERSION)?,
         K8sKind::AgentSmokeCheck,
         |payload, ctx| {

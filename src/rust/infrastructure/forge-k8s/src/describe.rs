@@ -248,6 +248,16 @@ static DESCRIPTORS: &[CommandDescriptor] = &[
         }],
     },
     CommandDescriptor {
+        name: "k3s.orchestrator_dlq_list",
+        help: "List durable forge-release-orchestrator dead-letter records stored in FORGE_DEFECTS.",
+        arguments: &[ArgumentDescriptor {
+            name: "limit",
+            help: "Maximum number of dead-letter records to return (1..=256).",
+            data_type: DataType::U64,
+            presence: Presence::Optional { default: Some("50") },
+        }],
+    },
+    CommandDescriptor {
         name: "k3s.host_service_control",
         help: "Control a replaced Mission Control host application service.",
         arguments: &[

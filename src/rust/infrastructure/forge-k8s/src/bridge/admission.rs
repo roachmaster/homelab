@@ -66,6 +66,21 @@ impl<K, H, P> AdmissionPolicy<K8sBridgeContext<K, H, P>> for K8sAdmissionPolicy 
         {
             return Err(AdmissionDenied);
         }
+        if dest == super::ROUTE_ORCHESTRATOR_DLQ_LIST {
+            return if caller.target_namespace.as_deref() == Some(crate::jetstream::NAMESPACE)
+                && context
+                    .state
+                    .config
+                    .k3s
+                    .allowed_namespaces
+                    .iter()
+                    .any(|ns| ns == crate::jetstream::NAMESPACE)
+            {
+                Ok(())
+            } else {
+                Err(AdmissionDenied)
+            };
+        }
         if dest == super::ROUTE_JETSTREAM_CONFIGURE {
             return if caller.allow_mutation
                 && caller.target_namespace.as_deref() == Some(crate::jetstream::NAMESPACE)
