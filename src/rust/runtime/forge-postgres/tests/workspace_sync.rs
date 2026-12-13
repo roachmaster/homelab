@@ -60,6 +60,18 @@ fn database_serializes_writers_on_an_assigned_claim() {
         (a.join().unwrap(), b.join().unwrap())
     });
     assert_ne!(won_a, won_b);
+
+    let foreign_scope = store(Assignment {
+        scope: SyncScope {
+            project: "other-project".into(),
+            ..assignment.scope.clone()
+        },
+        ..assignment.clone()
+    });
+    assert_eq!(
+        foreign_scope.acquire_feature(Uuid::new_v4()).unwrap_err(),
+        "adapter protocol error: workspace assignment is not enrolled"
+    );
     let (winner, loser) = if won_a {
         (lease_a, lease_b)
     } else {

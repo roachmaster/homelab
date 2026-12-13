@@ -1,5 +1,6 @@
 //! Stateful SQL boundary for exercising registered workspace clients across components.
 //! Transactions commit only after the caller's complete transaction body succeeds.
+use crate::dao::workspace_sync::ENROLL as SQL_ENROLL;
 use crate::io_client::{
     DatabaseRow, FixtureColumn, Statement, StatementClient, StatementKind, StatementResult,
     TransactionBody, TransactionClient, TransactionMode,
@@ -13,7 +14,6 @@ use tokio_postgres::types::{FromSqlOwned, IsNull, Type};
 use uuid::Uuid;
 const SQL_LATEST: &str = "SELECT jsonb_build_object('sequence',sequence,'revision',revision) FROM forge_agent.workspace_main_target WHERE owner_id=$1 AND project_alias=$2";
 const SQL_LOCK: &str = "SELECT state FROM forge_agent.workspace_sync WHERE owner_id=$1 AND project_alias=$2 AND agent=$3 FOR UPDATE";
-const SQL_ENROLL: &str = "INSERT INTO forge_agent.workspace_sync (owner_id,project_alias,agent,namespace,claim,state) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (owner_id,project_alias,agent) DO NOTHING";
 const SQL_SAVE: &str = "UPDATE forge_agent.workspace_sync SET state=$4 WHERE owner_id=$1 AND project_alias=$2 AND agent=$3";
 
 #[derive(Default)]
