@@ -13,7 +13,7 @@ use forge_core::io_client::IoClient;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{chown, symlink, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -23,6 +23,7 @@ pub const ARTIFACT_FETCH_DESTINATION: &str = "release.artifact.fetch";
 pub const MAX_FETCH_CHUNK_BYTES: usize = 512 * 1024;
 pub const MAX_ARTIFACT_BYTES: usize = 256 * 1024 * 1024;
 const OWNED_DIR_MODE: u32 = 0o2775;
+pub const ORCHESTRATOR_OWNED_GID: u32 = 10082;
 pub const OWNED_RELEASE_ROLES: [&str; 8] = [
     "portal",
     "mcp",
@@ -374,11 +375,28 @@ where
 pub struct OwnedPvcStager<F> {
     fs: F,
     config: ServiceStagerConfig,
+    owned_dir_gid: u32,
 }
 
 impl<F: FsOps> OwnedPvcStager<F> {
     pub fn new(fs: F, config: ServiceStagerConfig) -> Self {
-        Self { fs, config }
+        Self {
+            fs,
+            config,
+            owned_dir_gid: ORCHESTRATOR_OWNED_GID,
+        }
+    }
+
+    /// Override the target group ID applied to `/owned` directories during
+    /// creation and repair. Production callers use [`OwnedPvcStager::new`],
+    /// which defaults to [`ORCHESTRATOR_OWNED_GID`] (`10082`).
+    pub fn with_owned_dir_gid(mut self, gid: u32) -> Self {
+        self.owned_dir_gid = gid;
+        self
+    }
+
+    pub fn owned_dir_gid(&self) -> u32 {
+        self.owned_dir_gid
     }
 
     pub fn config(&self) -> &ServiceStagerConfig {
@@ -386,13 +404,15 @@ impl<F: FsOps> OwnedPvcStager<F> {
     }
 
     /// Recover any interrupted `/owned/latest` + `/owned/previous` rotation
-    /// recorded in `.rotation.intent` before handling deliveries.
+    /// recorded in `.rotation.intent` and repair `/owned` directory modes
+    /// (`0o2775`) and orchestrator group ownership before handling deliveries.
     pub fn recover_pending_rotation(&self) -> Result<(), K8sError> {
         self.config.validate()?;
         let owned_root = io(self.config.owned_root.canonicalize())?;
         let lock = open_stager_lock(&owned_root)?;
         io(lock.lock())?;
         recover_rotation(&owned_root)?;
+        repair_owned_dir_tree(&owned_root, self.owned_dir_gid)?;
         sync_dir(&owned_root)
     }
 
@@ -464,12 +484,13 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 )?;
                 let abi: AbiManifest = decode(&abi_bytes)?;
                 validate_abi(&abi, announcement, Some(cur_meta.abi_epoch))?;
-                ensure_owned_dir_mode(&owned_root)?;
-                ensure_owned_dir_tree_modes(&owned_root.join("versions"))?;
+                repair_owned_dir_tree(&owned_root, self.owned_dir_gid)?;
+                sync_dir(&owned_root)?;
                 let prev_ver = read_symlink_version(&owned_root.join("previous"))?;
                 let replayed = emit_restart_once(
                     &owned_root,
                     &self.config,
+                    self.owned_dir_gid,
                     prev_ver,
                     announcement,
                     abi.coupled_roles,
@@ -576,18 +597,15 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 &announcement.manifest_sha256,
                 &sha256_bytes(&active_meta_bytes),
             )?;
-            let versions_dir = owned_root.join("versions");
-            ensure_owned_dir_mode(&owned_root)?;
-            ensure_owned_dir_tree_modes(&versions_dir)?;
-            sync_dir(&versions_dir)?;
+            repair_owned_dir_tree(&owned_root, self.owned_dir_gid)?;
             sync_dir(&owned_root)?;
         } else {
             remove_dir_if_exists(&staged_dir)?;
-            create_owned_dir_all(&owned_root, &staged_dir)?;
+            create_owned_dir_all(&owned_root, &staged_dir, self.owned_dir_gid)?;
             for (rel, (bytes, _)) in &verified_files {
                 let dest = staged_dir.join(rel);
                 if let Some(parent) = dest.parent() {
-                    create_owned_dir_all(&staged_dir, parent)?;
+                    create_owned_dir_all(&staged_dir, parent, self.owned_dir_gid)?;
                 }
                 self.fs.write_bytes(dest.clone(), bytes.clone())?;
                 let mode = if rel.starts_with("bin/") {
@@ -614,9 +632,9 @@ impl<F: FsOps> OwnedPvcStager<F> {
             }
             sync_tree(&staged_dir)?;
             let versions_dir = owned_root.join("versions");
-            create_owned_dir_all(&owned_root, &versions_dir)?;
+            create_owned_dir_all(&owned_root, &versions_dir, self.owned_dir_gid)?;
             io(fs::rename(&staged_dir, &version_dir))?;
-            ensure_owned_dir_tree_modes(&versions_dir)?;
+            ensure_owned_dir_tree_modes(&versions_dir, self.owned_dir_gid)?;
             sync_dir(&versions_dir)?;
             sync_dir(&owned_root)?;
         }
@@ -636,6 +654,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
         let receipt = emit_restart_once(
             &owned_root,
             &self.config,
+            self.owned_dir_gid,
             prev_version.clone(),
             announcement,
             abi.coupled_roles,
@@ -808,6 +827,7 @@ where
 fn emit_restart_once<E>(
     owned_root: &Path,
     config: &ServiceStagerConfig,
+    owned_dir_gid: u32,
     from_version: Option<String>,
     announcement: &ReleaseReadyAnnouncement,
     coupled_roles: Vec<Vec<String>>,
@@ -847,7 +867,7 @@ where
             "restart request acceptance did not identify the submitted request".into(),
         ));
     }
-    create_owned_dir_all(owned_root, &journal_dir)?;
+    create_owned_dir_all(owned_root, &journal_dir, owned_dir_gid)?;
     io(fs::write(&receipt_path, json(&receipt)?))?;
     io(io(File::open(&receipt_path))?.sync_all())?;
     sync_dir(&journal_dir)?;
@@ -993,14 +1013,18 @@ fn remove_dir_if_exists(path: &Path) -> Result<(), K8sError> {
     }
 }
 
-fn ensure_owned_dir_mode(path: &Path) -> Result<(), K8sError> {
+fn ensure_owned_dir_mode(path: &Path, gid: u32) -> Result<(), K8sError> {
     let meta = io(fs::symlink_metadata(path))?;
     if !meta.file_type().is_dir() {
         return Err(invalid(
             "expected directory when setting owned directory mode",
         ));
     }
-    if (meta.permissions().mode() & 0o7777) != OWNED_DIR_MODE {
+    // Align group ownership before applying 0o2775 so EPERM fails closed
+    // without mutating permissions and Linux preserves S_ISGID on the target GID.
+    io(chown(path, None, Some(gid)))?;
+    let current_mode = io(fs::symlink_metadata(path))?.permissions().mode() & 0o7777;
+    if current_mode != OWNED_DIR_MODE {
         io(fs::set_permissions(
             path,
             fs::Permissions::from_mode(OWNED_DIR_MODE),
@@ -1009,26 +1033,47 @@ fn ensure_owned_dir_mode(path: &Path) -> Result<(), K8sError> {
     Ok(())
 }
 
-fn create_owned_dir_all(base: &Path, target: &Path) -> Result<(), K8sError> {
+fn create_owned_dir_all(base: &Path, target: &Path, gid: u32) -> Result<(), K8sError> {
     io(fs::create_dir_all(target))?;
     let rel = target
         .strip_prefix(base)
         .map_err(|_| invalid("owned directory path escaped owned root"))?;
     let mut current = base.to_path_buf();
-    ensure_owned_dir_mode(&current)?;
+    ensure_owned_dir_mode(&current, gid)?;
     for comp in rel.components() {
         current.push(comp);
-        ensure_owned_dir_mode(&current)?;
+        ensure_owned_dir_mode(&current, gid)?;
     }
     Ok(())
 }
 
-fn ensure_owned_dir_tree_modes(dir: &Path) -> Result<(), K8sError> {
-    ensure_owned_dir_mode(dir)?;
+fn ensure_owned_dir_tree_modes(dir: &Path, gid: u32) -> Result<(), K8sError> {
+    ensure_owned_dir_mode(dir, gid)?;
     for entry in io(fs::read_dir(dir))? {
         let entry = io(entry)?;
         if io(entry.file_type())?.is_dir() {
-            ensure_owned_dir_tree_modes(&entry.path())?;
+            ensure_owned_dir_tree_modes(&entry.path(), gid)?;
+        }
+    }
+    Ok(())
+}
+
+fn repair_owned_dir_tree(owned_root: &Path, gid: u32) -> Result<(), K8sError> {
+    ensure_owned_dir_mode(owned_root, gid)?;
+    for name in ["versions", "staged", ".restart-requested"] {
+        let subdir = owned_root.join(name);
+        match fs::symlink_metadata(&subdir) {
+            Ok(meta) if meta.file_type().is_dir() => {
+                ensure_owned_dir_tree_modes(&subdir, gid)?;
+                sync_dir(&subdir)?;
+            }
+            Ok(_) => {
+                return Err(invalid(
+                    "expected directory when repairing owned release tree",
+                ));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(K8sError::Io(err.to_string())),
         }
     }
     Ok(())
