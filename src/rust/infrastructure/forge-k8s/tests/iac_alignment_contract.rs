@@ -204,6 +204,15 @@ fn assert_rendered_overlay(
     let values: serde_yaml_ng::Value = serde_yaml_ng::from_str(&raw).unwrap();
     let name = path.file_stem().unwrap().to_str().unwrap();
     let role = values["role"].as_str();
+    // The launch-main declaration leaves the native CI release unbound.
+    let owned_ci = name == "forge-ci" && !values["release"].is_null();
+    if name == "forge-ci" {
+        assert!(
+            values["automountServiceAccountToken"].is_null()
+                || values["automountServiceAccountToken"].as_bool() == Some(false),
+            "forge-ci values must not enable service-account token automount"
+        );
+    }
     let mut release = name.to_owned();
     let mut set_string_values = BTreeMap::new();
     let chart = match name {
@@ -229,6 +238,10 @@ fn assert_rendered_overlay(
         "mcp-postgres" => {
             release = "forge-mcp-postgres".into();
             "forge-mcp-postgres"
+        }
+        "forge-ci" if owned_ci => {
+            release = "forge-ci-planner".into();
+            "forge-runtime"
         }
         "forge-ci" => "forge-native-ci",
         _ if name.ends_with("-workbench") => "forge-agent-workbench",
@@ -296,6 +309,32 @@ fn assert_rendered_overlay(
         "{} rendered zero documents",
         path.display()
     );
+    if owned_ci {
+        let deployment = docs
+            .iter()
+            .find(|doc| {
+                doc["kind"] == "Deployment" && doc["metadata"]["name"] == "forge-ci-planner"
+            })
+            .expect("missing forge-ci-planner Deployment");
+        let pod = &deployment["spec"]["template"]["spec"];
+        assert_eq!(
+            pod["automountServiceAccountToken"].as_bool(),
+            Some(false),
+            "forge-ci-planner must disable service-account token automount"
+        );
+        for field in ["containers", "initContainers"] {
+            let containers = pod[field].as_sequence().expect("missing CI pod containers");
+            assert!(!containers.is_empty(), "forge-ci-planner has empty {field}");
+            for container in containers {
+                assert_eq!(
+                    container["image"].as_str(),
+                    Some(CANONICAL_BASE_TAG),
+                    "forge-ci-planner {field} image drifted for {:?}",
+                    container["name"]
+                );
+            }
+        }
+    }
 }
 
 #[test]
