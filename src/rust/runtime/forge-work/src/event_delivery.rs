@@ -105,7 +105,10 @@ impl StageOneArtifactRef {
             && self.locator.len() <= 512
             && self.locator.bytes().all(|b| b.is_ascii_graphic())
             && self.sha256.len() == 64
-            && self.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && self
+                .sha256
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     }
 }
 
@@ -124,17 +127,42 @@ pub struct WorkspacePrReady {
 
 impl WorkspacePrReady {
     pub fn validate(&self) -> Result<(), DeliveryError> {
+        self.validate_candidate()?;
+        if self.pr_number == 0 {
+            return Err(DeliveryError::InvalidEvent("invalid PR-ready pull request"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_candidate(&self) -> Result<(), DeliveryError> {
         self.workspace.validate()?;
         if self.work_item_id.is_nil()
-            || self.pr_number == 0
             || !valid_git_oid(&self.candidate_tree_sha)
             || !self.unit_test_run.is_valid()
             || !self.component_test_report.is_valid()
             || self.unit_test_run.sha256 == self.component_test_report.sha256
         {
-            return Err(DeliveryError::InvalidEvent("invalid PR-ready identity or evidence"));
+            return Err(DeliveryError::InvalidEvent(
+                "invalid PR-ready identity or evidence",
+            ));
         }
         Ok(())
+    }
+
+    /// Allocate one event identity per work item, workspace lease and candidate.
+    /// A durable publisher must compare the full payload on a duplicate ID so
+    /// a replay cannot substitute a different PR or evidence.
+    pub fn into_event(self) -> Result<DeliveryEvent, DeliveryError> {
+        self.validate()?;
+        let candidate = format!(
+            "workspace.pr-ready:{}:{}:{}",
+            self.workspace.lease, self.workspace.head_sha, self.candidate_tree_sha
+        );
+        Ok(DeliveryEvent {
+            schema_version: DELIVERY_SCHEMA_VERSION,
+            event_id: Uuid::new_v5(&self.work_item_id, candidate.as_bytes()),
+            kind: DeliveryKind::WorkspacePrReady(self),
+        })
     }
 
     /// The source stream transform adds a dedicated PR-ready route under main.
@@ -993,14 +1021,20 @@ mod workspace_publish_wire_tests {
         let pvc = event(DeliveryKind::WorkspacePvcReady(workspace.clone()));
         assert_eq!(pvc.subject(), "forge.workspaces.pvc-ready.codex");
         assert_eq!(pvc.stream(), WORKSPACE_STREAM);
-        assert_eq!(DeliveryEvent::from_payload(&pvc.to_payload().unwrap()).unwrap(), pvc);
+        assert_eq!(
+            DeliveryEvent::from_payload(&pvc.to_payload().unwrap()).unwrap(),
+            pvc
+        );
 
         let mut pr = WorkspacePrReady {
             workspace,
             work_item_id: Uuid::new_v4(),
             pr_number: 13,
             candidate_tree_sha: "2".repeat(40),
-            unit_test_run: StageOneArtifactRef { locator: "unit-run/13".into(), sha256: "1".repeat(64) },
+            unit_test_run: StageOneArtifactRef {
+                locator: "unit-run/13".into(),
+                sha256: "1".repeat(64),
+            },
             component_test_report: StageOneArtifactRef {
                 locator: "component-report/13".into(),
                 sha256: "2".repeat(64),
@@ -1010,8 +1044,13 @@ mod workspace_publish_wire_tests {
         assert_eq!(ready.subject(), "forge.workspaces.pr-ready.codex");
         assert_eq!(ready.stream(), WORKSPACE_STREAM);
         assert_eq!(pr.guardian_subject(), "forge.guardian.main.pr-ready.codex");
-        assert_eq!(DeliveryEvent::from_payload(&ready.to_payload().unwrap()).unwrap(), ready);
+        assert_eq!(
+            DeliveryEvent::from_payload(&ready.to_payload().unwrap()).unwrap(),
+            ready
+        );
         pr.workspace.branch = "feature/agy".into();
-        assert!(event(DeliveryKind::WorkspacePrReady(pr)).to_payload().is_err());
+        assert!(event(DeliveryKind::WorkspacePrReady(pr))
+            .to_payload()
+            .is_err());
     }
 }
