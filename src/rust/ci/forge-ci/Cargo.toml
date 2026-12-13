@@ -61,6 +61,10 @@ name = "forge-ci-check"
 path = "src/verifier/bin/forge-ci-check.rs"
 
 [[bin]]
+name = "forge-order2-check"
+path = "src/verifier/bin/forge-order2-check.rs"
+
+[[bin]]
 name = "forge-native-ci-check"
 path = "src/verifier/bin/forge-native-ci-check.rs"
 

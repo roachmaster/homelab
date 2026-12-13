@@ -254,6 +254,9 @@ for ((attempt=0; attempt<40; attempt++)); do
     if { printf 'Authorization: Bearer '; cat "$secrets/token"; } |
         curl -fsS --max-time 1 --header @- http://127.0.0.1:18083/health 2>/dev/null |
         jq -e '.worker_ready == true' >/dev/null; then
+        if [[ ! -v FORGE_ORDER2_LAUNCHER && -e "$release/bin/forge-order2-check" ]]; then
+            FORGE_ORDER2_LAUNCHER=forge-order2-check
+        fi
         if [[ -n ${FORGE_ORDER2_LAUNCHER:-} ]]; then
             provision_order2_verifier "$FORGE_ORDER2_LAUNCHER"
         fi

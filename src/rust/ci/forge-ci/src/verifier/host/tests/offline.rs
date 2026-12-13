@@ -786,3 +786,56 @@ fn host_run_covers_pins_accounts_replay_main_export_coverage_and_cache_fallback(
 
 #[path = "peer_measurement.rs"]
 mod peer_measurement;
+
+pub(crate) fn order2_fixture_receipt(
+    candidate: forge_ci_common::order2::Candidate,
+    exit: i32,
+) -> (i32, Vec<u8>) {
+    use crate::verifier::order2;
+
+    let sb = setup_sandbox_for_scope(order2::SCOPE);
+    let original = sb.config.spool_root.join(&sb.action);
+    let path = original.join("request.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let action = order2::action_id(&candidate);
+    assert_eq!(action, "10214fa8-f0c0-8169-b2d6-6805bcbc4ed2");
+    request["action_id"] = json!(action);
+    write_file_mode(&path, &canonical(&request), 0o644).unwrap();
+    let request_dir = sb.config.spool_root.join(&action);
+    fs::rename(original, &request_dir).unwrap();
+    let process = ScriptedHostProcess {
+        fail_phase_index: (exit == 1).then_some(0),
+        tree_mismatch: exit == order2::ERROR_EXIT,
+        ..Default::default()
+    };
+    let calls = Arc::clone(&process.calls);
+    let host = VerificationHost::with_env(sb.config.clone(), process, sb.env.clone());
+    let cancellation = Arc::new(AtomicBool::new(false));
+
+    let mut wrong_packet = request.clone();
+    wrong_packet["candidate_tree"] = json!("d".repeat(40));
+    let path = request_dir.join("request.json");
+    write_file_mode(&path, &canonical(&wrong_packet), 0o644).unwrap();
+    assert_eq!(
+        host.run_order2(&candidate, cancellation.clone())
+            .unwrap_err(),
+        "order2_request_identity_mismatch"
+    );
+    assert!(calls.lock().unwrap().is_empty());
+    write_file_mode(&path, &canonical(&request), 0o644).unwrap();
+
+    let result = host.run_order2(&candidate, cancellation.clone()).unwrap();
+    let calls_after_run = calls.lock().unwrap().len();
+    assert_eq!(host.run_order2(&candidate, cancellation).unwrap(), result);
+    assert_eq!(calls.lock().unwrap().len(), calls_after_run);
+    let mut output = Vec::new();
+    let code = order2::write_receipt(candidate, &result, &mut output).unwrap_or(order2::ERROR_EXIT);
+    assert_eq!(code, exit);
+    if code == 1 {
+        assert_eq!(
+            result["log_sha256"],
+            digest(&fs::read(sb.config.results_root.join(format!("{action}.log"))).unwrap())
+        );
+    }
+    (code, output)
+}

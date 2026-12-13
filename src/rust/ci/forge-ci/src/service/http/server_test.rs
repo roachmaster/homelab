@@ -339,6 +339,7 @@ fn enforces_loopback_bearer_auth_405_unknown_headers_and_escaped_html_history() 
 
 #[test]
 fn order2_dispatch_executes_the_configured_verifier_and_binds_the_receipt() {
+    use crate::verifier::{order2, order2_fixture_receipt};
     use forge_ci_common::order2::{Candidate, Outcome, Receipt, DESTINATION, KIND};
     use forge_clients::process::boot::memory::MemoryProcessClient;
 
@@ -376,25 +377,66 @@ fn order2_dispatch_executes_the_configured_verifier_and_binds_the_receipt() {
     assert_eq!(dispatch("wrong-token").0, 401);
     assert!(process.recorded_requests().is_empty());
 
-    let pass = Receipt {
-        candidate: candidate.clone(),
-        outcome: Outcome::Pass,
-    };
-    let failure = Receipt {
-        candidate: candidate.clone(),
-        outcome: Outcome::Fail {
-            repro_target: "embedded-e2e".into(),
-            summary: "embedded suite failed".into(),
-            artifact_sha256: "c".repeat(64),
-        },
-    };
-    for (exit, receipt) in [(0, &pass), (1, &failure)] {
-        process.push_exit(exit, serde_json::to_vec(receipt).unwrap(), []);
+    let native_process = MemoryProcessClient::new();
+    let launcher_args = [candidate.oid.clone(), candidate.tree.clone()];
+    let mut usage_output = Vec::new();
+    assert!(order2::launch(&launcher_args[..1], &native_process, &mut usage_output).is_err());
+    assert!(usage_output.is_empty());
+    assert!(native_process.recorded_requests().is_empty());
+
+    let mut pass = None;
+    for exit in [0, 1, order2::ERROR_EXIT] {
+        let (native_exit, native_stdout) = order2_fixture_receipt(candidate.clone(), exit);
+        native_process.push_exit(native_exit, native_stdout, []);
+        let mut stdout = Vec::new();
+        let launcher_exit = order2::launch(&launcher_args, &native_process, &mut stdout)
+            .unwrap_or(order2::ERROR_EXIT);
+        assert_eq!(launcher_exit, exit);
+        if exit == order2::ERROR_EXIT {
+            assert!(stdout.is_empty());
+            process.push_exit(exit, stdout, []);
+            assert_eq!(dispatch(token).0, 503);
+            continue;
+        }
+        let receipt: Receipt = serde_json::from_slice(&stdout).unwrap();
+        assert_eq!(receipt.candidate, candidate);
+        if exit == 0 {
+            assert_eq!(receipt.outcome, Outcome::Pass);
+            pass = Some(receipt.clone());
+        } else {
+            let Outcome::Fail {
+                repro_target,
+                summary,
+                artifact_sha256,
+            } = &receipt.outcome
+            else {
+                panic!("expected structured failure");
+            };
+            assert!(!repro_target.is_empty());
+            assert!(summary.contains("exited with status 1"));
+            assert_eq!(artifact_sha256.len(), 64);
+        }
+        process.push_exit(exit, stdout, []);
         let (status, _, response) = dispatch(token);
         assert_eq!(status, 200, "{response}");
         let response = strict_parse(response.as_bytes()).unwrap();
         assert_eq!(response["payload"]["receipt"], json!(receipt));
     }
+    for request in native_process.recorded_requests() {
+        assert_eq!(
+            request.argv,
+            [
+                "/usr/bin/sudo",
+                "-n",
+                "--",
+                "/usr/local/libexec/forge-native-ci-check",
+                "--order2",
+                &candidate.oid,
+                &candidate.tree,
+            ]
+        );
+    }
+    let pass = pass.unwrap();
     let mut wrong_candidate = pass.clone();
     wrong_candidate.candidate.tree = "c".repeat(40);
     for (exit, receipt) in [(1, pass), (0, wrong_candidate)] {
@@ -402,7 +444,7 @@ fn order2_dispatch_executes_the_configured_verifier_and_binds_the_receipt() {
         assert_eq!(dispatch(token).0, 503);
     }
     let requests = process.recorded_requests();
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), 5);
     for request in requests {
         assert_eq!(
             request.argv,
