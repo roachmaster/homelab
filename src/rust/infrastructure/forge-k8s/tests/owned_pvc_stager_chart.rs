@@ -105,6 +105,7 @@ fn owned_pvc_and_stager_templates_declare_all_seven_services_and_zero_hardcoded_
         "name: release-stager",
         "command: [\"/run/forge-stager/forge-service-stager\"]",
         "automountServiceAccountToken: false",
+        "supplementalGroups: [10082]",
         "FORGE_STAGER_DISPATCH_TOKEN",
         "FORGE_STAGER_SOURCE_MODE",
         "FORGE_STAGER_SOURCE_PATH",
@@ -141,6 +142,157 @@ fn render_docs(render: &HelmTemplateTask<CliHelmClient>, input: HelmTemplateInpu
         .into_iter()
         .map(|doc| serde_json::to_value(doc).unwrap())
         .collect()
+}
+
+#[test]
+fn helm_renders_orchestrator_supplemental_group_only_for_stager_enabled_pods() {
+    let k8s_root = repo_root().join("src/resources/deploy/k8s");
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = k8s_root.join("charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let env_dir = k8s_root.join("environments/mission-control");
+
+    // Stager-enabled runtime pods carry supplementalGroups: [10082] while preserving role UID/GID.
+    let stager_cases = [
+        (
+            "event-relay",
+            "forge-event-relay",
+            "cicd",
+            None,
+            vec![("release.owned", "true")],
+            vec![
+                ("role", "event-relay"),
+                ("image", "localhost/forge-base:latest"),
+                ("release.sourceRef", "refs/heads/main"),
+                ("relay.owner", "mission-control"),
+            ],
+            10081,
+            10081,
+        ),
+        (
+            "branch-guardian",
+            "forge-branch-guardian",
+            "cicd",
+            None,
+            vec![("release.owned", "true")],
+            vec![
+                ("role", "branch-guardian"),
+                ("image", "localhost/forge-base:latest"),
+                ("release.sourceRef", "refs/heads/main"),
+            ],
+            10085,
+            10085,
+        ),
+        (
+            "portal",
+            "forge-portal",
+            "mission-control",
+            Some("forge-portal.yaml"),
+            vec![],
+            vec![],
+            996,
+            987,
+        ),
+    ];
+
+    for (role, release, namespace, env_file, extra_sets, extra_strings, uid, gid) in stager_cases {
+        let mut set_values =
+            BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]);
+        for (k, v) in extra_sets {
+            set_values.insert(k.into(), v.into());
+        }
+        let mut set_string_values = BTreeMap::from([
+            (
+                "ownedRelease.stager.dispatchOrigin".into(),
+                "http://192.168.4.162:18083".into(),
+            ),
+            (
+                "ownedRelease.stager.dispatchSecret".into(),
+                "forge-service-stager-dispatch".into(),
+            ),
+            (
+                "ownedRelease.stager.natsSecret".into(),
+                format!("forge-jetstream-release-{role}"),
+            ),
+        ]);
+        for (k, v) in extra_strings {
+            set_string_values.insert(k.into(), v.into());
+        }
+        let docs = render_docs(
+            &render,
+            HelmTemplateInput {
+                release: release.into(),
+                namespace: namespace.into(),
+                chart_dir: "forge-runtime".into(),
+                values_files: env_file.map(|f| vec![env_dir.join(f)]).unwrap_or_default(),
+                set_values,
+                set_string_values,
+            },
+        );
+        let deploy = docs
+            .iter()
+            .find(|d| d["kind"] == "Deployment")
+            .expect("missing Deployment");
+        let sec = &deploy["spec"]["template"]["spec"]["securityContext"];
+        assert_eq!(
+            sec["runAsUser"], uid,
+            "role {role} runAsUser must stay unchanged"
+        );
+        assert_eq!(
+            sec["runAsGroup"], gid,
+            "role {role} runAsGroup must stay unchanged"
+        );
+        assert_eq!(
+            sec["fsGroup"], gid,
+            "role {role} fsGroup must stay unchanged"
+        );
+        assert_eq!(
+            sec["supplementalGroups"],
+            serde_json::json!([10082]),
+            "stager-enabled role {role} must set supplementalGroups: [10082]"
+        );
+    }
+
+    // Non-stager runtime pods must NOT emit supplementalGroups.
+    let non_stager_relay = render_docs(
+        &render,
+        HelmTemplateInput {
+            release: "forge-event-relay".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![],
+            set_values: BTreeMap::from([
+                ("release.owned".into(), "true".into()),
+                ("ownedRelease.stager.enabled".into(), "false".into()),
+            ]),
+            set_string_values: BTreeMap::from([
+                ("role".into(), "event-relay".into()),
+                ("image".into(), "localhost/forge-base:latest".into()),
+                ("release.sourceRef".into(), "refs/heads/main".into()),
+                ("relay.owner".into(), "mission-control".into()),
+            ]),
+        },
+    );
+    let deploy = non_stager_relay
+        .iter()
+        .find(|d| d["kind"] == "Deployment")
+        .expect("missing non-stager Deployment");
+    let pod = &deploy["spec"]["template"]["spec"];
+    assert!(
+        pod["securityContext"].get("supplementalGroups").is_none(),
+        "non-stager runtime pod must not emit supplementalGroups"
+    );
+    assert!(
+        !pod["containers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "release-stager"),
+        "non-stager pod must not include release-stager container"
+    );
 }
 
 #[test]
@@ -416,6 +568,12 @@ fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
             .expect("missing Deployment");
         let pod = &deploy["spec"]["template"]["spec"];
         assert_eq!(pod["automountServiceAccountToken"], false);
+        assert_eq!(
+            pod["securityContext"]["supplementalGroups"],
+            serde_json::json!([10082]),
+            "stager-enabled pod for role {} must carry orchestrator supplementalGroup 10082",
+            case.role
+        );
 
         let stage_init = pod["initContainers"]
             .as_array()

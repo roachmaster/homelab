@@ -12,6 +12,7 @@ use crate::runtime_release::distribution::GlobalReleasePublisher;
 use forge_clients::fs::{FsConfig, FsError, FsRequest, FsResponse, FsService, SystemFsClient};
 use forge_clients::jetstream::memory::{AckAction, ScriptedDeliverySpec, ScriptedJetStreamDriver};
 use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -247,7 +248,8 @@ fn stages_versions_rotates_previous_and_latest_and_emits_restart_in_order() {
             deployment: "forge-portal".into(),
             owned_root: env.owned.clone(),
         },
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let emitter = OrderedEmitter::new(env.owned.clone());
 
     let out1 = stager.stage_release(&v1, &source, &emitter).unwrap();
@@ -340,7 +342,8 @@ fn tampered_global_artifact_is_refused_without_mutating_owned_release_state() {
             deployment: "forge-portal".into(),
             owned_root: env.owned.clone(),
         },
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let emitter = OrderedEmitter::new(env.owned.clone());
     stager.stage_release(&v1, &source, &emitter).unwrap();
     let before = snapshot_tree(&env.owned);
@@ -383,6 +386,7 @@ fn local_readback_corruption_cleans_staging_and_preserves_previous_latest() {
     };
     let emitter = OrderedEmitter::new(env.owned.clone());
     OwnedPvcStager::new(clean_fs, config.clone())
+        .with_owned_dir_gid(test_owned_dir_gid())
         .stage_release(&v1, &source, &emitter)
         .unwrap();
 
@@ -411,7 +415,8 @@ fn local_readback_corruption_cleans_staging_and_preserves_previous_latest() {
                 .join("bin/forge-portal"),
         }),
         config,
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let err = corrupt_stager
         .stage_release(&v2, &source, &emitter)
         .unwrap_err();
@@ -486,7 +491,8 @@ fn mac_mini_remote_artifact_fetch_streams_verified_chunks_and_refuses_tampered_c
             deployment: "forge-mac-portal".into(),
             owned_root: env.owned.clone(),
         },
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let emitter = OrderedEmitter::new(env.owned.clone());
 
     let bad = stager.stage_release(&v1, &remote, &emitter).unwrap_err();
@@ -540,7 +546,8 @@ fn jetstream_consumer_acks_only_after_restart_request_confirmation() {
             deployment: "forge-portal".into(),
             owned_root: env.owned.clone(),
         },
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let emitter = OrderedEmitter::new(env.owned.clone());
 
     let first =
@@ -578,7 +585,8 @@ fn interruption_between_selector_renames_preserves_rollback_invariant_and_recove
             deployment: "forge-portal".into(),
             owned_root: env.owned.clone(),
         },
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let emitter = OrderedEmitter::new(env.owned.clone());
 
     stager.stage_release(&v1, &source, &emitter).unwrap();
@@ -669,7 +677,8 @@ fn startup_recovery_restores_previous_after_first_rotation_interruption_and_clea
             deployment: "forge-portal".into(),
             owned_root: env.owned.clone(),
         },
-    );
+    )
+    .with_owned_dir_gid(test_owned_dir_gid());
     let emitter = OrderedEmitter::new(env.owned.clone());
 
     stager.stage_release(&v1, &source, &emitter).unwrap();
@@ -727,6 +736,406 @@ fn startup_recovery_restores_previous_after_first_rotation_interruption_and_clea
     assert_eq!(
         fs::read_link(env.owned.join("previous")).unwrap(),
         PathBuf::from("versions").join(&v1.version)
+    );
+}
+
+fn dir_mode(path: &Path) -> u32 {
+    fs::symlink_metadata(path)
+        .unwrap_or_else(|e| panic!("stat {}: {e}", path.display()))
+        .permissions()
+        .mode()
+        & 0o7777
+}
+
+fn dir_gid(path: &Path) -> u32 {
+    fs::symlink_metadata(path)
+        .unwrap_or_else(|e| panic!("stat {}: {e}", path.display()))
+        .gid()
+}
+
+fn process_gids() -> (u32, Vec<u32>) {
+    let primary = fs::metadata("/proc/self").expect("stat /proc/self").gid();
+    let status = fs::read_to_string("/proc/self/status").expect("read /proc/self/status");
+    let mut groups = vec![primary];
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Groups:") {
+            for token in rest.split_whitespace() {
+                if let Ok(g) = token.parse::<u32>() {
+                    if !groups.contains(&g) {
+                        groups.push(g);
+                    }
+                }
+            }
+        }
+    }
+    (primary, groups)
+}
+
+fn test_owned_dir_gid() -> u32 {
+    let (primary, groups) = process_gids();
+    if groups.contains(&ORCHESTRATOR_OWNED_GID) {
+        ORCHESTRATOR_OWNED_GID
+    } else {
+        primary
+    }
+}
+
+fn non_member_gid() -> u32 {
+    let (_, groups) = process_gids();
+    (ORCHESTRATOR_OWNED_GID..)
+        .find(|gid| !groups.contains(gid))
+        .expect("must find a gid outside process supplementary groups")
+}
+
+fn alternate_member_gid(target_gid: u32) -> Option<u32> {
+    let (_, groups) = process_gids();
+    groups.into_iter().find(|&g| g != target_gid)
+}
+
+#[test]
+fn staged_owned_directories_carry_mode_2775_and_repair_legacy_0755_trees() {
+    let env = TempEnv::new("dir-mode-2775");
+    // Start with a 0755 owned root (no setgid, no group-write) matching pre-fix PVCs.
+    fs::set_permissions(&env.owned, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let expected_gid = test_owned_dir_gid();
+    let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+    let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
+    let v3 = env.publish_release(3, 'c', b"\x7fELF-portal-v3");
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let source = GlobalPvcArtifactSource::new(fs.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs,
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: env.owned.clone(),
+        },
+    )
+    .with_owned_dir_gid(expected_gid);
+    let emitter = OrderedEmitter::new(env.owned.clone());
+
+    // 1. Fresh stage creates owned root, versions/, versions/<v1>/, bin/, abi/, lib/, web/,
+    //    web/portal/, staged/, and .restart-requested/ with mode 0o2775 and target GID while
+    //    leaving file modes unchanged.
+    stager.stage_release(&v1, &source, &emitter).unwrap();
+    let v1_dir = env.owned.join("versions").join(&v1.version);
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        env.owned.join("staged"),
+        env.owned.join(".restart-requested"),
+        v1_dir.clone(),
+        v1_dir.join("bin"),
+        v1_dir.join("abi"),
+        v1_dir.join("lib"),
+        v1_dir.join("web"),
+        v1_dir.join("web/portal"),
+    ] {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 on {}",
+            dir.display()
+        );
+        assert_eq!(
+            dir_gid(&dir),
+            expected_gid,
+            "expected gid {expected_gid} on {}",
+            dir.display()
+        );
+    }
+    assert_eq!(dir_mode(&v1_dir.join("bin/forge-portal")), 0o755);
+    assert_eq!(dir_mode(&v1_dir.join("abi/abi.json")), 0o644);
+    assert_eq!(dir_mode(&v1_dir.join("lib/libfixture.so")), 0o644);
+    assert_eq!(dir_mode(&v1_dir.join("web/portal/manifest.json")), 0o644);
+
+    // 2. Simulate legacy 0755 trees staged by an older binary, then stage v2:
+    //    both the newly staged v2 tree AND the pre-existing v1/versions/owned dirs are repaired.
+    let legacy_dirs = [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v1_dir.clone(),
+        v1_dir.join("bin"),
+        v1_dir.join("abi"),
+        v1_dir.join("lib"),
+        v1_dir.join("web"),
+        v1_dir.join("web/portal"),
+    ];
+    let alt_gid = alternate_member_gid(expected_gid);
+    for dir in &legacy_dirs {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if let Some(other) = alt_gid {
+            chown(dir, None, Some(other)).unwrap();
+        }
+    }
+    stager.stage_release(&v2, &source, &emitter).unwrap();
+    let v2_dir = env.owned.join("versions").join(&v2.version);
+    for dir in legacy_dirs.iter().cloned().chain([
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+        v2_dir.join("abi"),
+        v2_dir.join("lib"),
+        v2_dir.join("web"),
+        v2_dir.join("web/portal"),
+    ]) {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 repair after staging v2 on {}",
+            dir.display()
+        );
+        assert_eq!(
+            dir_gid(&dir),
+            expected_gid,
+            "expected gid {expected_gid} repair after staging v2 on {}",
+            dir.display()
+        );
+    }
+
+    // 3. AlreadyActive replay path also repairs downgraded 0755 directories and GID.
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+    ] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if let Some(other) = alt_gid {
+            chown(&dir, None, Some(other)).unwrap();
+        }
+    }
+    let replay = stager.stage_release(&v2, &source, &emitter).unwrap();
+    assert!(matches!(replay, StageOutcome::AlreadyActive { .. }));
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+    ] {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 repair on AlreadyActive replay for {}",
+            dir.display()
+        );
+        assert_eq!(
+            dir_gid(&dir),
+            expected_gid,
+            "expected gid {expected_gid} repair on AlreadyActive replay for {}",
+            dir.display()
+        );
+    }
+
+    // 4. Existing-version_dir activation path (reusing an already-staged version dir) also repairs.
+    stager.stage_release(&v3, &source, &emitter).unwrap();
+    let v3_dir = env.owned.join("versions").join(&v3.version);
+    fs::remove_file(env.owned.join("latest")).unwrap();
+    std::os::unix::fs::symlink(
+        Path::new("versions").join(&v2.version),
+        env.owned.join("latest"),
+    )
+    .unwrap();
+    fs::remove_file(env.owned.join(".restart-requested").join(&v3.version)).unwrap();
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v3_dir.clone(),
+        v3_dir.join("bin"),
+    ] {
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if let Some(other) = alt_gid {
+            chown(&dir, None, Some(other)).unwrap();
+        }
+    }
+    let reused = stager.stage_release(&v3, &source, &emitter).unwrap();
+    assert!(matches!(
+        reused,
+        StageOutcome::StagedAndRestartRequested { .. }
+    ));
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        v3_dir.clone(),
+        v3_dir.join("bin"),
+    ] {
+        assert_eq!(
+            dir_mode(&dir),
+            0o2775,
+            "expected 0o2775 repair on reused version_dir for {}",
+            dir.display()
+        );
+        assert_eq!(
+            dir_gid(&dir),
+            expected_gid,
+            "expected gid {expected_gid} repair on reused version_dir for {}",
+            dir.display()
+        );
+    }
+}
+
+#[test]
+fn boot_recovery_repairs_legacy_owned_tree_modes_and_enforces_orchestrator_gid() {
+    let env = TempEnv::new("boot-repair");
+    let expected_gid = test_owned_dir_gid();
+    let alt_gid = alternate_member_gid(expected_gid);
+
+    // 1. Fresh empty /owned PVC (no versions/ directory yet) is repaired cleanly on boot.
+    fs::set_permissions(&env.owned, fs::Permissions::from_mode(0o755)).unwrap();
+    if let Some(other) = alt_gid {
+        chown(&env.owned, None, Some(other)).unwrap();
+    }
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let source = GlobalPvcArtifactSource::new(fs.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs,
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: env.owned.clone(),
+        },
+    )
+    .with_owned_dir_gid(expected_gid);
+
+    stager.recover_pending_rotation().unwrap();
+    assert_eq!(dir_mode(&env.owned), 0o2775);
+    assert_eq!(dir_gid(&env.owned), expected_gid);
+
+    // 2. Stage two releases (simulating an old stager writing v1 and v2 before restart),
+    //    downgrade the full /owned tree to legacy 0755 (and foreign gid when available),
+    //    then invoke ONLY the startup entry point (`recover_pending_rotation`) before any
+    //    delivery arrives so the orchestrator's first PruneExcept succeeds.
+    let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+    let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
+    let emitter = OrderedEmitter::new(env.owned.clone());
+    stager.stage_release(&v1, &source, &emitter).unwrap();
+    stager.stage_release(&v2, &source, &emitter).unwrap();
+
+    let v1_dir = env.owned.join("versions").join(&v1.version);
+    let v2_dir = env.owned.join("versions").join(&v2.version);
+    let owned_dirs = [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        env.owned.join("staged"),
+        env.owned.join(".restart-requested"),
+        v1_dir.clone(),
+        v1_dir.join("bin"),
+        v1_dir.join("abi"),
+        v1_dir.join("lib"),
+        v1_dir.join("web"),
+        v1_dir.join("web/portal"),
+        v2_dir.clone(),
+        v2_dir.join("bin"),
+        v2_dir.join("abi"),
+        v2_dir.join("lib"),
+        v2_dir.join("web"),
+        v2_dir.join("web/portal"),
+    ];
+    for dir in &owned_dirs {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if let Some(other) = alt_gid {
+            chown(dir, None, Some(other)).unwrap();
+        }
+    }
+
+    stager.recover_pending_rotation().unwrap();
+
+    for dir in &owned_dirs {
+        assert_eq!(
+            dir_mode(dir),
+            0o2775,
+            "startup recover_pending_rotation must repair 0o755 to 0o2775 on {}",
+            dir.display()
+        );
+        assert_eq!(
+            dir_gid(dir),
+            expected_gid,
+            "startup recover_pending_rotation must align gid to {expected_gid} on {}",
+            dir.display()
+        );
+    }
+    assert_eq!(dir_mode(&v1_dir.join("bin/forge-portal")), 0o755);
+    assert_eq!(dir_mode(&v1_dir.join("abi/abi.json")), 0o644);
+    assert_eq!(dir_mode(&v2_dir.join("bin/forge-portal")), 0o755);
+    assert_eq!(dir_mode(&v2_dir.join("abi/abi.json")), 0o644);
+}
+
+#[test]
+fn default_stager_attempts_real_chown_to_orchestrator_gid_10082() {
+    assert_eq!(ORCHESTRATOR_OWNED_GID, 10082);
+
+    let env = TempEnv::new("default-gid-10082");
+    // Pre-set mode to 0o2775 so this test proves chown still executes even when mode matches.
+    fs::set_permissions(&env.owned, fs::Permissions::from_mode(0o2775)).unwrap();
+    let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let config = ServiceStagerConfig {
+        role: "portal".into(),
+        namespace: "mission-control".into(),
+        deployment: "forge-portal".into(),
+        owned_root: env.owned.clone(),
+    };
+    let default_stager = OwnedPvcStager::new(fs.clone(), config.clone());
+    assert_eq!(
+        default_stager.owned_dir_gid(),
+        10082,
+        "production default stager must target orchestrator GID 10082"
+    );
+
+    let (_, groups) = process_gids();
+    let res = default_stager.recover_pending_rotation();
+    if groups.contains(&10082) {
+        res.expect("stager in supplemental group 10082 must align owned_root to gid 10082");
+        assert_eq!(dir_mode(&env.owned), 0o2775);
+        assert_eq!(dir_gid(&env.owned), 10082);
+    } else {
+        let err = res.expect_err(
+            "default stager without supplementalGroups: [10082] must fail closed on chown EPERM",
+        );
+        assert!(
+            matches!(err, K8sError::Io(_)),
+            "expected K8sError::Io(EPERM), got {err:?}"
+        );
+    }
+
+    // Explicitly prove EPERM is NEVER swallowed on either boot recovery or staging when
+    // chown targets a GID outside the process's supplementary groups, and that failed
+    // boot recovery does not mutate a legacy 0755 directory to 0o2775.
+    let ungranted_gid = non_member_gid();
+    let fail_env = TempEnv::new("chown-eperm-fail-closed");
+    fs::set_permissions(&fail_env.owned, fs::Permissions::from_mode(0o755)).unwrap();
+    let fail_stager = OwnedPvcStager::new(
+        fs.clone(),
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: fail_env.owned.clone(),
+        },
+    )
+    .with_owned_dir_gid(ungranted_gid);
+
+    let boot_err = fail_stager
+        .recover_pending_rotation()
+        .expect_err("boot repair must propagate chown EPERM");
+    assert!(matches!(boot_err, K8sError::Io(_)));
+    assert_eq!(
+        dir_mode(&fail_env.owned),
+        0o755,
+        "failed chown must not leave legacy 0755 dir half-mutated to 0o2775"
+    );
+
+    let v1 = fail_env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+    let source = GlobalPvcArtifactSource::new(fs, fail_env.global.clone());
+    let emitter = OrderedEmitter::new(fail_env.owned.clone());
+    let stage_err = fail_stager
+        .stage_release(&v1, &source, &emitter)
+        .expect_err("stage_release must propagate chown EPERM");
+    assert!(matches!(stage_err, K8sError::Io(_)));
+    assert!(
+        emitter.emitted.lock().unwrap().is_empty(),
+        "failed chown must abort staging before restart emission"
     );
 }
 

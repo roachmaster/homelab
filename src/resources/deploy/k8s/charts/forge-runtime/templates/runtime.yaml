@@ -176,6 +176,9 @@ spec:
         runAsUser: {{ $uid }}
         runAsGroup: {{ $gid }}
         fsGroup: {{ $gid }}
+        {{- if $stagerEnabled }}
+        supplementalGroups: [10082]
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       initContainers:
