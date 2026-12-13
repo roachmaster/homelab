@@ -1,7 +1,6 @@
 //! Helm-rendered contract checks pinning `forge-branch-guardian`'s Order-2 CI
 //! environment wiring (`FORGE_CI_DISPATCH_URL` and `FORGE_CI_DISPATCH_TOKEN_FILE`)
-//! against the rendered `forge-ci-planner` ClusterIP `Service`, service config
-//! listen port, and dedicated read-only Secret mount.
+//! against the rendered host dispatch Service and dedicated read-only Secret mount.
 
 use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
 use forge_core::task::Task;
@@ -17,6 +16,8 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
 
 const CI_RELEASE: &str = "forge-ci-planner";
+const HOST_DISPATCH_SERVICE: &str = "forge-ci-host-dispatch";
+const HOST_DISPATCH_PORT: u16 = 18092;
 const CI_NAMESPACE: &str = "cicd";
 const GUARDIAN_RELEASE: &str = "forge-branch-guardian";
 const GUARDIAN_NAMESPACE: &str = "cicd";
@@ -49,68 +50,58 @@ fn render_docs(task: &HelmTemplateTask<CliHelmClient>, input: HelmTemplateInput)
         .collect()
 }
 
-fn extract_ci_service_address(ci_docs: &[Value]) -> (String, u16) {
-    let svc = ci_docs
-        .iter()
-        .find(|d| d["kind"] == "Service" && d["metadata"]["name"] == CI_RELEASE)
-        .expect("forge-ci-planner render must declare a ClusterIP Service");
-    assert_eq!(
-        svc["spec"]["type"].as_str(),
-        Some("ClusterIP"),
-        "forge-ci-planner Service must be ClusterIP"
-    );
-    let svc_name = svc["metadata"]["name"]
-        .as_str()
-        .expect("Service metadata.name must be a string")
-        .to_owned();
-    let svc_port = svc["spec"]["ports"]
-        .as_array()
-        .and_then(|ports| ports.first())
-        .and_then(|port| port["port"].as_u64())
-        .and_then(|port| u16::try_from(port).ok())
-        .expect("forge-ci-planner Service must expose a numeric port");
+fn extract_ci_service_address(ci_docs: &[Value]) -> (&str, u16) {
+    let resource = |kind: &str| {
+        ci_docs
+            .iter()
+            .find(|doc| doc["kind"] == kind && doc["metadata"]["name"] == HOST_DISPATCH_SERVICE)
+            .unwrap_or_else(|| panic!("missing host dispatch {kind}"))
+    };
+    let service = resource("Service");
+    let endpoints = resource("Endpoints");
+    assert_eq!(service["metadata"]["namespace"], CI_NAMESPACE);
+    assert_eq!(endpoints["metadata"]["namespace"], CI_NAMESPACE);
+    assert_eq!(service["spec"]["type"], "ClusterIP");
+    assert!(service["spec"]["selector"].is_null());
+    let port = &service["spec"]["ports"][0];
+    assert_eq!(port["port"], HOST_DISPATCH_PORT);
+    assert_eq!(port["targetPort"], port["port"]);
+    let subset = &endpoints["subsets"][0];
+    assert_eq!(subset["addresses"][0]["ip"], "192.168.4.162");
+    assert_eq!(subset["ports"][0]["port"], port["port"]);
 
-    let cm = ci_docs
-        .iter()
-        .find(|d| d["kind"] == "ConfigMap" && d["metadata"]["name"] == CI_RELEASE)
-        .expect("forge-ci-planner render must declare its ConfigMap");
-    let cfg_raw = cm["data"]["config.json"]
-        .as_str()
-        .expect("forge-ci-planner ConfigMap must contain config.json");
-    let cfg: Value = serde_json::from_str(cfg_raw).expect("config.json must be valid JSON");
-    let bind_addr = cfg["bind_addr"]
-        .as_str()
-        .expect("config.json must declare bind_addr");
-    let (_, cfg_port_str) = bind_addr
-        .rsplit_once(':')
-        .expect("bind_addr must include a port");
-    let cfg_port: u16 = cfg_port_str
-        .parse()
-        .expect("bind_addr port must be numeric");
-    assert_eq!(
-        svc_port, cfg_port,
-        "forge-ci-planner Service port ({svc_port}) must match config.json bind_addr port ({cfg_port})"
-    );
-    assert_eq!(
-        cfg["token_file"].as_str(),
-        Some("/opt/forge/private/operator.token"),
-        "forge-ci-planner config.json must read operator.token"
-    );
+    (
+        service["metadata"]["name"].as_str().unwrap(),
+        port["port"].as_u64().unwrap().try_into().unwrap(),
+    )
+}
 
-    let secret = ci_docs
+fn assert_order2_network_policy(
+    docs: &[Value],
+    release: &str,
+    direction: &str,
+    peer: &str,
+    expected_peer: Value,
+) {
+    let name = format!("{release}-runtime");
+    let policy = docs
         .iter()
-        .find(|d| {
-            d["kind"] == "Secret" && d["metadata"]["name"] == format!("{CI_RELEASE}-credentials")
-        })
-        .expect("forge-ci-planner render must declare its credentials Secret");
+        .find(|doc| doc["kind"] == "NetworkPolicy" && doc["metadata"]["name"] == name)
+        .expect("missing runtime network policy");
+    let spec = &policy["spec"];
+    assert_eq!(
+        spec["podSelector"]["matchLabels"]["app.kubernetes.io/name"],
+        release
+    );
     assert!(
-        secret["data"]
-            .as_object()
-            .is_some_and(|data| data.contains_key("operator.token")),
-        "forge-ci-planner credentials Secret must contain operator.token"
+        spec[direction].as_array().unwrap().iter().any(|rule| {
+            rule[peer].as_array().unwrap().contains(&expected_peer)
+                && rule["ports"].as_array().unwrap().iter().any(|port| {
+                    port["protocol"] == "TCP" && port["port"] == HOST_DISPATCH_PORT
+                })
+        }),
+        "{name} lacks the Order-2 {direction} rule"
     );
-
-    (svc_name, svc_port)
 }
 
 fn assert_guardian_ci_wiring(
@@ -245,6 +236,17 @@ fn guardian_overlay_wires_ci_dispatch_env_matching_rendered_ci_service() {
             set_string_values: BTreeMap::new(),
         },
     );
+    let planner_config = ci_docs
+        .iter()
+        .find(|doc| doc["kind"] == "ConfigMap" && doc["metadata"]["name"] == CI_RELEASE)
+        .expect("missing planner ConfigMap");
+    let planner: Value =
+        serde_json::from_str(planner_config["data"]["config.json"].as_str().unwrap()).unwrap();
+    assert_eq!(planner["mode"], "planning");
+    assert_eq!(planner["bind_addr"], "127.0.0.1:8792");
+    assert_eq!(planner["token_file"], "/opt/forge/private/operator.token");
+    assert!(planner["order2_command"].is_null());
+
     let (ci_service_name, ci_service_port) = extract_ci_service_address(&ci_docs);
 
     let guardian_docs = render_docs(
@@ -260,12 +262,29 @@ fn guardian_overlay_wires_ci_dispatch_env_matching_rendered_ci_service() {
     );
     assert_guardian_ci_wiring(
         &guardian_docs,
-        &ci_service_name,
+        ci_service_name,
         CI_NAMESPACE,
         ci_service_port,
         ci_declared_secret,
     )
     .unwrap_or_else(|err| panic!("guardian CI env contract failed: {err}"));
+
+    assert_order2_network_policy(
+        &ci_docs,
+        CI_RELEASE,
+        "ingress",
+        "from",
+        serde_json::json!({"podSelector": {"matchLabels": {
+            "forge.thedevex.com/role": "branch-guardian"
+        }}}),
+    );
+    assert_order2_network_policy(
+        &guardian_docs,
+        GUARDIAN_RELEASE,
+        "egress",
+        "to",
+        serde_json::json!({"ipBlock": {"cidr": "192.168.4.162/32"}}),
+    );
 
     // Prove URL and Secret are templated from overlay values rather than hardcoded literals.
     let templated_docs = render_docs(
@@ -316,9 +335,9 @@ fn guardian_ci_contract_rejects_missing_env_vars_or_service_drift() {
     );
     let url_err = assert_guardian_ci_wiring(
         &missing_url_docs,
-        CI_RELEASE,
+        HOST_DISPATCH_SERVICE,
         CI_NAMESPACE,
-        8792,
+        HOST_DISPATCH_PORT,
         "forge-branch-guardian-ci-dispatch",
     )
     .expect_err("contract must fail when FORGE_CI_DISPATCH_URL disappears");
@@ -338,9 +357,9 @@ fn guardian_ci_contract_rejects_missing_env_vars_or_service_drift() {
     );
     let token_err = assert_guardian_ci_wiring(
         &missing_token_docs,
-        CI_RELEASE,
+        HOST_DISPATCH_SERVICE,
         CI_NAMESPACE,
-        8792,
+        HOST_DISPATCH_PORT,
         "forge-branch-guardian-ci-dispatch",
     )
     .expect_err("contract must fail when FORGE_CI_DISPATCH_TOKEN_FILE disappears");
@@ -356,15 +375,15 @@ fn guardian_ci_contract_rejects_missing_env_vars_or_service_drift() {
             namespace: GUARDIAN_NAMESPACE.into(),
             chart_dir: "forge-runtime".into(),
             values_files: vec![guardian_overlay],
-            set_values: BTreeMap::new(),
-            set_string_values: [("guardian.ciServiceName".into(), "forge-ci-stale".into())].into(),
+            set_values: [("guardian.ciServicePort".into(), "8792".into())].into(),
+            set_string_values: [("guardian.ciServiceName".into(), CI_RELEASE.into())].into(),
         },
     );
     let drift_err = assert_guardian_ci_wiring(
         &drifted_service_docs,
-        CI_RELEASE,
+        HOST_DISPATCH_SERVICE,
         CI_NAMESPACE,
-        8792,
+        HOST_DISPATCH_PORT,
         "forge-branch-guardian-ci-dispatch",
     )
     .expect_err("contract must fail when URL service name drifts from rendered CI Service");
