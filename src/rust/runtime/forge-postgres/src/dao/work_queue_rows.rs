@@ -6,7 +6,8 @@ use chrono::{DateTime, Utc};
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_queue::{
     BlockKind, IntakeKind, StageFact, StageFactRecord, TerminalOutcome, TransitionBlockDecision,
-    WorkDependencyEdge, WorkItemKind, WorkItemRecord, WorkQueueError, WorkState,
+    WorkClaimWorkspaceBinding, WorkDependencyEdge, WorkItemKind, WorkItemRecord, WorkQueueError,
+    WorkState,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -169,4 +170,23 @@ pub(super) fn decode_open_block_summary(
     let kind_raw: String = row.try_get("block_kind").map_err(col_err)?;
     let rule_id: String = row.try_get("rule_id").map_err(col_err)?;
     Ok((decision_id, BlockKind::parse(&kind_raw)?, rule_id))
+}
+
+pub(super) fn decode_claim_workspace_binding(
+    row: &DatabaseRow,
+) -> Result<WorkClaimWorkspaceBinding, WorkQueueError> {
+    let boundary_raw: String = row.try_get("visibility_boundary").map_err(col_err)?;
+    let claimed_at: DateTime<Utc> = row.try_get("claimed_at").map_err(col_err)?;
+    Ok(WorkClaimWorkspaceBinding {
+        claim_id: row.try_get("claim_id").map_err(col_err)?,
+        owner_id: row.try_get("owner_id").map_err(col_err)?,
+        project_alias: row.try_get("project_alias").map_err(col_err)?,
+        visibility_boundary: VisibilityBoundary::parse(&boundary_raw)
+            .map_err(|e| WorkQueueError::Validation(e.to_string()))?,
+        work_item_id: row.try_get("work_item_id").map_err(col_err)?,
+        claimed_by: row.try_get("claimed_by").map_err(col_err)?,
+        workspace_order_lease: row.try_get("workspace_order_lease").map_err(col_err)?,
+        writer_job_uid: row.try_get("writer_job_uid").map_err(col_err)?,
+        claimed_at_ms: claimed_at.timestamp_millis(),
+    })
 }

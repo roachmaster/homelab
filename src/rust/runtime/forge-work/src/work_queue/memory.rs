@@ -18,8 +18,8 @@ use super::types::{
     BacklogEnqueueInput, ClaimWorkInput, ClaimedWorkItem, EnqueuedWorkItem, ExplicitDependencySpec,
     IntakeKind, OpenBlockDecisionInput, PacketSettleIntakeInput, RecordStageFactInput,
     ResolveBlockDecisionInput, StageFact, StageFactRecord, TerminalOutcome, TerminalSettleInput,
-    TransitionBlockDecision, WorkDependencyEdge, WorkItemKind, WorkItemRecord, WorkQueueError,
-    WorkState,
+    TransitionBlockDecision, WorkClaimWorkspaceBinding, WorkDependencyEdge, WorkItemKind,
+    WorkItemRecord, WorkQueueError, WorkState,
 };
 use crate::kernel::VisibilityBoundary;
 use forge_core::io_client::IoClient;
@@ -54,6 +54,7 @@ struct State {
     dependencies: Vec<WorkDependencyEdge>,
     stage_facts: Vec<StageFactRecord>,
     block_decisions: HashMap<Uuid, TransitionBlockDecision>,
+    claim_workspace_bindings: HashMap<Uuid, WorkClaimWorkspaceBinding>,
     locked_work_items: HashSet<Uuid>,
 }
 
@@ -199,6 +200,13 @@ impl MemoryWorkQueueStore {
             && self
                 .visibility_boundary
                 .can_observe(block.visibility_boundary)
+    }
+
+    fn visible_binding(&self, binding: &WorkClaimWorkspaceBinding) -> bool {
+        binding.owner_id == self.owner_id
+            && self
+                .visibility_boundary
+                .can_observe(binding.visibility_boundary)
     }
 
     fn has_stage_fact(
@@ -656,6 +664,55 @@ impl MemoryWorkQueueStore {
             .saturating_mul(1000);
         let lease_expires_at_ms = input.now_unix_ms.saturating_add(lease_ttl_ms);
 
+        // Enforce immutable binding uniqueness BEFORE mutating work_items or claim_sequences
+        // so conflicts roll back atomically like the PostgreSQL transaction.
+        let pending_binding = if let Some(binding_input) = input.workspace_binding {
+            let claim_id = binding_input.resolved_claim_id(input.lease_token);
+            if st.claim_workspace_bindings.contains_key(&claim_id) {
+                return Err(WorkQueueError::Conflict(format!(
+                    "claim workspace binding already exists for claim_id `{claim_id}`"
+                )));
+            }
+            if st
+                .claim_workspace_bindings
+                .values()
+                .any(|b| b.workspace_order_lease == binding_input.workspace_order_lease)
+            {
+                return Err(WorkQueueError::Conflict(format!(
+                    "claim workspace binding already exists for workspace_order_lease `{}`",
+                    binding_input.workspace_order_lease
+                )));
+            }
+            if st
+                .claim_workspace_bindings
+                .values()
+                .any(|b| b.writer_job_uid == binding_input.writer_job_uid)
+            {
+                return Err(WorkQueueError::Conflict(format!(
+                    "claim workspace binding already exists for writer_job_uid `{}`",
+                    binding_input.writer_job_uid
+                )));
+            }
+            let item_boundary = st
+                .work_items
+                .get(&selected_id)
+                .expect("selected item exists")
+                .visibility_boundary;
+            Some(WorkClaimWorkspaceBinding {
+                claim_id,
+                owner_id: self.owner_id.clone(),
+                project_alias: input.project_alias.clone(),
+                visibility_boundary: item_boundary,
+                work_item_id: selected_id,
+                claimed_by: input.principal_id.clone(),
+                workspace_order_lease: binding_input.workspace_order_lease,
+                writer_job_uid: binding_input.writer_job_uid,
+                claimed_at_ms: input.now_unix_ms,
+            })
+        } else {
+            None
+        };
+
         let item = st
             .work_items
             .get_mut(&selected_id)
@@ -676,11 +733,17 @@ impl MemoryWorkQueueStore {
             claim_seq_after,
         );
 
+        if let Some(binding) = &pending_binding {
+            st.claim_workspace_bindings
+                .insert(binding.claim_id, binding.clone());
+        }
+
         Ok(Some(ClaimedWorkItem {
             item: updated,
             dynamic_rank,
             claim_seq_before: current_claim_seq,
             claim_seq_after,
+            workspace_binding: pending_binding,
         }))
     }
 
@@ -1114,6 +1177,52 @@ impl IoClient for MemoryWorkQueueStore {
                     .copied()
                     .unwrap_or(0);
                 Ok(WorkQueueResponse::ClaimSeq(seq))
+            }
+            WorkQueueRequest::GetClaimWorkspaceBinding { claim_id } => {
+                let st = self.state.lock().expect("memory work queue mutex");
+                let found = st
+                    .claim_workspace_bindings
+                    .get(&claim_id)
+                    .filter(|b| self.visible_binding(b))
+                    .cloned();
+                Ok(WorkQueueResponse::ClaimWorkspaceBinding(found))
+            }
+            WorkQueueRequest::FindClaimBindingByWorkspaceOrder {
+                workspace_order_lease,
+            } => {
+                let st = self.state.lock().expect("memory work queue mutex");
+                let found = st
+                    .claim_workspace_bindings
+                    .values()
+                    .find(|b| {
+                        self.visible_binding(b) && b.workspace_order_lease == workspace_order_lease
+                    })
+                    .cloned();
+                Ok(WorkQueueResponse::ClaimWorkspaceBinding(found))
+            }
+            WorkQueueRequest::FindClaimBindingByWriterJobUid { writer_job_uid } => {
+                let st = self.state.lock().expect("memory work queue mutex");
+                let found = st
+                    .claim_workspace_bindings
+                    .values()
+                    .find(|b| self.visible_binding(b) && b.writer_job_uid == writer_job_uid)
+                    .cloned();
+                Ok(WorkQueueResponse::ClaimWorkspaceBinding(found))
+            }
+            WorkQueueRequest::ListClaimWorkspaceBindings { work_item_id } => {
+                let st = self.state.lock().expect("memory work queue mutex");
+                let mut rows: Vec<WorkClaimWorkspaceBinding> = st
+                    .claim_workspace_bindings
+                    .values()
+                    .filter(|b| self.visible_binding(b) && b.work_item_id == work_item_id)
+                    .cloned()
+                    .collect();
+                rows.sort_by(|a, b| {
+                    b.claimed_at_ms
+                        .cmp(&a.claimed_at_ms)
+                        .then_with(|| a.claim_id.cmp(&b.claim_id))
+                });
+                Ok(WorkQueueResponse::ClaimWorkspaceBindings(rows))
             }
         }
     }

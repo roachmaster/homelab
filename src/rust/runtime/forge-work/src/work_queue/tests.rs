@@ -4,6 +4,7 @@ use super::*;
 use crate::drive_packet::DrivePacketSettled;
 use crate::kernel::VisibilityBoundary;
 use forge_core::bootstrap::{Registry, ValidationError};
+use forge_core::io_client::IoClient;
 use forge_core::provider::Factory;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -1067,4 +1068,208 @@ fn prepared_group_registration_freezes_and_enforces_binding_requirements() {
         ))
         .unwrap();
     assert_eq!(enq.item.work_state, WorkState::Queued);
+}
+
+#[test]
+fn claim_workspace_binding_input_validates_non_nil_uuids_and_defaults_claim_id() {
+    let lease_token = Uuid::new_v4();
+    let order_lease = Uuid::new_v4();
+    let job_uid = Uuid::new_v4();
+
+    let default_id = ClaimWorkspaceOrderBindingInput {
+        claim_id: None,
+        workspace_order_lease: order_lease,
+        writer_job_uid: job_uid,
+    };
+    default_id.validate().unwrap();
+    assert_eq!(default_id.resolved_claim_id(lease_token), lease_token);
+
+    let explicit_id = Uuid::new_v4();
+    let explicit = ClaimWorkspaceOrderBindingInput {
+        claim_id: Some(explicit_id),
+        workspace_order_lease: order_lease,
+        writer_job_uid: job_uid,
+    };
+    explicit.validate().unwrap();
+    assert_eq!(explicit.resolved_claim_id(lease_token), explicit_id);
+
+    assert!(ClaimWorkspaceOrderBindingInput {
+        claim_id: Some(Uuid::nil()),
+        workspace_order_lease: order_lease,
+        writer_job_uid: job_uid,
+    }
+    .validate()
+    .is_err());
+    assert!(ClaimWorkspaceOrderBindingInput {
+        claim_id: None,
+        workspace_order_lease: Uuid::nil(),
+        writer_job_uid: job_uid,
+    }
+    .validate()
+    .is_err());
+    assert!(ClaimWorkspaceOrderBindingInput {
+        claim_id: None,
+        workspace_order_lease: order_lease,
+        writer_job_uid: Uuid::nil(),
+    }
+    .validate()
+    .is_err());
+}
+
+#[test]
+fn claim_writes_immutable_workspace_binding_that_survives_stage_advance_lease_release() {
+    let (store, service, clock) = test_service(1_797_000_000_000);
+    enroll_worker(&store, "forge_coding_worker:agy", "coding.task.execute");
+
+    let enq = service
+        .enqueue_backlog(enqueue_spec(
+            "Bound workspace slice",
+            10,
+            "coding.task.execute",
+            &["src/rust/runtime/forge-work/src/work_queue/types.rs"],
+        ))
+        .unwrap();
+
+    let lease_token = Uuid::new_v4();
+    let workspace_order_lease = Uuid::new_v4();
+    let writer_job_uid = Uuid::new_v4();
+
+    let claimed = service
+        .claim_next_with_workspace_binding(
+            "homelab",
+            "forge_coding_worker:agy",
+            lease_token,
+            Some(600),
+            ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease,
+                writer_job_uid,
+            },
+        )
+        .unwrap()
+        .expect("item must be claimed");
+    assert_eq!(claimed.item.work_item_id, enq.item.work_item_id);
+    assert_eq!(claimed.item.lease_token, Some(lease_token));
+    assert!(claimed.item.lease_expires_at_ms.is_some());
+    let binding = claimed
+        .workspace_binding
+        .expect("claim must return immutable workspace binding");
+    assert_eq!(binding.claim_id, lease_token);
+    assert_eq!(binding.work_item_id, enq.item.work_item_id);
+    assert_eq!(binding.claimed_by, "forge_coding_worker:agy");
+    assert_eq!(binding.workspace_order_lease, workspace_order_lease);
+    assert_eq!(binding.writer_job_uid, writer_job_uid);
+    assert_eq!(binding.claimed_at_ms, 1_797_000_000_000);
+
+    // Stage advance clears the active claim lease on work_items.
+    clock.fetch_add(5_000, Ordering::SeqCst);
+    let tree = "a".repeat(40);
+    let advanced = service
+        .advance_stage(AdvanceStageInput {
+            work_item_id: claimed.item.work_item_id,
+            expected_version: claimed.item.version,
+            target_state: WorkState::Stage1Verify,
+            candidate_tree_sha: Some(tree),
+            candidate_commit_oid: None,
+            now_unix_ms: 0,
+        })
+        .unwrap();
+    assert_eq!(advanced.work_state, WorkState::Stage1Verify);
+    assert_eq!(
+        advanced.lease_token, None,
+        "stage advance clears lease_token"
+    );
+    assert_eq!(
+        advanced.lease_expires_at_ms, None,
+        "stage advance clears lease_expires_at"
+    );
+
+    // The durable binding still joins claim_id <-> work_item_id <-> workspace_order_lease <-> writer_job_uid.
+    assert_eq!(
+        service.get_claim_workspace_binding(lease_token).unwrap(),
+        Some(binding.clone())
+    );
+    assert_eq!(
+        service
+            .find_claim_binding_by_workspace_order(workspace_order_lease)
+            .unwrap(),
+        Some(binding.clone())
+    );
+    assert_eq!(
+        service
+            .find_claim_binding_by_writer_job_uid(writer_job_uid)
+            .unwrap(),
+        Some(binding.clone())
+    );
+    assert_eq!(
+        service
+            .list_claim_workspace_bindings(enq.item.work_item_id)
+            .unwrap(),
+        vec![binding.clone()]
+    );
+
+    // RLS boundary isolation: external view and foreign owner cannot read internal binding.
+    let external_view = store.scoped_view("mission-control", VisibilityBoundary::External);
+    assert_eq!(
+        external_view
+            .execute(WorkQueueRequest::GetClaimWorkspaceBinding {
+                claim_id: lease_token
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBinding(None)
+    );
+    let other_owner = store.scoped_view("other-owner", VisibilityBoundary::Internal);
+    assert_eq!(
+        other_owner
+            .execute(WorkQueueRequest::FindClaimBindingByWorkspaceOrder {
+                workspace_order_lease
+            })
+            .unwrap(),
+        WorkQueueResponse::ClaimWorkspaceBinding(None)
+    );
+
+    // Duplicate workspace_order_lease or writer_job_uid conflicts and rolls back the claim atomically.
+    let second = service
+        .enqueue_backlog(enqueue_spec("Second slice", 20, "coding.task.execute", &[]))
+        .unwrap();
+    let seq_before = service.current_claim_seq("homelab").unwrap();
+    let dup_order_err = service
+        .claim_next_with_workspace_binding(
+            "homelab",
+            "forge_coding_worker:agy",
+            Uuid::new_v4(),
+            Some(600),
+            ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease,
+                writer_job_uid: Uuid::new_v4(),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(dup_order_err, WorkQueueError::Conflict(_)));
+    let dup_job_err = service
+        .claim_next_with_workspace_binding(
+            "homelab",
+            "forge_coding_worker:agy",
+            Uuid::new_v4(),
+            Some(600),
+            ClaimWorkspaceOrderBindingInput {
+                claim_id: None,
+                workspace_order_lease: Uuid::new_v4(),
+                writer_job_uid,
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(dup_job_err, WorkQueueError::Conflict(_)));
+
+    // Second item remained queued and claim_seq did not advance on rolled-back conflicts.
+    assert_eq!(
+        service
+            .get_work_item(second.item.work_item_id)
+            .unwrap()
+            .unwrap()
+            .work_state,
+        WorkState::Queued
+    );
+    assert_eq!(service.current_claim_seq("homelab").unwrap(), seq_before);
 }

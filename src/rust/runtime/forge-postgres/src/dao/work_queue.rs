@@ -2,8 +2,8 @@
 //! `WorkState` queue over migrations `0090` + `0091` (`forge_kernel.*`).
 
 use super::work_queue_rows::{
-    decode_block_decision, decode_dependency, decode_open_block_summary, decode_stage_fact,
-    decode_work_item, map_adapter_err, ms_to_utc,
+    decode_block_decision, decode_claim_workspace_binding, decode_dependency,
+    decode_open_block_summary, decode_stage_fact, decode_work_item, map_adapter_err, ms_to_utc,
 };
 use crate::boot::native_transactions;
 use crate::config::PgConfig;
@@ -39,6 +39,10 @@ const STAGE_FACT_COLUMNS: &str = "fact_id, owner_id, project_alias, visibility_b
 const BLOCK_DECISION_COLUMNS: &str = "decision_id, owner_id, project_alias, visibility_boundary, \
     work_item_id, correlation_id, transition, from_state, to_state, block_kind, rule_id, \
     policy_version, evidence_ref, resolution, blocked_at, resolved_at, resolved_by, metadata";
+
+const CLAIM_WORKSPACE_BINDING_COLUMNS: &str = "claim_id, owner_id, project_alias, \
+    visibility_boundary, work_item_id, claimed_by, workspace_order_lease, writer_job_uid, \
+    claimed_at";
 
 /// Canonical pure-SQL claim query using virtual-round aging and `FOR UPDATE OF wi SKIP LOCKED`.
 ///
@@ -647,11 +651,49 @@ impl PgWorkQueueStore {
                 .try_get("claim_seq")
                 .map_err(|e| WorkQueueError::Store(e.to_string()))?;
 
+            let workspace_binding = if let Some(binding_input) = &input.workspace_binding {
+                let claim_id = binding_input.resolved_claim_id(input.lease_token);
+                let item_boundary_str = item.visibility_boundary.as_str();
+                let insert_binding_sql = format!(
+                    "INSERT INTO forge_kernel.work_claim_workspace_bindings ( \
+                        claim_id, owner_id, project_alias, visibility_boundary, \
+                        work_item_id, claimed_by, workspace_order_lease, writer_job_uid, claimed_at \
+                     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+                     RETURNING {CLAIM_WORKSPACE_BINDING_COLUMNS}"
+                );
+                let binding_rows = tx
+                    .query_rows(
+                        &insert_binding_sql,
+                        &[
+                            &claim_id,
+                            &owner_id,
+                            &input.project_alias,
+                            &item_boundary_str,
+                            &item.work_item_id,
+                            &input.principal_id,
+                            &binding_input.workspace_order_lease,
+                            &binding_input.writer_job_uid,
+                            &now_dt,
+                        ],
+                    )
+                    .map_err(map_adapter_err)?;
+                let Some(binding_row) = binding_rows.first() else {
+                    return Err(WorkQueueError::Store(
+                        "INSERT INTO forge_kernel.work_claim_workspace_bindings returned no row"
+                            .into(),
+                    ));
+                };
+                Some(decode_claim_workspace_binding(binding_row)?)
+            } else {
+                None
+            };
+
             Ok(Some(ClaimedWorkItem {
                 item,
                 dynamic_rank,
                 claim_seq_before: current_claim_seq,
                 claim_seq_after,
+                workspace_binding,
             }))
         })
     }
@@ -1163,6 +1205,59 @@ impl IoClient for PgWorkQueueStore {
                 })
                 .map(WorkQueueResponse::ClaimSeq)
             }
+            WorkQueueRequest::GetClaimWorkspaceBinding { claim_id } => self
+                .run_tx(TransactionMode::Default, |tx| {
+                    let sql = format!(
+                        "SELECT {CLAIM_WORKSPACE_BINDING_COLUMNS} \
+                           FROM forge_kernel.work_claim_workspace_bindings \
+                          WHERE claim_id = $1"
+                    );
+                    let rows = tx.query_rows(&sql, &[&claim_id]).map_err(map_adapter_err)?;
+                    rows.first().map(decode_claim_workspace_binding).transpose()
+                })
+                .map(WorkQueueResponse::ClaimWorkspaceBinding),
+            WorkQueueRequest::FindClaimBindingByWorkspaceOrder {
+                workspace_order_lease,
+            } => self
+                .run_tx(TransactionMode::Default, |tx| {
+                    let sql = format!(
+                        "SELECT {CLAIM_WORKSPACE_BINDING_COLUMNS} \
+                           FROM forge_kernel.work_claim_workspace_bindings \
+                          WHERE workspace_order_lease = $1"
+                    );
+                    let rows = tx
+                        .query_rows(&sql, &[&workspace_order_lease])
+                        .map_err(map_adapter_err)?;
+                    rows.first().map(decode_claim_workspace_binding).transpose()
+                })
+                .map(WorkQueueResponse::ClaimWorkspaceBinding),
+            WorkQueueRequest::FindClaimBindingByWriterJobUid { writer_job_uid } => self
+                .run_tx(TransactionMode::Default, |tx| {
+                    let sql = format!(
+                        "SELECT {CLAIM_WORKSPACE_BINDING_COLUMNS} \
+                           FROM forge_kernel.work_claim_workspace_bindings \
+                          WHERE writer_job_uid = $1"
+                    );
+                    let rows = tx
+                        .query_rows(&sql, &[&writer_job_uid])
+                        .map_err(map_adapter_err)?;
+                    rows.first().map(decode_claim_workspace_binding).transpose()
+                })
+                .map(WorkQueueResponse::ClaimWorkspaceBinding),
+            WorkQueueRequest::ListClaimWorkspaceBindings { work_item_id } => self
+                .run_tx(TransactionMode::Default, |tx| {
+                    let sql = format!(
+                        "SELECT {CLAIM_WORKSPACE_BINDING_COLUMNS} \
+                           FROM forge_kernel.work_claim_workspace_bindings \
+                          WHERE work_item_id = $1 \
+                          ORDER BY claimed_at DESC, claim_id ASC"
+                    );
+                    let rows = tx
+                        .query_rows(&sql, &[&work_item_id])
+                        .map_err(map_adapter_err)?;
+                    rows.iter().map(decode_claim_workspace_binding).collect()
+                })
+                .map(WorkQueueResponse::ClaimWorkspaceBindings),
         }
     }
 }

@@ -480,6 +480,31 @@ BEGIN
 END;
 $grant_stage1_verifier$;
 \endif
+
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=94 AND name='claim_workspace_order_binding') AS has_claim_workspace_order_binding
+\gset
+\if :has_claim_workspace_order_binding
+REVOKE ALL ON TABLE forge_kernel.work_claim_workspace_bindings FROM PUBLIC;
+REVOKE ALL ON FUNCTION forge_kernel._reject_work_claim_workspace_bindings_mutation() FROM PUBLIC;
+GRANT SELECT, INSERT ON TABLE forge_kernel.work_claim_workspace_bindings
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy;
+GRANT SELECT ON TABLE forge_kernel.work_claim_workspace_bindings
+    TO forge_event_relay;
+DO $revoke_claim_binding_readers$
+DECLARE
+    reader_role text;
+BEGIN
+    FOREACH reader_role IN ARRAY ARRAY['muse_events', 'homelab_mcp'] LOOP
+        IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = reader_role) THEN
+            EXECUTE pg_catalog.format(
+                'REVOKE ALL ON FUNCTION forge_kernel._reject_work_claim_workspace_bindings_mutation() FROM %I',
+                reader_role
+            );
+        END IF;
+    END LOOP;
+END;
+$revoke_claim_binding_readers$;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in

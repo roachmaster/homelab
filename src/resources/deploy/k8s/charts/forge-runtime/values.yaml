@@ -26,6 +26,8 @@ proxyInfrastructure:
   distributionSize: 8Gi
   storageClass: forge-workspace-local
   workspaceSize: 64Gi
+  # Dedicated small writable Git store PVC mounted RW exclusively on workspace-control.
+  controlGitSize: 2Gi
 # Designate approved Kubernetes API and Git HTTPS endpoint addresses at installation.
 workspaceSupervisor:
   apiCidrs: []

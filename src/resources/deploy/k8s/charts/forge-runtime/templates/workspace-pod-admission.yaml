@@ -26,6 +26,7 @@ spec:
         object.metadata.labels['app.kubernetes.io/instance'] == 'forge-{{ $agent }}-proxy-smoke') ||
         (has(object.spec.volumes) && object.spec.volumes.exists(v,
         (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-workspace') ||
+        (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-control-git') ||
         (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
         (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence' && (!has(v.persistentVolumeClaim.readOnly) || !v.persistentVolumeClaim.readOnly)))) ||
         {{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $ownGitSecret) }} ||
@@ -67,7 +68,8 @@ spec:
           has(r.controller) && r.controller && r.kind == 'Job' && r.apiVersion == 'batch/v1' &&
           r.name == object.metadata.labels['forge.thedevex.com/coverage-run'] && r.uid == object.metadata.labels['batch.kubernetes.io/controller-uid']) &&
         (!has(object.spec.volumes) || !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence'))) &&
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-control-git$')))) &&
         !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyGitSecret) }}) &&
         !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyWorkspaceBroker) }}) &&
         {{ include "forge-runtime.cacheMounts" $ | replace "SPEC" "object.spec" | replace "RUN" "object.metadata.labels['forge.thedevex.com/coverage-run']" | indent 8 | trim }})
@@ -105,6 +107,7 @@ spec:
         (!has(object.spec.volumes) || !object.spec.volumes.exists(v,
           (has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-control-git$')) ||
           (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-workspace$') &&
             v.persistentVolumeClaim.claimName != 'forge-{{ $agent }}-proxy-smoke-workspace'))) &&
         !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyGitSecret) }}) &&
@@ -133,7 +136,9 @@ spec:
         size(object.spec.containers) == 2 &&
         object.spec.containers.all(c,c.name in ['workspace-control','smoke']) &&
         (!has(object.spec.volumes) || !object.spec.volumes.exists(v,(has(v.configMap) && v.configMap.name == 'forge-{{ $agent }}-writer-grant') ||
-          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence'))) &&
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-writer-evidence') ||
+          (has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName.matches('^forge-(codex|grok|agy|muse)-proxy-smoke-control-git$') &&
+            v.persistentVolumeClaim.claimName != 'forge-{{ $agent }}-proxy-smoke-control-git'))) &&
         !({{ include "forge-runtime.secretRefCheck" (dict "spec" "object.spec" "pred" $anyGitSecret) }}) &&
         (!has(object.spec.volumes) || (
           object.spec.volumes.all(v,
@@ -167,8 +172,18 @@ spec:
               (c.name == 'stage-verified-bundle' && c.image == '{{ $.Values.proxyInfrastructure.image }}' &&
                c.command == ['/run/forge-tools/forge-proxy-bootstrap'] && (!has(c.args) || size(c.args) == 0) &&
                m.subPath == 'binaries' && m.mountPath == '/workspace/binaries' &&
-               (!has(m.subPathExpr) || m.subPathExpr == ''))))))))
-      message: The proxy may stage its binaries and may only read its checkout.
+               (!has(m.subPathExpr) || m.subPathExpr == ''))))))) &&
+        (!has(object.spec.volumes) || object.spec.volumes.filter(v,has(v.persistentVolumeClaim) && v.persistentVolumeClaim.claimName == 'forge-{{ $agent }}-proxy-smoke-control-git').all(v,
+          v.name == 'control-git' &&
+          object.spec.containers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name ||
+              (c.name == 'workspace-control' && has(c.securityContext) &&
+               c.securityContext.runAsUser == 994 && c.securityContext.runAsGroup == 1000 &&
+               m.mountPath == '/var/lib/forge-control-git' &&
+               !has(m.subPath) && !has(m.subPathExpr))))) &&
+          (!has(object.spec.initContainers) || object.spec.initContainers.all(c,(!has(c.volumeDevices) || size(c.volumeDevices) == 0) &&
+            (!has(c.volumeMounts) || c.volumeMounts.all(m,m.name != v.name)))))))
+      message: The proxy may stage its binaries, write only its dedicated control-git store from workspace-control, and may only read its checkout.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

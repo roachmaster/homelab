@@ -25,6 +25,17 @@ spec:
   resources:
     requests: {storage: {{ $infra.workspaceSize | quote }}}
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-control-git
+  annotations: {helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $infra.storageClass | quote }}
+  resources:
+    requests: {storage: {{ $infra.controlGitSize | quote }}}
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -132,6 +143,7 @@ spec:
             - {name: FORGE_AGENT, value: {{ $agent | quote }}}
             - {name: FORGE_AGENT_BRANCH, value: {{ $branch | quote }}}
             - {name: FORGE_VERIFICATION_RESULTS_DIR, value: "/run/forge-verification-results"}
+            - {name: FORGE_CONTROL_GIT_DIR, value: "/var/lib/forge-control-git"}
           securityContext: {{ merge (dict "runAsUser" 994 "runAsGroup" 1000) $security | toJson }}
           resources:
             requests: {cpu: 10m, memory: 16Mi}
@@ -139,6 +151,7 @@ spec:
           volumeMounts:
             - {name: tools, mountPath: /run/forge-tools, readOnly: true}
             - {name: workspace, mountPath: /workspace, readOnly: true}
+            - {name: control-git, mountPath: /var/lib/forge-control-git}
             - {name: github-token, mountPath: /run/forge-github, readOnly: true}
             - {name: workspace-broker, mountPath: /run/forge-workspace-nats, readOnly: true}
             - {name: database-socket, mountPath: /database-socket, readOnly: true}
@@ -166,6 +179,8 @@ spec:
       volumes:
         - name: workspace
           persistentVolumeClaim: {claimName: {{ $name }}-workspace}
+        - name: control-git
+          persistentVolumeClaim: {claimName: {{ $name }}-control-git}
         - name: distribution
           persistentVolumeClaim: {claimName: {{ include "forge-runtime.distributionClaim" . | quote }}, readOnly: true}
         - name: github-token
