@@ -1,0 +1,3 @@
+[build]
+# Cargo discovers this from a Rust workspace's working directory.
+build-dir = "target/workspace-build/{workspace-path-hash}"
