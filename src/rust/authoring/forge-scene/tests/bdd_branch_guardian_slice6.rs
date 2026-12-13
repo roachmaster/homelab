@@ -17,6 +17,9 @@ use forge_work::branch_guardian::{
     GitResponse, GuardianError, Notification, QualifyingReceipt, Receipt, Revision, Staged,
     StoreRequest, StoreResponse, Turn, VerificationOrder, Verify,
 };
+use forge_work::event_delivery::{
+    DeliveryEvent, DeliveryKind, GUARDIAN_STREAM, RELEASE_BUILD_REQUESTED_SUBJECT,
+};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 
@@ -569,6 +572,10 @@ fn branch_guardian_slice6_lifecycle() {
                     row.status == DefectStatus::Resolved,
                     format!("expected resolved defect, got {:?}", row.status),
                 )?;
+                let rel_rev = w
+                    .release_promoted
+                    .as_ref()
+                    .ok_or("release promotion missing")?;
                 ensure(
                     w.main_promoted.is_some()
                         && w.rc_promoted == w.main_promoted
@@ -577,10 +584,25 @@ fn branch_guardian_slice6_lifecycle() {
                 )?;
                 ensure(
                     w.release_notices.len() == 1
-                        && w.release_notices[0].stream == "FORGE_RELEASES"
-                        && w.release_notices[0].subject == "forge.releases.ready",
+                        && w.release_notices[0].stream == GUARDIAN_STREAM
+                        && w.release_notices[0].subject == RELEASE_BUILD_REQUESTED_SUBJECT,
                     format!("unexpected release notices: {:?}", w.release_notices),
-                )
+                )?;
+                let delivered = DeliveryEvent::from_payload(&w.release_notices[0].payload)
+                    .map_err(|e| format!("invalid release build request payload: {e}"))?;
+                ensure(
+                    delivered.schema_version == 1 && !delivered.event_id.is_nil(),
+                    format!("invalid release build request envelope: {delivered:?}"),
+                )?;
+                match delivered.kind {
+                    DeliveryKind::ReleaseBuildRequested(request) => ensure(
+                        request.candidate_oid == rel_rev.oid
+                            && request.candidate_tree_sha == rel_rev.tree
+                            && request.receipt_turn_id == Uuid::from_u128(603),
+                        format!("unexpected release build request payload: {request:?}"),
+                    ),
+                    other => Err(format!("expected ReleaseBuildRequested, got {other:?}")),
+                }
             },
         )
         .given(

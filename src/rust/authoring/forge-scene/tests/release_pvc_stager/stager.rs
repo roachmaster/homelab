@@ -17,6 +17,7 @@ use forge_k8s::runtime_release::distribution::stager::{
     consume_one_release_delivery, ArtifactFetchChunk, ArtifactFetchRequest,
     GlobalPvcArtifactSource, OwnedActiveMetadata, OwnedPvcStager, RemoteArtifactFetchSource,
     RestartRequestReceipt, ServiceRestartRequest, ServiceStagerConfig, StageOutcome,
+    ORCHESTRATOR_OWNED_GID,
 };
 use forge_k8s::runtime_release::distribution::{sha256_bytes, GlobalReleasePublisher};
 use forge_scene::bdd::{ensure, verify_scenarios, Steps};
@@ -32,7 +33,7 @@ use forge_work::release_staging::{
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -430,6 +431,7 @@ impl StagerWorld {
                 owned_root: self.owned.clone(),
             },
         )
+        .with_owned_dir_gid(test_owned_dir_gid(&self.owned))
     }
 
     fn stage_v1_baseline(&mut self) -> Result<(), String> {
@@ -460,6 +462,24 @@ impl StagerWorld {
         self.before_snapshot = Some(snapshot_tree(&self.owned));
         Ok(())
     }
+}
+
+fn test_owned_dir_gid(owned_root: &Path) -> u32 {
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("Groups:") {
+                if rest
+                    .split_whitespace()
+                    .filter_map(|token| token.parse::<u32>().ok())
+                    .any(|gid| gid == ORCHESTRATOR_OWNED_GID)
+                {
+                    return ORCHESTRATOR_OWNED_GID;
+                }
+            }
+        }
+    }
+    fs::metadata(owned_root).expect("stat owned root").gid()
 }
 
 fn snapshot_tree(root: &Path) -> BTreeSet<String> {

@@ -16,6 +16,11 @@ use serde_yaml_ng::Value;
 use std::{fs, path::PathBuf, sync::Arc};
 
 const AGENTS: [&str; 4] = ["codex", "agy", "grok", "muse"];
+/// Commit `492005810` (PR #142) gated `templates/distribution-claims.yaml`
+/// behind `proxyInfrastructure.manageDistributionClaims` so exactly one
+/// `forge-runtime` release owns the shared distribution PVCs in each namespace
+/// (`muse` in `cicd`).
+const DISTRIBUTION_CLAIM_OWNER: &str = "muse";
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../..")
@@ -26,13 +31,39 @@ fn root() -> PathBuf {
 fn yaml(path: PathBuf) -> Result<Value, String> {
     serde_yaml_ng::from_slice(&fs::read(path).map_err(err)?).map_err(err)
 }
-pub(super) fn assignment(agent: &str) -> Result<(String, String), String> {
+fn inspect_assignment(agent: &str) -> Result<(String, String, bool), String> {
     let values = yaml(root().join(format!(
         "environments/mission-control/forge-{agent}-proxy-smoke.yaml"
     )))?;
+    let top = values
+        .as_mapping()
+        .ok_or("proxy release values must be a YAML mapping")?;
+    ensure(values["role"] == "agent-proxy", "unexpected proxy role")?;
+    let manages_claims = match top.get(Value::String("proxyInfrastructure".into())) {
+        None => false,
+        Some(infra) => {
+            let infra = infra
+                .as_mapping()
+                .ok_or("proxyInfrastructure must be a YAML mapping")?;
+            ensure(
+                infra.len() == 1
+                    && infra.get(Value::String("manageDistributionClaims".into()))
+                        == Some(&Value::Bool(true)),
+                "unexpected proxyInfrastructure inputs",
+            )?;
+            true
+        }
+    };
+    let expected_top_keys = if manages_claims { 3 } else { 2 };
     ensure(
-        values["role"] == "agent-proxy" && values.as_mapping().is_some_and(|m| m.len() == 2),
+        top.len() == expected_top_keys
+            && top.contains_key(Value::String("role".into()))
+            && top.contains_key(Value::String("agentProxy".into())),
         "unexpected proxy release inputs",
+    )?;
+    ensure(
+        manages_claims == (agent == DISTRIBUTION_CLAIM_OWNER),
+        "only the designated cicd distribution-claim owner may set manageDistributionClaims: true",
     )?;
     let fields = values["agentProxy"]
         .as_mapping()
@@ -41,7 +72,12 @@ pub(super) fn assignment(agent: &str) -> Result<(String, String), String> {
     Ok((
         fields["agent"].as_str().ok_or("missing agent")?.into(),
         fields["branch"].as_str().ok_or("missing branch")?.into(),
+        manages_claims,
     ))
+}
+pub(super) fn assignment(agent: &str) -> Result<(String, String), String> {
+    let (agent, branch, _) = inspect_assignment(agent)?;
+    Ok((agent, branch))
 }
 
 /// Render the installed agent overlay through the same typed Forge Helm task.
@@ -75,6 +111,7 @@ fn render_release(
 #[derive(Default)]
 struct Declarations {
     assignments: Vec<(String, String)>,
+    claim_owners: Vec<String>,
     pods: Vec<Value>,
 }
 #[test]
@@ -85,10 +122,15 @@ fn static_assignment_contains_only_identity_and_branch() {
             |_, _| ensure(root().is_dir(), "missing chart directory"),
         )
         .when("the proxy release configuration is inspected", |w, _| {
-            w.assignments = AGENTS
-                .iter()
-                .map(|a| assignment(a))
-                .collect::<Result<_, _>>()?;
+            w.assignments.clear();
+            w.claim_owners.clear();
+            for agent in AGENTS {
+                let (id, branch, manages_claims) = inspect_assignment(agent)?;
+                if manages_claims {
+                    w.claim_owners.push(id.clone());
+                }
+                w.assignments.push((id, branch));
+            }
             Ok(())
         })
         .then(
@@ -105,6 +147,7 @@ fn static_assignment_contains_only_identity_and_branch() {
             |w, _| {
                 ensure(
                     w.assignments.len() == 4
+                        && w.claim_owners == vec![DISTRIBUTION_CLAIM_OWNER.to_owned()]
                         && w.assignments
                             .iter()
                             .all(|(agent, branch)| assignment(agent).is_ok_and(|a| &a.1 == branch)),
