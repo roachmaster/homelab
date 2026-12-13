@@ -270,6 +270,15 @@ pub enum SubEventPayload {
         blocker_code: String,
         detail: String,
     },
+    StageOneEvidence {
+        stage: String,
+        locator: String,
+        evidence_rule: String,
+        suite: String,
+        execution_profile: String,
+        policy_version: String,
+        candidate_tree_sha: String,
+    },
     LifecycleSucceeded {
         final_stage: String,
         result_revision: Option<String>,
@@ -302,6 +311,7 @@ impl SubEventPayload {
             Self::StageCheckpoint { .. } => "stage.checkpoint",
             Self::ReviewVerdict { .. } => "review.verdict",
             Self::StageBlocked { .. } => "stage.blocked",
+            Self::StageOneEvidence { .. } => "stage1.evidence",
             Self::LifecycleSucceeded { .. } => "lifecycle.succeeded",
             Self::LifecycleFailed { .. } => "lifecycle.failed",
             Self::LifecycleCancelled { .. } => "lifecycle.cancelled",
@@ -316,7 +326,8 @@ impl SubEventPayload {
             | Self::StageLeased { .. }
             | Self::StageCheckpoint { .. }
             | Self::ReviewVerdict { .. }
-            | Self::StageBlocked { .. } => NodeRole::Stage,
+            | Self::StageBlocked { .. }
+            | Self::StageOneEvidence { .. } => NodeRole::Stage,
             Self::LifecycleSucceeded { .. }
             | Self::LifecycleFailed { .. }
             | Self::LifecycleCancelled { .. }
@@ -411,6 +422,23 @@ impl SubEventPayload {
                 "stage": stage,
                 "blocker_code": blocker_code,
                 "detail": detail,
+            }),
+            Self::StageOneEvidence {
+                stage,
+                locator,
+                evidence_rule,
+                suite,
+                execution_profile,
+                policy_version,
+                candidate_tree_sha,
+            } => json!({
+                "stage": stage,
+                "locator": locator,
+                "evidence_rule": evidence_rule,
+                "suite": suite,
+                "execution_profile": execution_profile,
+                "policy_version": policy_version,
+                "candidate_tree_sha": candidate_tree_sha,
             }),
             Self::LifecycleSucceeded {
                 final_stage,
@@ -547,6 +575,47 @@ impl SubEventPayload {
                     stage: req_non_empty_str(obj, "stage")?,
                     blocker_code: req_non_empty_str(obj, "blocker_code")?,
                     detail: req_non_empty_str(obj, "detail")?,
+                })
+            }
+            "stage1.evidence" => {
+                let obj = expect_only_keys(
+                    val,
+                    node_kind,
+                    &[
+                        "stage",
+                        "locator",
+                        "evidence_rule",
+                        "suite",
+                        "execution_profile",
+                        "policy_version",
+                        "candidate_tree_sha",
+                    ],
+                )?;
+                let stage = req_non_empty_str(obj, "stage")?;
+                let locator = req_non_empty_str(obj, "locator")?;
+                let evidence_rule = req_non_empty_str(obj, "evidence_rule")?;
+                let suite = req_non_empty_str(obj, "suite")?;
+                let execution_profile = req_non_empty_str(obj, "execution_profile")?;
+                let policy_version = req_non_empty_str(obj, "policy_version")?;
+                let candidate_tree_sha = req_non_empty_str(obj, "candidate_tree_sha")?;
+                super::stage1_evidence::validate_stage1_fields(
+                    &stage,
+                    &locator,
+                    &evidence_rule,
+                    &suite,
+                    &execution_profile,
+                    &policy_version,
+                    &candidate_tree_sha,
+                )
+                .map_err(|e| KernelError::PayloadCodec(e.to_string()))?;
+                Ok(Self::StageOneEvidence {
+                    stage,
+                    locator,
+                    evidence_rule,
+                    suite,
+                    execution_profile,
+                    policy_version,
+                    candidate_tree_sha,
                 })
             }
             "lifecycle.succeeded" => {

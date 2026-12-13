@@ -61,6 +61,11 @@ mod kernel_store_tests;
 pub(crate) mod projection;
 pub mod reconciler;
 pub mod retry_evidence;
+pub mod stage1_evidence;
+#[cfg(test)]
+mod stage1_evidence_test_double;
+#[cfg(test)]
+mod stage1_evidence_tests;
 pub mod tx;
 pub(crate) mod work_receipt_replay;
 pub mod work_rows;

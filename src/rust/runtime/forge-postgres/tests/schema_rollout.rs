@@ -123,7 +123,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=88 AND name='workspace_publish_authority'), \
                     bool_or(version=89 AND name='workspace_publish_candidate_binding'), \
                     bool_or(version=90 AND name='sdlc_febok_kernel'), \
-                    bool_or(version=91 AND name='work_queue_claiming') \
+                    bool_or(version=91 AND name='work_queue_claiming'), \
+                    bool_or(version=92 AND name='stage1_evidence_authority') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -131,7 +132,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .unwrap();
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert!(row.get::<_, i32>(3) >= 91);
+        assert!(row.get::<_, i32>(3) >= 92);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -168,6 +169,10 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             row.get::<_, bool>(12),
             "migration 0091 (work_queue_claiming) must be recorded"
         );
+        assert!(
+            row.get::<_, bool>(13),
+            "migration 0092 (stage1_evidence_authority) must be recorded"
+        );
         let policies = peer
             .query(
                 "SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity, \
@@ -185,7 +190,10 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                      'forge_kernel.defect_rcas'::regclass, \
                      'forge_kernel.requirement_contracts'::regclass, \
                      'forge_kernel.comprehension_manifests'::regclass, \
-                     'forge_kernel.project_claim_sequences'::regclass \
+                     'forge_kernel.project_claim_sequences'::regclass, \
+                     'forge_kernel.principal_session_bindings'::regclass, \
+                     'forge_kernel.stage1_evidence_tx_proofs'::regclass, \
+                     'forge_kernel.stage1_evidence_attestations'::regclass \
                  ) \
                  ORDER BY c.relname",
                 &[],
@@ -197,10 +205,16 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .map(|policy| {
                 let name: String = policy.get(0);
                 assert!(policy.get::<_, bool>(1));
-                if name == "project_claim_sequences" {
+                if matches!(
+                    name.as_str(),
+                    "project_claim_sequences"
+                        | "principal_session_bindings"
+                        | "stage1_evidence_tx_proofs"
+                        | "stage1_evidence_attestations"
+                ) {
                     assert!(
                         policy.get::<_, bool>(2),
-                        "project_claim_sequences must FORCE ROW LEVEL SECURITY"
+                        "{name} must FORCE ROW LEVEL SECURITY"
                     );
                 }
                 assert!(policy.get::<_, bool>(3));
@@ -216,8 +230,11 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                 "comprehension_manifests",
                 "defect_rcas",
                 "defect_taxonomy",
+                "principal_session_bindings",
                 "project_claim_sequences",
                 "requirement_contracts",
+                "stage1_evidence_attestations",
+                "stage1_evidence_tx_proofs",
                 "stage_facts",
                 "transition_block_decisions",
                 "work_dependencies",
@@ -1389,7 +1406,10 @@ fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
         .unwrap()
         .get(0)
     });
-    assert_eq!(head, 91, "schema_rollout head must reach migration 91");
+    assert!(
+        head >= 91,
+        "schema_rollout head must reach at least migration 91 (got {head})"
+    );
 
     // 3. Enroll test principals and capability grants for live PgWorkQueueStore checks.
     rt.block_on(async {
@@ -2161,4 +2181,147 @@ fn migration_0091_offline_rollout_contract_and_fail_first_mutations() {
     )
     .unwrap_err()
     .contains("touched_files"));
+}
+
+fn verify_m0092_sql_contract(
+    m0092_sql: &str,
+    apply_sql: &str,
+    grant_runner_sql: &str,
+    verify_sql: &str,
+    verify_m0092_sql: &str,
+) -> Result<(), String> {
+    let compact: String = m0092_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let pos_91 = apply_sql
+        .find("\\ir migrations/0091_work_queue_claiming.sql")
+        .ok_or("missing 0091 in apply.sql")?;
+    let pos_92 = apply_sql
+        .find("\\ir migrations/0092_stage1_evidence_authority.sql")
+        .ok_or("apply.sql must register migration 92 (stage1_evidence_authority)")?;
+    if pos_92 <= pos_91 || !apply_sql.contains("(92,'stage1_evidence_authority')") {
+        return Err("apply.sql must register migration 92 strictly after 91".into());
+    }
+    if !grant_runner_sql.contains("version=92 AND name='stage1_evidence_authority'") {
+        return Err("grant-runner.sql must guard M0092 grants on version=92".into());
+    }
+    if !verify_sql.contains("\\ir verify-stage1-evidence-authority.sql") {
+        return Err("verify.sql must include verify-stage1-evidence-authority.sql".into());
+    }
+    if !verify_m0092_sql.contains("version = 92 AND name = 'stage1_evidence_authority'")
+        || !verify_m0092_sql.contains("c.relrowsecurity")
+        || !verify_m0092_sql.contains("c.relforcerowsecurity")
+    {
+        return Err(
+            "verify-stage1-evidence-authority.sql must enforce M0092 version and FORCE RLS".into(),
+        );
+    }
+
+    if !compact.contains("SET LOCAL ROLE forge_agent_owner;") {
+        return Err("0092 must execute under SET LOCAL ROLE forge_agent_owner".into());
+    }
+
+    for tbl in [
+        "principal_session_bindings",
+        "stage1_evidence_tx_proofs",
+        "stage1_evidence_attestations",
+    ] {
+        if !compact.contains(&format!("CREATE TABLE forge_kernel.{tbl} (")) {
+            return Err(format!("missing CREATE TABLE forge_kernel.{tbl}"));
+        }
+        if !compact.contains(&format!(
+            "ALTER TABLE forge_kernel.{tbl} OWNER TO forge_agent_owner;"
+        )) {
+            return Err(format!("missing OWNER TO forge_agent_owner on {tbl}"));
+        }
+        if !compact.contains(&format!(
+            "ALTER TABLE forge_kernel.{tbl} ENABLE ROW LEVEL SECURITY;"
+        )) {
+            return Err(format!("missing ENABLE ROW LEVEL SECURITY on {tbl}"));
+        }
+        if !compact.contains(&format!(
+            "ALTER TABLE forge_kernel.{tbl} FORCE ROW LEVEL SECURITY;"
+        )) {
+            return Err(format!("missing FORCE ROW LEVEL SECURITY on {tbl}"));
+        }
+        if !compact.contains(&format!(
+            "CREATE POLICY {tbl}_boundary_isolation ON forge_kernel.{tbl}"
+        )) {
+            return Err(format!("missing boundary RLS policy on {tbl}"));
+        }
+    }
+
+    if !compact.contains("REVOKE ALL ON TABLE forge_kernel.principal_session_bindings, forge_kernel.stage1_evidence_tx_proofs, forge_kernel.stage1_evidence_attestations FROM PUBLIC;") {
+        return Err("missing REVOKE ALL FROM PUBLIC on M0092 tables".into());
+    }
+    if !compact.contains("CREATE POLICY sub_events_stage1_evidence_authority ON forge_kernel.sub_events AS RESTRICTIVE FOR INSERT") {
+        return Err("missing restrictive sub_events_stage1_evidence_authority policy".into());
+    }
+    if !compact.contains("CREATE FUNCTION forge_kernel.append_stage1_evidence(")
+        || !compact.contains("WHERE psb.db_role = session_user")
+        || !compact.contains("p_claimed_actor IS DISTINCT FROM v_binding.principal_id")
+        || !compact.contains("fp.policy_kind = 'stage1_feature_merge'")
+    {
+        return Err("append_stage1_evidence must bind session_user, check claimed actor, and verify frozen_policies".into());
+    }
+    if !compact.contains("CREATE FUNCTION forge_kernel.resolve_stage1_evidence(")
+        || !compact
+            .contains("CREATE FUNCTION forge_kernel.resolve_stage1_evidence_for_orchestration(")
+    {
+        return Err("missing guardian-side resolve_stage1_evidence SQL API".into());
+    }
+
+    // Guard against PostgreSQL RE_DUP_MAX (255) regex quantifier failures.
+    if m0092_sql.contains("{1,512}") {
+        return Err("0092 must not use regex quantifier {1,512} (> PG RE_DUP_MAX 255)".into());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn migration_0092_offline_rollout_contract_and_fail_first_mutations() {
+    let dir = sql_dir();
+    let m0092 =
+        std::fs::read_to_string(dir.join("migrations/0092_stage1_evidence_authority.sql")).unwrap();
+    let apply = std::fs::read_to_string(dir.join("apply.sql")).unwrap();
+    let grant_runner = std::fs::read_to_string(dir.join("management/grant-runner.sql")).unwrap();
+    let verify = std::fs::read_to_string(dir.join("management/verify.sql")).unwrap();
+    let verify_m0092 =
+        std::fs::read_to_string(dir.join("management/verify-stage1-evidence-authority.sql"))
+            .unwrap();
+
+    verify_m0092_sql_contract(&m0092, &apply, &grant_runner, &verify, &verify_m0092)
+        .expect("checked-in M0092 must satisfy full rollout contract");
+
+    let no_force = m0092.replace(
+        "ALTER TABLE forge_kernel.stage1_evidence_attestations FORCE ROW LEVEL SECURITY;",
+        "",
+    );
+    assert!(
+        verify_m0092_sql_contract(&no_force, &apply, &grant_runner, &verify, &verify_m0092)
+            .unwrap_err()
+            .contains("FORCE ROW LEVEL SECURITY")
+    );
+
+    let no_session_bind = m0092.replace("WHERE psb.db_role = session_user", "WHERE true");
+    assert!(verify_m0092_sql_contract(
+        &no_session_bind,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0092
+    )
+    .unwrap_err()
+    .contains("session_user"));
+
+    let no_restrictive = m0092.replace("AS RESTRICTIVE", "");
+    assert!(verify_m0092_sql_contract(
+        &no_restrictive,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0092
+    )
+    .unwrap_err()
+    .contains("sub_events_stage1_evidence_authority"));
 }

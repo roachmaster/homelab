@@ -417,6 +417,69 @@ GRANT SELECT, INSERT, UPDATE ON forge_kernel.project_claim_sequences
 GRANT SELECT ON forge_kernel.project_claim_sequences
     TO forge_event_relay;
 \endif
+
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=92 AND name='stage1_evidence_authority') AS has_stage1_evidence_authority
+\gset
+\if :has_stage1_evidence_authority
+REVOKE ALL ON TABLE
+    forge_kernel.principal_session_bindings,
+    forge_kernel.stage1_evidence_tx_proofs,
+    forge_kernel.stage1_evidence_attestations
+FROM PUBLIC;
+REVOKE ALL ON FUNCTION
+    forge_kernel._reject_stage1_evidence_attestations_mutation(),
+    forge_kernel._sub_event_stage1_authorized(uuid, text),
+    forge_kernel._sub_event_actor_session_allowed(text),
+    forge_kernel._enforce_sub_event_stage1_authority(),
+    forge_kernel.append_stage1_evidence(
+        uuid, bigint, bigint, uuid, text, text, text, uuid[], text, text, text, text, text, text, text, text, text, bytea, timestamptz
+    ),
+    forge_kernel.resolve_stage1_evidence(text, text, uuid, text, text, text, text),
+    forge_kernel.resolve_stage1_evidence_for_orchestration(text, text, uuid, text, text, text)
+FROM PUBLIC;
+GRANT SELECT ON TABLE forge_kernel.principal_session_bindings
+    TO forge_agent, forge_coding_reconciler, forge_pg_proxy;
+GRANT SELECT ON TABLE forge_kernel.stage1_evidence_attestations
+    TO forge_agent, forge_coding_reconciler, forge_pg_proxy, forge_event_relay;
+GRANT EXECUTE ON FUNCTION forge_kernel._sub_event_stage1_authorized(uuid, text)
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy, forge_workspace_supervisor;
+GRANT EXECUTE ON FUNCTION forge_kernel._sub_event_actor_session_allowed(text)
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_gpu_worker, forge_pg_proxy, forge_workspace_supervisor;
+GRANT EXECUTE ON FUNCTION forge_kernel.resolve_stage1_evidence(text, text, uuid, text, text, text, text)
+    TO forge_agent, forge_coding_reconciler, forge_pg_proxy;
+GRANT EXECUTE ON FUNCTION forge_kernel.resolve_stage1_evidence_for_orchestration(text, text, uuid, text, text, text)
+    TO forge_agent, forge_coding_reconciler, forge_pg_proxy;
+DO $grant_stage1_verifier$
+DECLARE
+    reader_role text;
+BEGIN
+    FOREACH reader_role IN ARRAY ARRAY['muse_events', 'homelab_mcp'] LOOP
+        IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = reader_role) THEN
+            EXECUTE pg_catalog.format(
+                'REVOKE ALL ON FUNCTION
+                    forge_kernel._reject_stage1_evidence_attestations_mutation(),
+                    forge_kernel._sub_event_stage1_authorized(uuid, text),
+                    forge_kernel._sub_event_actor_session_allowed(text),
+                    forge_kernel._enforce_sub_event_stage1_authority(),
+                    forge_kernel.append_stage1_evidence(
+                        uuid, bigint, bigint, uuid, text, text, text, uuid[], text, text, text, text, text, text, text, text, text, bytea, timestamptz
+                    ),
+                    forge_kernel.resolve_stage1_evidence(text, text, uuid, text, text, text, text),
+                    forge_kernel.resolve_stage1_evidence_for_orchestration(text, text, uuid, text, text, text)
+                 FROM %I',
+                reader_role
+            );
+        END IF;
+    END LOOP;
+    IF EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = 'forge_ci_verifier') THEN
+        GRANT USAGE ON SCHEMA forge_kernel TO forge_ci_verifier;
+        GRANT EXECUTE ON FUNCTION forge_kernel.append_stage1_evidence(
+            uuid, bigint, bigint, uuid, text, text, text, uuid[], text, text, text, text, text, text, text, text, text, bytea, timestamptz
+        ) TO forge_ci_verifier;
+    END IF;
+END;
+$grant_stage1_verifier$;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in

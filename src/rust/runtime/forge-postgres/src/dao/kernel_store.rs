@@ -2,8 +2,10 @@
 
 use super::kernel_store_rows::{
     decode_head, decode_outbox, decode_sub_event, map_adapter_err, ms_to_utc,
-    required_start_capability, validate_artifact_binding, verify_principal_enrolled_tx,
+    required_start_capability, required_transition_capability, validate_artifact_binding,
+    verify_artifact_entitlement_tx, verify_principal_enrolled_tx,
 };
+use super::stage1_evidence::execute_stage1_evidence_transition_tx;
 use crate::boot::native_transactions;
 use crate::config::PgConfig;
 use crate::error::AdapterError;
@@ -162,6 +164,15 @@ impl PgKernelStore {
                 ..
             } => {
                 validate_artifact_binding(command.artifact_sha256.as_deref(), artifact.as_ref())?;
+                if matches!(
+                    command.action,
+                    TransitionAction::RecordStageOneEvidence { .. }
+                ) && artifact.is_none()
+                {
+                    return Err(KernelError::Validation(
+                        "Stage-1 evidence transition requires matching artifact bytes".into(),
+                    ));
+                }
                 if let Some(w) = wakeup {
                     forge_work::kernel::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
@@ -229,47 +240,6 @@ impl PgKernelStore {
         outcome.map_err(map_adapter_err)
     }
 
-    fn verify_artifact_entitlement_tx(
-        tx: &mut Tx<'_, '_>,
-        owner_id: &str,
-        visibility_boundary: VisibilityBoundary,
-        referenced_sha: Option<&str>,
-        supplied: Option<&ArtifactBlob>,
-    ) -> Result<(), KernelError> {
-        validate_artifact_binding(referenced_sha, supplied)?;
-        let Some(digest) = referenced_sha else {
-            return Ok(());
-        };
-        if supplied.is_some() {
-            return Ok(());
-        }
-        let boundary = visibility_boundary.as_str();
-        let rows = tx
-            .query_rows(
-                "SELECT 1 AS entitled \
-                   FROM forge_kernel.artifacts a \
-                  WHERE a.sha256 = $1 \
-                    AND EXISTS ( \
-                        SELECT 1 \
-                          FROM forge_kernel.sub_events se \
-                          JOIN forge_kernel.orchestrations o \
-                            ON o.correlation_id = se.correlation_id \
-                         WHERE se.artifact_sha256 = a.sha256 \
-                           AND o.owner_id = $2 \
-                           AND ($3 = 'internal' OR o.visibility_boundary = 'external') \
-                    ) \
-                  LIMIT 1",
-                &[&digest, &owner_id, &boundary],
-            )
-            .map_err(map_adapter_err)?;
-        if rows.is_empty() {
-            return Err(KernelError::Unauthorized(format!(
-                "store ({owner_id}, {boundary}) is not entitled to reference artifact `{digest}` without supplying matching bytes"
-            )));
-        }
-        Ok(())
-    }
-
     fn insert_artifact_tx(tx: &mut Tx<'_, '_>, art: &ArtifactBlob) -> Result<(), KernelError> {
         art.validate()?;
         let byte_len = i32::try_from(art.body.len())
@@ -315,7 +285,7 @@ impl PgKernelStore {
         Ok(())
     }
 
-    fn insert_outbox_tx(
+    pub(super) fn insert_outbox_tx(
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
         correlation_id: Uuid,
@@ -641,7 +611,7 @@ impl PgKernelStore {
                 }
 
                 let (head, event) = evaluate_start(&command, now_unix_ms)?;
-                Self::verify_artifact_entitlement_tx(
+                verify_artifact_entitlement_tx(
                     tx,
                     owner_id,
                     visibility_boundary,
@@ -721,6 +691,42 @@ impl PgKernelStore {
                 let current = Self::load_head_tx(tx, correlation_id, true)?.ok_or_else(|| {
                     KernelError::NotFound(format!("orchestration `{correlation_id}` not found"))
                 })?;
+
+                // Stage-1 evidence transitions MUST unconditionally traverse the DB-authenticated
+                // `forge_kernel.append_stage1_evidence(...)` path (never raw `sub_events` INSERT,
+                // never silent idempotency replay).
+                if matches!(
+                    command.action,
+                    TransitionAction::RecordStageOneEvidence { .. }
+                ) {
+                    return execute_stage1_evidence_transition_tx(
+                        tx,
+                        &current,
+                        correlation_id,
+                        expected_version,
+                        expected_last_seq,
+                        command,
+                        artifact,
+                        wakeup,
+                        now_unix_ms,
+                    )
+                    .map(KernelStoreResponse::Committed);
+                }
+
+                if enforce_principals {
+                    if let Some(cap) =
+                        required_transition_capability(&command.actor_id, &command.node_name)
+                    {
+                        verify_principal_enrolled_tx(
+                            tx,
+                            owner_id,
+                            visibility_boundary,
+                            &current.project_alias,
+                            &command.actor_id,
+                            Some(cap),
+                        )?;
+                    }
+                }
                 if let Some(existing_ev) = Self::find_event_by_idempotency_tx(
                     tx,
                     correlation_id,
@@ -738,7 +744,7 @@ impl PgKernelStore {
                     )));
                 }
                 let (next_head, event) = evaluate_transition(&current, &command, now_unix_ms)?;
-                Self::verify_artifact_entitlement_tx(
+                verify_artifact_entitlement_tx(
                     tx,
                     owner_id,
                     visibility_boundary,
