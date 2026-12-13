@@ -1,13 +1,20 @@
 use super::{
-    parse_readiness_bound, parse_restart_payload, validate_request, DefectRecord, DeployRequest,
-    DeployResponse, FsOwnedPointer, OrchestratorOutcome, PointerRequest, PointerResponse,
-    ReleaseOrchestrator, RestartRequest, Settlement, ORCHESTRATOR_READY_TIMEOUT_ENV,
+    classify_delivery_error, consume_orchestrator_batch, ensure_orchestrator_consumer_policy,
+    list_dead_letters, parse_dead_letter_record, parse_max_deliver, parse_readiness_bound,
+    parse_restart_payload, payload_sha256_hex, validate_request, ConsumerBatchConfig,
+    DeadLetterReasonKind, DefectRecord, DeliveryDisposition, DeliveryFailureClass, DeployRequest,
+    DeployResponse, FsOwnedPointer, JetStreamDefectSink, OrchestratorOutcome, PointerRequest,
+    PointerResponse, ReleaseOrchestrator, RestartRequest, Settlement, DEFECT_STREAM,
+    ORCHESTRATOR_CONSUMER, ORCHESTRATOR_DLQ_KIND, ORCHESTRATOR_DLQ_SUBJECT,
+    ORCHESTRATOR_MAX_DELIVER, ORCHESTRATOR_READY_TIMEOUT_ENV, ORCHESTRATOR_RETRY_BACKOFF,
     RELEASE_RESTART_BOUND,
 };
 use crate::error::K8sError;
 use forge_clients::fs::{
     FsConfig, FsOps, FsRequest, FsResponse, FsService, MemoryFsClient, SystemFsClient,
 };
+use forge_clients::jetstream::memory::{AckAction, ScriptedDeliverySpec, ScriptedJetStreamDriver};
+use forge_clients::jetstream::{JetStreamSession, ORCHESTRATOR_STREAM};
 use forge_core::io_client::IoClient;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -730,4 +737,758 @@ fn system_fs_pointer_returns_no_previous_without_mutating_latest_when_previous_i
     assert_eq!(response, PointerResponse::NoPrevious);
     assert_latest_link(&fs, &dir, &target);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn valid_payload_bytes(req: &RestartRequest) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "event_id": req.event_id,
+        "kind": "release.service.restart_request@1",
+        "service_role": req.service_role,
+        "namespace": req.namespace,
+        "deployment": req.deployment,
+        "from_version": req.from_version,
+        "target_version": req.target_version,
+        "abi_epoch": req.abi_epoch,
+        "staged_manifest_sha256": req.staged_manifest_sha256,
+    }))
+    .unwrap()
+}
+
+fn delivery_spec(
+    subject: &str,
+    payload: Vec<u8>,
+    stream_sequence: u64,
+    delivered: i64,
+) -> ScriptedDeliverySpec {
+    let mut spec =
+        ScriptedDeliverySpec::simple(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER, subject, payload);
+    spec.stream_sequence = stream_sequence;
+    spec.delivered = delivered;
+    spec
+}
+
+fn fast_batch_config(max_deliver: i64) -> ConsumerBatchConfig {
+    ConsumerBatchConfig {
+        max_deliver,
+        retry_backoff: ORCHESTRATOR_RETRY_BACKOFF,
+        initial_wait: Duration::from_millis(50),
+        drain_wait: Duration::from_millis(10),
+    }
+}
+
+struct FlakyDeploy {
+    log: Log,
+    expected_bound: Duration,
+    fail_deployments: Arc<Mutex<BTreeMap<String, usize>>>,
+    error_message: String,
+}
+
+impl IoClient for FlakyDeploy {
+    type Request = DeployRequest;
+    type Response = DeployResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: DeployRequest) -> Result<DeployResponse, K8sError> {
+        match request {
+            DeployRequest::Restart { deployment, .. } => {
+                let mut map = self.fail_deployments.lock().expect("fail map");
+                if let Some(remaining) = map.get_mut(&deployment) {
+                    if *remaining > 0 {
+                        *remaining -= 1;
+                        self.log.push(format!("restart_err:{deployment}"));
+                        return Err(K8sError::HttpProbe(self.error_message.clone()));
+                    }
+                }
+                self.log.push(format!("restart:{deployment}"));
+                Ok(DeployResponse::Restarted)
+            }
+            DeployRequest::WatchReadiness {
+                deployment, bound, ..
+            } => {
+                assert_eq!(bound, self.expected_bound);
+                self.log.push(format!("watch:{deployment}"));
+                Ok(DeployResponse::Readiness {
+                    ready: true,
+                    startup_log: "ready".into(),
+                })
+            }
+        }
+    }
+}
+
+#[test]
+fn malformed_restart_payload_dead_letters_immediately_and_does_not_head_block_valid_payload() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let log = Log::default();
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        ScriptedDeploy {
+            log: log.clone(),
+            ready: true,
+            expected_bound: TEST_RESTART_BOUND,
+        },
+        ScriptedPointer { log: log.clone() },
+        JetStreamDefectSink::new(&session),
+        TEST_RESTART_BOUND,
+    );
+
+    // 9-field payload (missing `abi_epoch`) reproducing the live 2026-12-13 poison message.
+    let poison_bytes = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "event_id": "00000000-0000-4000-8000-000000000041",
+        "kind": "release.service.restart_request@1",
+        "service_role": "portal",
+        "namespace": "mission-control",
+        "deployment": "forge-portal",
+        "from_version": null,
+        "target_version": version(1),
+        "staged_manifest_sha256": "ab".repeat(32),
+    }))
+    .unwrap();
+    let valid_req = request("mcp", "mission-control", "forge-mcp", 3, 4);
+    let valid_bytes = valid_payload_bytes(&valid_req);
+
+    // Push poison delivery followed immediately by a valid restart delivery.
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        poison_bytes.clone(),
+        41,
+        1,
+    ))));
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.mcp",
+        valid_bytes,
+        42,
+        1,
+    ))));
+
+    let now = 1_765_600_000u64;
+    let report = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        now,
+    )
+    .unwrap();
+
+    assert_eq!(report.pulled, 2);
+    assert_eq!(
+        driver.ack_actions(),
+        vec![AckAction::Term, AckAction::DoubleAck],
+        "poison payload must be terminated (+TERM) without retry and valid payload behind it acked"
+    );
+    assert_eq!(
+        report.outcomes,
+        vec![OrchestratorOutcome {
+            service_role: "mcp".into(),
+            settlement: Settlement::Activated {
+                version: version(3),
+            },
+        }]
+    );
+    assert_eq!(
+        orchestrator.activated_version("mcp"),
+        Some(version(3).as_str())
+    );
+    assert_eq!(
+        log.entries(),
+        vec!["restart:forge-mcp", "watch:forge-mcp", "prune:mcp"]
+    );
+
+    // Operator lists durable dead-letter records stored in FORGE_DEFECTS.
+    let listed = list_dead_letters(&session, 50).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].defect_sequence, 1);
+    let dlq = &listed[0].record;
+    assert_eq!(dlq.schema_version, 1);
+    assert_eq!(dlq.kind, ORCHESTRATOR_DLQ_KIND);
+    assert_eq!(dlq.failed_tier, "release");
+    assert_eq!(dlq.stream, ORCHESTRATOR_STREAM);
+    assert_eq!(dlq.consumer, ORCHESTRATOR_CONSUMER);
+    assert_eq!(dlq.subject, "forge.orchestrator.restart.portal");
+    assert_eq!(dlq.stream_sequence, 41);
+    assert_eq!(dlq.delivery_count, 1);
+    assert_eq!(dlq.max_deliver, ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(dlq.payload_sha256, payload_sha256_hex(&poison_bytes));
+    assert_eq!(dlq.payload_bytes, poison_bytes.len());
+    assert_eq!(
+        dlq.failure_class,
+        DeadLetterReasonKind::DeterministicValidation
+    );
+    assert!(
+        dlq.failure_reason
+            .contains("restart payload must have 10 fields"),
+        "unexpected failure reason: {}",
+        dlq.failure_reason
+    );
+    assert_eq!(dlq.recorded_at_unix_secs, now);
+
+    // Verify the underlying JetStream publication landed on FORGE_DEFECTS / forge.defects.release.dlq.
+    let published = driver.published();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].stream, DEFECT_STREAM);
+    assert_eq!(published[0].subject, ORCHESTRATOR_DLQ_SUBJECT);
+    assert_eq!(
+        parse_dead_letter_record(&published[0].payload).unwrap(),
+        *dlq
+    );
+
+    // A subsequent batch with another valid restart payload also runs cleanly.
+    let next_req = request("ci", "cicd", "forge-ci-planner", 4, 4);
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.ci",
+        valid_payload_bytes(&next_req),
+        43,
+        1,
+    ))));
+    let second = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        now + 10,
+    )
+    .unwrap();
+    assert_eq!(second.outcomes.len(), 1);
+    assert_eq!(second.outcomes[0].service_role, "ci");
+    assert_eq!(
+        driver.ack_actions(),
+        vec![AckAction::Term, AckAction::DoubleAck, AckAction::DoubleAck]
+    );
+}
+
+#[test]
+fn error_classification_distinguishes_deterministic_validation_from_transient_failures() {
+    assert_eq!(
+        classify_delivery_error(&K8sError::Validation("bad field count".into())),
+        DeliveryFailureClass::Validation
+    );
+    assert_eq!(
+        classify_delivery_error(&K8sError::Parse("invalid json".into())),
+        DeliveryFailureClass::Validation
+    );
+    assert_eq!(
+        classify_delivery_error(&K8sError::Admission("denied".into())),
+        DeliveryFailureClass::Validation
+    );
+    assert_eq!(
+        classify_delivery_error(&K8sError::ContractViolation(vec!["bad".into()])),
+        DeliveryFailureClass::Validation
+    );
+
+    assert_eq!(
+        classify_delivery_error(&K8sError::HttpProbe("kube-apiserver unavailable".into())),
+        DeliveryFailureClass::Transient
+    );
+    assert_eq!(
+        classify_delivery_error(&K8sError::Io("transient fs error".into())),
+        DeliveryFailureClass::Transient
+    );
+    assert_eq!(
+        classify_delivery_error(&K8sError::NotReady("broker timeout".into())),
+        DeliveryFailureClass::Transient
+    );
+
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let log = Log::default();
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        ScriptedDeploy {
+            log: log.clone(),
+            ready: true,
+            expected_bound: TEST_RESTART_BOUND,
+        },
+        ScriptedPointer { log: log.clone() },
+        JetStreamDefectSink::new(&session),
+        TEST_RESTART_BOUND,
+    );
+
+    let mut forged = request("portal", "mission-control", "forge-portal", 2, 4);
+    forged.deployment = "kube-system".into();
+    let eleven_fields = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "event_id": "00000000-0000-4000-8000-000000000099",
+        "kind": "release.service.restart_request@1",
+        "service_role": "portal",
+        "namespace": "mission-control",
+        "deployment": "forge-portal",
+        "from_version": null,
+        "target_version": version(1),
+        "abi_epoch": 1,
+        "staged_manifest_sha256": "ab".repeat(32),
+        "extra_field": true,
+    }))
+    .unwrap();
+
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        b"<<<not json>>>".to_vec(),
+        10,
+        1,
+    ))));
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.unexpected",
+        valid_payload_bytes(&request("mcp", "mission-control", "forge-mcp", 2, 1)),
+        11,
+        1,
+    ))));
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        eleven_fields,
+        12,
+        1,
+    ))));
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        valid_payload_bytes(&forged),
+        13,
+        1,
+    ))));
+
+    let report = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        1_765_600_100,
+    )
+    .unwrap();
+    assert_eq!(report.pulled, 4);
+    assert!(
+        log.entries().is_empty(),
+        "no deploy calls on invalid inputs"
+    );
+    assert_eq!(
+        driver.ack_actions(),
+        vec![
+            AckAction::Term,
+            AckAction::Term,
+            AckAction::Term,
+            AckAction::Term,
+        ]
+    );
+    let listed = list_dead_letters(&session, 50).unwrap();
+    assert_eq!(listed.len(), 4);
+    assert!(listed
+        .iter()
+        .all(|item| item.record.failure_class == DeadLetterReasonKind::DeterministicValidation));
+    assert_eq!(
+        listed
+            .iter()
+            .map(|item| item.record.stream_sequence)
+            .collect::<Vec<_>>(),
+        vec![10, 11, 12, 13]
+    );
+}
+
+#[test]
+fn transient_k8s_api_failure_retries_without_dead_lettering_then_succeeds_on_recovery() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let log = Log::default();
+    let fail_deployments = Arc::new(Mutex::new(BTreeMap::from([("forge-mcp".to_string(), 1)])));
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        FlakyDeploy {
+            log: log.clone(),
+            expected_bound: TEST_RESTART_BOUND,
+            fail_deployments: Arc::clone(&fail_deployments),
+            error_message: "deployment restart failed: connection refused".into(),
+        },
+        ScriptedPointer { log: log.clone() },
+        JetStreamDefectSink::new(&session),
+        TEST_RESTART_BOUND,
+    );
+
+    let mcp_req = request("mcp", "mission-control", "forge-mcp", 3, 4);
+    let mcp_bytes = valid_payload_bytes(&mcp_req);
+
+    // Delivery 1: Kubernetes API unavailable -> Nak(retry_backoff), zero dead letters.
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.mcp",
+        mcp_bytes.clone(),
+        50,
+        1,
+    ))));
+    let first = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        1_765_600_200,
+    )
+    .unwrap();
+    assert_eq!(first.pulled, 1);
+    assert!(first.outcomes.is_empty());
+    assert!(matches!(
+        first.dispositions.as_slice(),
+        [DeliveryDisposition::Retried {
+            stream_sequence: 50,
+            delivery_count: 1,
+            ..
+        }]
+    ));
+    assert_eq!(
+        driver.ack_actions(),
+        vec![AckAction::Nak(Some(ORCHESTRATOR_RETRY_BACKOFF))]
+    );
+    assert!(
+        list_dead_letters(&session, 50).unwrap().is_empty(),
+        "first transient failure must NOT dead-letter"
+    );
+    assert!(
+        !orchestrator.is_pending("mcp"),
+        "failed transient delivery must not remain wedged in pending state"
+    );
+
+    // Delivery 2: Kubernetes API recovers -> activates and DoubleAcks, still 0 dead letters.
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.mcp",
+        mcp_bytes,
+        50,
+        2,
+    ))));
+    let second = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        1_765_600_205,
+    )
+    .unwrap();
+    assert_eq!(second.outcomes.len(), 1);
+    assert_eq!(
+        second.outcomes[0].settlement,
+        Settlement::Activated {
+            version: version(3),
+        }
+    );
+    assert_eq!(
+        driver.ack_actions(),
+        vec![
+            AckAction::Nak(Some(ORCHESTRATOR_RETRY_BACKOFF)),
+            AckAction::DoubleAck,
+        ]
+    );
+    assert!(list_dead_letters(&session, 50).unwrap().is_empty());
+}
+
+#[test]
+fn transient_failure_exhausting_max_deliver_dead_letters_and_unblocks_subsequent_payload() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let log = Log::default();
+    let fail_deployments = Arc::new(Mutex::new(BTreeMap::from([("forge-mcp".to_string(), 10)])));
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        FlakyDeploy {
+            log: log.clone(),
+            expected_bound: TEST_RESTART_BOUND,
+            fail_deployments: Arc::clone(&fail_deployments),
+            error_message: "deployment restart returned 503 Service Unavailable".into(),
+        },
+        ScriptedPointer { log: log.clone() },
+        JetStreamDefectSink::new(&session),
+        TEST_RESTART_BOUND,
+    );
+
+    let max_deliver = 3;
+    let mcp_req = request("mcp", "mission-control", "forge-mcp", 5, 4);
+    let mcp_bytes = valid_payload_bytes(&mcp_req);
+    let portal_req = request("portal", "mission-control", "forge-portal", 5, 4);
+    let portal_bytes = valid_payload_bytes(&portal_req);
+
+    // Deliveries 1 and 2 retry without dead-lettering.
+    for attempt in 1..max_deliver {
+        driver.push_pull(Ok(Some(delivery_spec(
+            "forge.orchestrator.restart.mcp",
+            mcp_bytes.clone(),
+            60,
+            attempt,
+        ))));
+        let report = consume_orchestrator_batch(
+            &session,
+            &mut orchestrator,
+            &fast_batch_config(max_deliver),
+            1_765_600_300 + attempt as u64,
+        )
+        .unwrap();
+        assert!(matches!(
+            report.dispositions.as_slice(),
+            [DeliveryDisposition::Retried { .. }]
+        ));
+        assert!(list_dead_letters(&session, 50).unwrap().is_empty());
+    }
+
+    // Delivery 3 (== max_deliver) followed by a healthy portal restart:
+    // mcp dead-letters + terminates; portal activates + acks without head-blocking.
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.mcp",
+        mcp_bytes.clone(),
+        60,
+        max_deliver,
+    ))));
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        portal_bytes,
+        61,
+        1,
+    ))));
+    let final_report = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(max_deliver),
+        1_765_600_310,
+    )
+    .unwrap();
+    assert_eq!(final_report.pulled, 2);
+    assert_eq!(
+        final_report.outcomes,
+        vec![OrchestratorOutcome {
+            service_role: "portal".into(),
+            settlement: Settlement::Activated {
+                version: version(5),
+            },
+        }]
+    );
+    assert_eq!(
+        driver.ack_actions(),
+        vec![
+            AckAction::Nak(Some(ORCHESTRATOR_RETRY_BACKOFF)),
+            AckAction::Nak(Some(ORCHESTRATOR_RETRY_BACKOFF)),
+            AckAction::Term,
+            AckAction::DoubleAck,
+        ]
+    );
+    let listed = list_dead_letters(&session, 50).unwrap();
+    assert_eq!(listed.len(), 1);
+    let dlq = &listed[0].record;
+    assert_eq!(dlq.subject, "forge.orchestrator.restart.mcp");
+    assert_eq!(dlq.stream_sequence, 60);
+    assert_eq!(dlq.delivery_count, max_deliver);
+    assert_eq!(dlq.max_deliver, max_deliver);
+    assert_eq!(dlq.payload_sha256, payload_sha256_hex(&mcp_bytes));
+    assert_eq!(dlq.failure_class, DeadLetterReasonKind::MaxDeliverExhausted);
+    assert!(dlq.failure_reason.contains("503 Service Unavailable"));
+    assert_eq!(dlq.recorded_at_unix_secs, 1_765_600_310);
+}
+
+#[test]
+fn dlq_publish_failure_retries_without_terminating_until_durable() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let log = Log::default();
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        ScriptedDeploy {
+            log: log.clone(),
+            ready: true,
+            expected_bound: TEST_RESTART_BOUND,
+        },
+        ScriptedPointer { log },
+        JetStreamDefectSink::new(&session),
+        TEST_RESTART_BOUND,
+    );
+
+    let poison = b"{}".to_vec();
+    driver.set_publish_error(Some(forge_clients::jetstream::JetStreamError::from_test(
+        "defects stream unreachable",
+    )));
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        poison.clone(),
+        77,
+        1,
+    ))));
+    let first = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        1_765_600_400,
+    )
+    .unwrap();
+    assert!(matches!(
+        first.dispositions.as_slice(),
+        [DeliveryDisposition::Retried { .. }]
+    ));
+    assert_eq!(
+        driver.ack_actions(),
+        vec![AckAction::Nak(Some(ORCHESTRATOR_RETRY_BACKOFF))],
+        "must not +TERM before dead-letter record is durably persisted"
+    );
+
+    // Once FORGE_DEFECTS recovers, redelivery persists the record and sends +TERM.
+    driver.set_publish_error(None);
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.portal",
+        poison,
+        77,
+        2,
+    ))));
+    let second = consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        1_765_600_405,
+    )
+    .unwrap();
+    assert!(matches!(
+        second.dispositions.as_slice(),
+        [DeliveryDisposition::DeadLettered(_)]
+    ));
+    assert_eq!(
+        driver.ack_actions(),
+        vec![
+            AckAction::Nak(Some(ORCHESTRATOR_RETRY_BACKOFF)),
+            AckAction::Term,
+        ]
+    );
+    assert_eq!(list_dead_letters(&session, 50).unwrap().len(), 1);
+}
+
+#[test]
+fn boot_consumer_policy_parses_bounds_upgrades_unbounded_and_degrades_gracefully() {
+    assert_eq!(parse_max_deliver(None), ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(parse_max_deliver(Some("")), ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(parse_max_deliver(Some("0")), ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(parse_max_deliver(Some("1")), ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(parse_max_deliver(Some("101")), ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(parse_max_deliver(Some("abc")), ORCHESTRATOR_MAX_DELIVER);
+    assert_eq!(parse_max_deliver(Some(" 3 ")), 3);
+    assert_eq!(parse_max_deliver(Some("10")), 10);
+
+    // Broker consumer starts unbounded (-1): boot upgrades it in place.
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    driver.seed_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        "forge.orchestrator.restart.>",
+        -1,
+        1,
+    );
+    let report = ensure_orchestrator_consumer_policy(&session, ORCHESTRATOR_MAX_DELIVER);
+    assert!(report.broker_enforced);
+    assert_eq!(report.effective_max_deliver, ORCHESTRATOR_MAX_DELIVER);
+    assert!(report.warning.is_none());
+    assert_eq!(
+        driver.consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER),
+        Some(ORCHESTRATOR_MAX_DELIVER)
+    );
+
+    // Broker has stricter bound (3) than local (5) -> adopts stricter bound 3.
+    driver.seed_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        "forge.orchestrator.restart.>",
+        3,
+        0,
+    );
+    let stricter = ensure_orchestrator_consumer_policy(&session, ORCHESTRATOR_MAX_DELIVER);
+    assert!(stricter.broker_enforced);
+    assert_eq!(stricter.effective_max_deliver, 3);
+    assert!(stricter.warning.is_none());
+
+    // Least-privilege principal cannot update unbounded consumer -> warns non-fatally and enforces locally.
+    driver.seed_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        "forge.orchestrator.restart.>",
+        -1,
+        0,
+    );
+    driver.set_update_consumer_error(Some(forge_clients::jetstream::JetStreamError::from_test(
+        "permission violation",
+    )));
+    let degraded = ensure_orchestrator_consumer_policy(&session, ORCHESTRATOR_MAX_DELIVER);
+    assert!(!degraded.broker_enforced);
+    assert_eq!(degraded.effective_max_deliver, ORCHESTRATOR_MAX_DELIVER);
+    assert!(degraded.warning.is_some());
+}
+
+#[test]
+fn jetstream_operator_dlq_list_validates_limit_and_resolves_broker_records() {
+    use crate::jetstream::{list_orchestrator_dlq, DlqListRequest};
+    use crate::port::{K3sRequest, K3sResponse};
+
+    struct FakeK3s;
+    impl IoClient for FakeK3s {
+        type Request = K3sRequest;
+        type Response = K3sResponse;
+        type Error = K8sError;
+
+        fn execute(&self, request: K3sRequest) -> Result<K3sResponse, K8sError> {
+            match request {
+                K3sRequest::KubectlGet { .. } => Ok(K3sResponse {
+                    exit_code: 0,
+                    stdout: serde_json::to_vec(&serde_json::json!({
+                        "metadata": {
+                            "name": "forge-jetstream",
+                            "namespace": "cicd",
+                            "annotations": { "meta.helm.sh/release-name": "forge-jetstream" }
+                        },
+                        "spec": {
+                            "selector": { "app.kubernetes.io/name": "forge-jetstream" },
+                            "type": "ClusterIP",
+                            "clusterIP": "10.43.103.113",
+                            "ports": [{ "port": 4222 }]
+                        }
+                    }))
+                    .unwrap(),
+                    stderr: String::new(),
+                }),
+                K3sRequest::ReadJetStreamAdmin => Ok(K3sResponse {
+                    exit_code: 0,
+                    stdout: serde_json::to_vec(&serde_json::json!({
+                        "username": "admin",
+                        "password": "a".repeat(32)
+                    }))
+                    .unwrap(),
+                    stderr: String::new(),
+                }),
+                other => Err(K8sError::Validation(format!("unexpected {other:?}"))),
+            }
+        }
+    }
+
+    struct FakeReader {
+        observed_limit: Arc<Mutex<Option<usize>>>,
+    }
+    impl IoClient for FakeReader {
+        type Request = DlqListRequest;
+        type Response = Vec<super::ListedDeadLetter>;
+        type Error = K8sError;
+
+        fn execute(&self, request: DlqListRequest) -> Result<Self::Response, K8sError> {
+            assert_eq!(request.endpoint, "nats://10.43.103.113:4222");
+            assert_eq!(request.credentials.username, "admin");
+            *self.observed_limit.lock().unwrap() = Some(request.limit);
+            Ok(vec![super::ListedDeadLetter {
+                defect_sequence: 7,
+                record: super::OrchestratorDeadLetter {
+                    schema_version: 1,
+                    kind: ORCHESTRATOR_DLQ_KIND.into(),
+                    failed_tier: "release".into(),
+                    stream: ORCHESTRATOR_STREAM.into(),
+                    consumer: ORCHESTRATOR_CONSUMER.into(),
+                    subject: "forge.orchestrator.restart.portal".into(),
+                    stream_sequence: 41,
+                    delivery_count: 1,
+                    max_deliver: ORCHESTRATOR_MAX_DELIVER,
+                    payload_sha256: "ab".repeat(32),
+                    payload_bytes: 128,
+                    failure_class: DeadLetterReasonKind::DeterministicValidation,
+                    failure_reason: "k8s validation error: restart payload must have 10 fields"
+                        .into(),
+                    recorded_at_unix_secs: 1_765_600_000,
+                },
+            }])
+        }
+    }
+
+    let observed_limit = Arc::new(Mutex::new(None));
+    let reader = FakeReader {
+        observed_limit: Arc::clone(&observed_limit),
+    };
+    assert!(list_orchestrator_dlq(&FakeK3s, &reader, 0).is_err());
+    assert!(list_orchestrator_dlq(&FakeK3s, &reader, 257).is_err());
+    let listed = list_orchestrator_dlq(&FakeK3s, &reader, 25).unwrap();
+    assert_eq!(*observed_limit.lock().unwrap(), Some(25));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].defect_sequence, 7);
+    assert_eq!(listed[0].record.stream_sequence, 41);
 }

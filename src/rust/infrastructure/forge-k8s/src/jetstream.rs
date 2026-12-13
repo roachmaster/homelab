@@ -3,10 +3,11 @@
 use crate::error::K8sError;
 use crate::mcp_release::small_file;
 use crate::port::{K3sRequest, K3sResponse, KubectlOutput};
+use crate::runtime_release::orchestrator::{list_dead_letters, ListedDeadLetter};
 use crate::validation::validate_dns_label;
 use forge_clients::fs::FsOps;
 use forge_clients::jetstream::{
-    ConfigureReport, ConfigureRequest, Credentials, JetStreamError, Topology,
+    ConfigureReport, ConfigureRequest, Credentials, JetStreamError, JetStreamSession, Topology,
 };
 use forge_core::io_client::IoClient;
 use serde::{Deserialize, Serialize};
@@ -114,21 +115,29 @@ pub struct Report {
     pub workspace_consumers: usize,
 }
 
-pub fn configure(
-    fs: &dyn FsOps,
-    k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
-    broker: &impl IoClient<
-        Request = ConfigureRequest,
-        Response = ConfigureReport,
-        Error = JetStreamError,
-    >,
-    path: &Path,
-) -> Result<Report, K8sError> {
-    let declaration = small_file(fs, path, 16 * 1024)?;
-    let declaration: Declaration = serde_yaml_ng::from_slice(&declaration)
-        .map_err(|_| K8sError::Validation("invalid JetStream declaration".into()))?;
-    let topology = declaration.topology()?;
+pub struct DlqListRequest {
+    pub endpoint: String,
+    pub credentials: Credentials,
+    pub limit: usize,
+}
 
+pub struct SystemOrchestratorDlqReader;
+
+impl IoClient for SystemOrchestratorDlqReader {
+    type Request = DlqListRequest;
+    type Response = Vec<ListedDeadLetter>;
+    type Error = K8sError;
+
+    fn execute(&self, request: DlqListRequest) -> Result<Vec<ListedDeadLetter>, K8sError> {
+        let session = JetStreamSession::connect(&request.endpoint, request.credentials, "_INBOX")
+            .map_err(|error| K8sError::NotReady(error.to_string()))?;
+        list_dead_letters(&session, request.limit)
+    }
+}
+
+fn resolve_admin_broker(
+    k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+) -> Result<(String, Credentials), K8sError> {
     let service = k3s.execute(K3sRequest::KubectlGet {
         resource: format!("service/{SERVICE}"),
         namespace: Some(NAMESPACE.into()),
@@ -156,13 +165,52 @@ pub fn configure(
             "incomplete JetStream administrator Secret".into(),
         ));
     }
+    Ok((
+        endpoint,
+        Credentials {
+            username: admin.username,
+            password: admin.password,
+        },
+    ))
+}
+
+pub fn list_orchestrator_dlq(
+    k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    reader: &impl IoClient<Request = DlqListRequest, Response = Vec<ListedDeadLetter>, Error = K8sError>,
+    limit: usize,
+) -> Result<Vec<ListedDeadLetter>, K8sError> {
+    if limit == 0 || limit > 256 {
+        return Err(K8sError::Validation(
+            "dead-letter listing limit must be between 1 and 256".into(),
+        ));
+    }
+    let (endpoint, credentials) = resolve_admin_broker(k3s)?;
+    reader.execute(DlqListRequest {
+        endpoint,
+        credentials,
+        limit,
+    })
+}
+
+pub fn configure(
+    fs: &dyn FsOps,
+    k3s: &impl IoClient<Request = K3sRequest, Response = K3sResponse, Error = K8sError>,
+    broker: &impl IoClient<
+        Request = ConfigureRequest,
+        Response = ConfigureReport,
+        Error = JetStreamError,
+    >,
+    path: &Path,
+) -> Result<Report, K8sError> {
+    let declaration = small_file(fs, path, 16 * 1024)?;
+    let declaration: Declaration = serde_yaml_ng::from_slice(&declaration)
+        .map_err(|_| K8sError::Validation("invalid JetStream declaration".into()))?;
+    let topology = declaration.topology()?;
+    let (endpoint, credentials) = resolve_admin_broker(k3s)?;
     let report = broker
         .execute(ConfigureRequest {
             endpoint,
-            credentials: Credentials {
-                username: admin.username,
-                password: admin.password,
-            },
+            credentials,
             topology,
         })
         .map_err(|error| K8sError::NotReady(error.to_string()))?;

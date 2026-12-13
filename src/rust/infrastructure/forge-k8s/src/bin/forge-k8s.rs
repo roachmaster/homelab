@@ -87,6 +87,7 @@ fn usage() -> &'static str {
   forge-k8s postgres-sql --file <script.yaml|script.sql> [--config <config.yaml>]
   forge-k8s resources [--config <config.yaml>]
   forge-k8s jetstream-configure --file <values.yaml> [--config <config.yaml>]
+  forge-k8s orchestrator-dlq-list [--limit <count>] [--config <config.yaml>]
   forge-k8s mcp-verifier-secret --namespace <ns> --name <secret> --file <tokens.json> [--config <config.yaml>]
   forge-k8s base-image plan --file <values.yaml>
   forge-k8s base-image build --file <values.yaml> --archive <absolute-path.tar>
@@ -754,6 +755,30 @@ fn run() -> Result<ExitCode, String> {
                 println!(
                     "JetStream configured with {} task, {} release and {} workspace consumers.",
                     report.task_consumers, report.release_consumers, report.workspace_consumers
+                );
+            }
+        }
+        "orchestrator-dlq-list" => {
+            let limit = match flag_value(&args, "--limit") {
+                Some(raw) => raw
+                    .parse::<usize>()
+                    .map_err(|_| "--limit must be a positive integer")?,
+                None => forge_k8s::runtime_release::orchestrator::ORCHESTRATOR_DLQ_DEFAULT_LIMIT,
+            };
+            let mut caller = K8sCallerContext::read_only();
+            caller.target_namespace = Some(forge_k8s::jetstream::NAMESPACE.into());
+            let ctx = K8sBridgeContext { caller, state };
+            let route = forge_k8s::bridge::ROUTE_ORCHESTRATOR_DLQ_LIST;
+            let reply = bridge
+                .dispatch(
+                    Envelope::new(header(route, cmd)?, K8sPayload::OrchestratorDlqList(limit)),
+                    &ctx,
+                )
+                .map_err(|err| err.to_string())?;
+            if let K8sResponse::OrchestratorDeadLetters(records) = reply.payload {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&records).map_err(|err| err.to_string())?
                 );
             }
         }

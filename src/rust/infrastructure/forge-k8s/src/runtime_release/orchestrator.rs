@@ -8,9 +8,14 @@
 
 use crate::error::K8sError;
 use forge_clients::fs::{FsError, FsOps, FsRequest, FsResponse};
+use forge_clients::jetstream::{
+    AcknowledgeClient, JetStreamSession, PublishRequest, PullClient, PullRequest,
+    ORCHESTRATOR_STREAM,
+};
 use forge_core::io_client::IoClient;
-use serde::Serialize;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,9 +23,24 @@ use std::time::Duration;
 pub const RELEASE_RESTART_BOUND: Duration = Duration::from_secs(120);
 /// Startup environment variable overriding [`RELEASE_RESTART_BOUND`] in the binary.
 pub const ORCHESTRATOR_READY_TIMEOUT_ENV: &str = "FORGE_ORCHESTRATOR_READY_TIMEOUT_SECS";
-pub const ORCHESTRATOR_CONSUMER: &str = "forge-release-orchestrator";
+/// Startup environment variable overriding [`ORCHESTRATOR_MAX_DELIVER`] in the binary.
+pub const ORCHESTRATOR_MAX_DELIVER_ENV: &str = "FORGE_ORCHESTRATOR_MAX_DELIVER";
+/// Default finite redelivery ceiling for `FORGE_ORCHESTRATOR / forge-release-orchestrator`.
+pub use forge_clients::jetstream::ORCHESTRATOR_MAX_DELIVER;
+/// Backoff delay applied on negative acknowledgment of transient delivery failures.
+pub const ORCHESTRATOR_RETRY_BACKOFF: Duration = Duration::from_secs(5);
+/// Required subject prefix for `FORGE_ORCHESTRATOR` restart deliveries.
+pub const ORCHESTRATOR_SUBJECT_PREFIX: &str = "forge.orchestrator.restart.";
+pub const ORCHESTRATOR_CONSUMER: &str = forge_clients::jetstream::ORCHESTRATOR_CONSUMER;
 pub const DEFECT_STREAM: &str = "FORGE_DEFECTS";
 pub const DEFECT_TIER: &str = "release";
+/// Durable dead-letter subject on `FORGE_DEFECTS` (matches `forge.defects.release.*`).
+pub const ORCHESTRATOR_DLQ_SUBJECT: &str = "forge.defects.release.dlq";
+/// Schema kind tag for orchestrator dead-letter records stored in `FORGE_DEFECTS`.
+pub const ORCHESTRATOR_DLQ_KIND: &str = "release.orchestrator.dead_letter@1";
+/// Default operator listing limit for orchestrator dead-letter records.
+pub const ORCHESTRATOR_DLQ_DEFAULT_LIMIT: usize = 50;
+const MAX_DEAD_LETTER_REASON_CHARS: usize = 1024;
 
 /// Parse an injected `FORGE_ORCHESTRATOR_READY_TIMEOUT_SECS` value into a
 /// rollout readiness watch bound, defaulting to [`RELEASE_RESTART_BOUND`]
@@ -30,6 +50,248 @@ pub fn parse_readiness_bound(raw: Option<&str>) -> Duration {
         .filter(|&secs| secs > 0)
         .map(Duration::from_secs)
         .unwrap_or(RELEASE_RESTART_BOUND)
+}
+
+/// Parse an injected `FORGE_ORCHESTRATOR_MAX_DELIVER` value into a bounded
+/// consumer delivery ceiling (`2..=100`), defaulting to
+/// [`ORCHESTRATOR_MAX_DELIVER`] when unset, empty, out of bounds, or unparsable.
+pub fn parse_max_deliver(raw: Option<&str>) -> i64 {
+    raw.and_then(|value| value.trim().parse::<i64>().ok())
+        .filter(|&limit| (2..=100).contains(&limit))
+        .unwrap_or(ORCHESTRATOR_MAX_DELIVER)
+}
+
+/// Classification of an orchestrator delivery failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryFailureClass {
+    /// Deterministic schema, subject, or contract validation failure that can
+    /// never succeed on retry. Dead-lettered and terminated immediately.
+    Validation,
+    /// Transient infrastructure or runtime failure (such as Kubernetes API
+    /// unavailability) that retries with backoff until `max_deliver` is reached.
+    Transient,
+}
+
+/// Explicitly distinguish deterministic validation/parse errors from transient
+/// infrastructure failures.
+pub fn classify_delivery_error(error: &K8sError) -> DeliveryFailureClass {
+    match error {
+        K8sError::Validation(_)
+        | K8sError::Parse(_)
+        | K8sError::Admission(_)
+        | K8sError::ContractViolation(_) => DeliveryFailureClass::Validation,
+        K8sError::HttpProbe(_)
+        | K8sError::Io(_)
+        | K8sError::NotReady(_)
+        | K8sError::Process(_)
+        | K8sError::CommandFailed { .. }
+        | K8sError::CleanupFailed(_)
+        | K8sError::Config(_)
+        | K8sError::Registration(_)
+        | K8sError::SchemaVerifyIncomplete { .. } => DeliveryFailureClass::Transient,
+    }
+}
+
+/// Reason category captured on an [`OrchestratorDeadLetter`] record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadLetterReasonKind {
+    DeterministicValidation,
+    MaxDeliverExhausted,
+}
+
+/// Durable, inspectable dead-letter record published to `FORGE_DEFECTS` on
+/// [`ORCHESTRATOR_DLQ_SUBJECT`] before terminating a poison or exhausted
+/// `FORGE_ORCHESTRATOR` delivery.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrchestratorDeadLetter {
+    pub schema_version: u16,
+    pub kind: String,
+    pub failed_tier: String,
+    pub stream: String,
+    pub consumer: String,
+    pub subject: String,
+    pub stream_sequence: u64,
+    pub delivery_count: i64,
+    pub max_deliver: i64,
+    pub payload_sha256: String,
+    pub payload_bytes: usize,
+    pub failure_class: DeadLetterReasonKind,
+    pub failure_reason: String,
+    pub recorded_at_unix_secs: u64,
+}
+
+/// One dead-letter record returned by [`list_dead_letters`], paired with its
+/// durable sequence number on `FORGE_DEFECTS`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedDeadLetter {
+    pub defect_sequence: u64,
+    pub record: OrchestratorDeadLetter,
+}
+
+/// Compute lowercase hex SHA-256 digest of a raw delivery payload.
+pub fn payload_sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Decode and validate an [`OrchestratorDeadLetter`] payload stored in `FORGE_DEFECTS`.
+pub fn parse_dead_letter_record(bytes: &[u8]) -> Result<OrchestratorDeadLetter, K8sError> {
+    if bytes.len() > 16 * 1024 {
+        return Err(K8sError::Validation(
+            "dead-letter record exceeds 16 KiB".into(),
+        ));
+    }
+    let record: OrchestratorDeadLetter =
+        serde_json::from_slice(bytes).map_err(|err| K8sError::Parse(err.to_string()))?;
+    if record.schema_version != 1
+        || record.kind != ORCHESTRATOR_DLQ_KIND
+        || record.failed_tier != DEFECT_TIER
+        || record.subject.is_empty()
+        || record.failure_reason.is_empty()
+        || !is_hex(&record.payload_sha256, 64)
+    {
+        return Err(K8sError::Validation(
+            "invalid orchestrator dead-letter record".into(),
+        ));
+    }
+    Ok(record)
+}
+
+/// Production `FORGE_DEFECTS` sink publishing [`DefectRecord`] over a
+/// [`JetStreamSession`] with content-addressed deduplication IDs.
+pub struct JetStreamDefectSink<'a> {
+    session: &'a JetStreamSession,
+}
+
+impl<'a> JetStreamDefectSink<'a> {
+    pub fn new(session: &'a JetStreamSession) -> Self {
+        Self { session }
+    }
+}
+
+impl IoClient for JetStreamDefectSink<'_> {
+    type Request = DefectRecord;
+    type Response = ();
+    type Error = K8sError;
+
+    fn execute(&self, request: DefectRecord) -> Result<(), K8sError> {
+        let message_id = payload_sha256_hex(&request.payload);
+        self.session
+            .execute(PublishRequest {
+                stream: request.stream,
+                subject: request.subject,
+                message_id,
+                payload: request.payload,
+            })
+            .map(|_| ())
+            .map_err(|err| K8sError::NotReady(err.to_string()))
+    }
+}
+
+/// Result of verifying/ensuring the `FORGE_ORCHESTRATOR` consumer's
+/// `max_deliver` policy at orchestrator boot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsumerPolicyReport {
+    pub effective_max_deliver: i64,
+    pub broker_enforced: bool,
+    pub warning: Option<String>,
+}
+
+/// Verify or upgrade the `FORGE_ORCHESTRATOR` consumer's `max_deliver` bound at
+/// boot. If the least-privilege `orchestrator` principal observes an unbounded
+/// consumer (`-1`) before `forge-k8s jetstream-configure` has upgraded it, this
+/// returns a non-fatal warning and still enforces `configured_max_deliver`
+/// locally on every delivery.
+pub fn ensure_orchestrator_consumer_policy(
+    session: &JetStreamSession,
+    configured_max_deliver: i64,
+) -> ConsumerPolicyReport {
+    let bounded = configured_max_deliver.clamp(2, 100);
+    match session.ensure_consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER, bounded) {
+        Ok(effective) => ConsumerPolicyReport {
+            effective_max_deliver: effective,
+            broker_enforced: true,
+            warning: None,
+        },
+        Err(err) => ConsumerPolicyReport {
+            effective_max_deliver: bounded,
+            broker_enforced: false,
+            warning: Some(format!(
+                "could not confirm broker max_deliver on {ORCHESTRATOR_STREAM}/{ORCHESTRATOR_CONSUMER} ({err}); enforcing local max_deliver={bounded}"
+            )),
+        },
+    }
+}
+
+/// Runtime policy for one [`consume_orchestrator_batch`] cycle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConsumerBatchConfig {
+    pub max_deliver: i64,
+    pub retry_backoff: Duration,
+    pub initial_wait: Duration,
+    pub drain_wait: Duration,
+}
+
+impl Default for ConsumerBatchConfig {
+    fn default() -> Self {
+        Self {
+            max_deliver: ORCHESTRATOR_MAX_DELIVER,
+            retry_backoff: ORCHESTRATOR_RETRY_BACKOFF,
+            initial_wait: Duration::from_secs(1),
+            drain_wait: Duration::from_millis(50),
+        }
+    }
+}
+
+/// Observable per-delivery settlement recorded by [`consume_orchestrator_batch`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeliveryDisposition {
+    Acked {
+        subject: String,
+        stream_sequence: u64,
+        service_role: String,
+    },
+    PendingCoupled {
+        subject: String,
+        stream_sequence: u64,
+        service_role: String,
+    },
+    Retried {
+        subject: String,
+        stream_sequence: u64,
+        delivery_count: i64,
+        failure_reason: String,
+    },
+    DeadLettered(OrchestratorDeadLetter),
+}
+
+/// Summary of one [`consume_orchestrator_batch`] pull-and-settle cycle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BatchReport {
+    pub pulled: usize,
+    pub outcomes: Vec<OrchestratorOutcome>,
+    pub dispositions: Vec<DeliveryDisposition>,
+}
+
+/// List durable orchestrator dead-letter records stored in `FORGE_DEFECTS`
+/// under [`ORCHESTRATOR_DLQ_SUBJECT`].
+pub fn list_dead_letters(
+    session: &JetStreamSession,
+    limit: usize,
+) -> Result<Vec<ListedDeadLetter>, K8sError> {
+    let stored = session
+        .list_subject_messages(DEFECT_STREAM, ORCHESTRATOR_DLQ_SUBJECT, limit)
+        .map_err(|err| K8sError::NotReady(err.to_string()))?;
+    let mut records = Vec::with_capacity(stored.len());
+    for msg in stored {
+        let record = parse_dead_letter_record(&msg.payload)?;
+        records.push(ListedDeadLetter {
+            defect_sequence: msg.sequence,
+            record,
+        });
+    }
+    Ok(records)
 }
 
 /// `pg-proxy`, then `event-relay`, then core workers, then `mcp` / `portal`.
@@ -199,6 +461,41 @@ where
             outcomes.extend(self.run_batch(&batch)?);
         }
         Ok(outcomes)
+    }
+
+    /// Persist one durable dead-letter record on `FORGE_DEFECTS` under
+    /// [`ORCHESTRATOR_DLQ_SUBJECT`].
+    pub fn record_dead_letter(&self, record: &OrchestratorDeadLetter) -> Result<(), K8sError> {
+        let payload = serde_json::to_vec(record).map_err(|err| K8sError::Parse(err.to_string()))?;
+        self.defects.execute(DefectRecord {
+            stream: DEFECT_STREAM.into(),
+            subject: ORCHESTRATOR_DLQ_SUBJECT.into(),
+            payload,
+        })
+    }
+
+    fn pending_roles(&self) -> BTreeSet<String> {
+        self.pending.keys().cloned().collect()
+    }
+
+    fn discard_pending(&mut self, role: &str) {
+        self.pending.remove(role);
+    }
+
+    fn drive_next_batch(&mut self) -> Option<BatchStepResult> {
+        let batch = self.select_batch()?;
+        match self.run_batch(&batch) {
+            Ok(outcomes) => Some(BatchStepResult::Settled(outcomes)),
+            Err(error) => {
+                for role in &batch {
+                    self.pending.remove(role);
+                }
+                Some(BatchStepResult::Failed {
+                    roles: batch,
+                    error,
+                })
+            }
+        }
     }
 
     fn insert(&mut self, request: RestartRequest) {
@@ -423,6 +720,351 @@ where
 struct Readiness {
     ready: bool,
     startup_log: String,
+}
+
+enum BatchStepResult {
+    Settled(Vec<OrchestratorOutcome>),
+    Failed { roles: Vec<String>, error: K8sError },
+}
+
+struct ValidDelivery {
+    delivery: forge_clients::jetstream::Delivery,
+    request: RestartRequest,
+    stream_sequence: u64,
+    delivery_count: i64,
+    settled: bool,
+}
+
+fn build_dead_letter(
+    subject: &str,
+    stream_sequence: u64,
+    delivery_count: i64,
+    max_deliver: i64,
+    payload: &[u8],
+    failure_class: DeadLetterReasonKind,
+    failure_reason: &str,
+    recorded_at_unix_secs: u64,
+) -> OrchestratorDeadLetter {
+    let reason: String = failure_reason
+        .chars()
+        .take(MAX_DEAD_LETTER_REASON_CHARS)
+        .collect();
+    OrchestratorDeadLetter {
+        schema_version: 1,
+        kind: ORCHESTRATOR_DLQ_KIND.into(),
+        failed_tier: DEFECT_TIER.into(),
+        stream: ORCHESTRATOR_STREAM.into(),
+        consumer: ORCHESTRATOR_CONSUMER.into(),
+        subject: subject.to_string(),
+        stream_sequence,
+        delivery_count,
+        max_deliver,
+        payload_sha256: payload_sha256_hex(payload),
+        payload_bytes: payload.len(),
+        failure_class,
+        failure_reason: reason,
+        recorded_at_unix_secs,
+    }
+}
+
+fn settle_dead_letter<D, P, N>(
+    session: &JetStreamSession,
+    orchestrator: &ReleaseOrchestrator<D, P, N>,
+    delivery: &forge_clients::jetstream::Delivery,
+    record: OrchestratorDeadLetter,
+    retry_backoff: Duration,
+) -> DeliveryDisposition
+where
+    D: IoClient<Request = DeployRequest, Response = DeployResponse, Error = K8sError>,
+    P: IoClient<Request = PointerRequest, Response = PointerResponse, Error = K8sError>,
+    N: IoClient<Request = DefectRecord, Response = (), Error = K8sError>,
+{
+    let ack = AcknowledgeClient { session, delivery };
+    // Durability before termination: only send +TERM after the dead-letter
+    // record has been durably published to FORGE_DEFECTS.
+    match orchestrator.record_dead_letter(&record) {
+        Ok(()) => {
+            if let Err(err) = ack.terminate() {
+                return DeliveryDisposition::Retried {
+                    subject: record.subject,
+                    stream_sequence: record.stream_sequence,
+                    delivery_count: record.delivery_count,
+                    failure_reason: format!("dead-letter recorded but ack-term failed: {err}"),
+                };
+            }
+            DeliveryDisposition::DeadLettered(record)
+        }
+        Err(err) => {
+            let _ = ack.retry_after(retry_backoff);
+            DeliveryDisposition::Retried {
+                subject: record.subject,
+                stream_sequence: record.stream_sequence,
+                delivery_count: record.delivery_count,
+                failure_reason: format!("failed to persist dead-letter record: {err}"),
+            }
+        }
+    }
+}
+
+fn validate_delivery_subject_and_payload(
+    subject: &str,
+    payload: &[u8],
+) -> Result<RestartRequest, K8sError> {
+    if !subject.starts_with(ORCHESTRATOR_SUBJECT_PREFIX) {
+        return Err(K8sError::Validation(format!(
+            "unexpected orchestrator subject {subject}"
+        )));
+    }
+    parse_restart_payload(payload)
+}
+
+/// Pull up to one wave (`RESTART_ORDER.len()`) of deliveries from
+/// `FORGE_ORCHESTRATOR`, dead-letter and terminate deterministic poison
+/// payloads immediately (without head-blocking subsequent valid payloads),
+/// retry transient failures with backoff up to `config.max_deliver`, and
+/// dead-letter + terminate deliveries that exhaust `config.max_deliver`.
+pub fn consume_orchestrator_batch<D, P, N>(
+    session: &JetStreamSession,
+    orchestrator: &mut ReleaseOrchestrator<D, P, N>,
+    config: &ConsumerBatchConfig,
+    now_unix_secs: u64,
+) -> Result<BatchReport, K8sError>
+where
+    D: IoClient<Request = DeployRequest, Response = DeployResponse, Error = K8sError>,
+    P: IoClient<Request = PointerRequest, Response = PointerResponse, Error = K8sError>,
+    N: IoClient<Request = DefectRecord, Response = (), Error = K8sError>,
+{
+    let max_deliver = config.max_deliver.clamp(2, 100);
+    let mut deliveries = Vec::new();
+    let mut wait = config.initial_wait;
+    while deliveries.len() < RESTART_ORDER.len() {
+        let pull = PullClient(session);
+        let delivery = pull
+            .execute(PullRequest {
+                stream: ORCHESTRATOR_STREAM,
+                consumer: ORCHESTRATOR_CONSUMER.into(),
+                wait,
+            })
+            .map_err(|err| K8sError::NotReady(err.to_string()))?;
+        let Some(delivery) = delivery else {
+            break;
+        };
+        deliveries.push(delivery);
+        wait = config.drain_wait;
+    }
+
+    let pulled = deliveries.len();
+    if pulled == 0 {
+        return Ok(BatchReport::default());
+    }
+
+    let mut report = BatchReport {
+        pulled,
+        outcomes: Vec::new(),
+        dispositions: Vec::with_capacity(pulled),
+    };
+    let mut valid_deliveries = Vec::with_capacity(pulled);
+
+    // Phase 1: Deterministic admission/validation per delivery. Any poison
+    // payload is immediately dead-lettered to FORGE_DEFECTS and terminated
+    // (+TERM) without aborting or head-blocking valid payloads in the wave.
+    for delivery in deliveries {
+        let subject = delivery.subject().to_string();
+        let stream_sequence = delivery.stream_sequence().unwrap_or(0);
+        let delivery_count = delivery.delivery_count().unwrap_or(1);
+        match validate_delivery_subject_and_payload(&subject, delivery.payload()) {
+            Ok(request) => {
+                valid_deliveries.push(ValidDelivery {
+                    delivery,
+                    request,
+                    stream_sequence,
+                    delivery_count,
+                    settled: false,
+                });
+            }
+            Err(err) => {
+                debug_assert_eq!(
+                    classify_delivery_error(&err),
+                    DeliveryFailureClass::Validation
+                );
+                let record = build_dead_letter(
+                    &subject,
+                    stream_sequence,
+                    delivery_count,
+                    max_deliver,
+                    delivery.payload(),
+                    DeadLetterReasonKind::DeterministicValidation,
+                    &err.to_string(),
+                    now_unix_secs,
+                );
+                let disposition = settle_dead_letter(
+                    session,
+                    orchestrator,
+                    &delivery,
+                    record,
+                    config.retry_backoff,
+                );
+                report.dispositions.push(disposition);
+            }
+        }
+    }
+
+    if valid_deliveries.is_empty() {
+        return Ok(report);
+    }
+
+    // Phase 2: Enqueue validated requests and execute ready batches in
+    // dependency order, isolating transient retries from permanent dead-letters.
+    let pre_existing_pending = orchestrator.pending_roles();
+    for entry in &valid_deliveries {
+        orchestrator.insert(entry.request.clone());
+    }
+
+    while let Some(step) = orchestrator.drive_next_batch() {
+        match step {
+            BatchStepResult::Settled(batch_outcomes) => {
+                for entry in &mut valid_deliveries {
+                    if entry.settled
+                        || !batch_outcomes
+                            .iter()
+                            .any(|outcome| outcome.service_role == entry.request.service_role)
+                    {
+                        continue;
+                    }
+                    AcknowledgeClient {
+                        session,
+                        delivery: &entry.delivery,
+                    }
+                    .execute(())
+                    .map_err(|err| K8sError::NotReady(err.to_string()))?;
+                    entry.settled = true;
+                    report.dispositions.push(DeliveryDisposition::Acked {
+                        subject: entry.delivery.subject().to_string(),
+                        stream_sequence: entry.stream_sequence,
+                        service_role: entry.request.service_role.clone(),
+                    });
+                }
+                report.outcomes.extend(batch_outcomes);
+            }
+            BatchStepResult::Failed { roles, error } => {
+                let class = classify_delivery_error(&error);
+                let reason = error.to_string();
+                let mut any_retried = false;
+                for entry in &mut valid_deliveries {
+                    if entry.settled
+                        || !roles.iter().any(|role| role == &entry.request.service_role)
+                    {
+                        continue;
+                    }
+                    let should_dead_letter = class == DeliveryFailureClass::Validation
+                        || entry.delivery_count >= max_deliver;
+                    if should_dead_letter {
+                        let kind = if class == DeliveryFailureClass::Validation {
+                            DeadLetterReasonKind::DeterministicValidation
+                        } else {
+                            DeadLetterReasonKind::MaxDeliverExhausted
+                        };
+                        let record = build_dead_letter(
+                            entry.delivery.subject(),
+                            entry.stream_sequence,
+                            entry.delivery_count,
+                            max_deliver,
+                            entry.delivery.payload(),
+                            kind,
+                            &reason,
+                            now_unix_secs,
+                        );
+                        let disposition = settle_dead_letter(
+                            session,
+                            orchestrator,
+                            &entry.delivery,
+                            record,
+                            config.retry_backoff,
+                        );
+                        if matches!(disposition, DeliveryDisposition::Retried { .. }) {
+                            any_retried = true;
+                        }
+                        entry.settled = true;
+                        report.dispositions.push(disposition);
+                    } else {
+                        let _ = AcknowledgeClient {
+                            session,
+                            delivery: &entry.delivery,
+                        }
+                        .retry_after(config.retry_backoff);
+                        entry.settled = true;
+                        any_retried = true;
+                        report.dispositions.push(DeliveryDisposition::Retried {
+                            subject: entry.delivery.subject().to_string(),
+                            stream_sequence: entry.stream_sequence,
+                            delivery_count: entry.delivery_count,
+                            failure_reason: reason.clone(),
+                        });
+                    }
+                }
+                if any_retried {
+                    // Preserve dependency order when a prerequisite is being
+                    // retried: defer remaining unsettled deliveries from this
+                    // wave instead of running downstream roles ahead of it.
+                    for entry in &mut valid_deliveries {
+                        if entry.settled {
+                            continue;
+                        }
+                        if !pre_existing_pending.contains(&entry.request.service_role) {
+                            orchestrator.discard_pending(&entry.request.service_role);
+                        }
+                        let _ = AcknowledgeClient {
+                            session,
+                            delivery: &entry.delivery,
+                        }
+                        .retry_after(config.retry_backoff);
+                        entry.settled = true;
+                        report.dispositions.push(DeliveryDisposition::Retried {
+                            subject: entry.delivery.subject().to_string(),
+                            stream_sequence: entry.stream_sequence,
+                            delivery_count: entry.delivery_count,
+                            failure_reason: format!(
+                                "deferred behind transient batch failure: {reason}"
+                            ),
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    // Settle any remaining valid deliveries (idempotent replays already
+    // activated, superseded versions, or ABI-coupled holds).
+    for entry in &mut valid_deliveries {
+        if entry.settled {
+            continue;
+        }
+        if orchestrator.is_pending(&entry.request.service_role) {
+            report
+                .dispositions
+                .push(DeliveryDisposition::PendingCoupled {
+                    subject: entry.delivery.subject().to_string(),
+                    stream_sequence: entry.stream_sequence,
+                    service_role: entry.request.service_role.clone(),
+                });
+        } else {
+            AcknowledgeClient {
+                session,
+                delivery: &entry.delivery,
+            }
+            .execute(())
+            .map_err(|err| K8sError::NotReady(err.to_string()))?;
+            entry.settled = true;
+            report.dispositions.push(DeliveryDisposition::Acked {
+                subject: entry.delivery.subject().to_string(),
+                stream_sequence: entry.stream_sequence,
+                service_role: entry.request.service_role.clone(),
+            });
+        }
+    }
+
+    Ok(report)
 }
 
 #[derive(Serialize)]
