@@ -5,7 +5,8 @@
 mod jetstream_loopback {
     use forge_clients::jetstream::{
         ConfigureRequest, Credentials, JetStreamSession, PublishRequest, PullClient, PullRequest,
-        SystemJetStream, Topology, ADVISORY_STREAM, RELEASE_STREAM, TASK_STREAM, WORKSPACE_STREAM,
+        SystemJetStream, Topology, ADVISORY_STREAM, ORCHESTRATOR_MAX_DELIVER, ORCHESTRATOR_STREAM,
+        RELEASE_STREAM, TASK_STREAM, WORKSPACE_STREAM,
     };
     use forge_core::io_client::IoClient;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -47,6 +48,12 @@ mod jetstream_loopback {
                 "old",
                 60_000_000_000i64,
             ),
+            ORCHESTRATOR_STREAM => (
+                r#"["forge.orchestrator.restart.>"]"#,
+                "limits",
+                "old",
+                60_000_000_000i64,
+            ),
             _ => (r#"["forge.>"]"#, "limits", "old", 0i64),
         };
         format!(
@@ -79,6 +86,8 @@ mod jetstream_loopback {
             ("forge.releases.ready", -1)
         } else if stream == WORKSPACE_STREAM {
             ("forge.workspaces.wake", -1)
+        } else if stream == ORCHESTRATOR_STREAM {
+            ("forge.orchestrator.restart.>", ORCHESTRATOR_MAX_DELIVER)
         } else {
             ("forge.tasks.dispatch.codex", 5)
         };

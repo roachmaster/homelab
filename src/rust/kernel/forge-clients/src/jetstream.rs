@@ -28,7 +28,10 @@ pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
 const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
 const RELEASE_SUBJECT: &str = "forge.releases.ready";
 const ORCHESTRATOR_SUBJECT: &str = "forge.orchestrator.restart.>";
-const ORCHESTRATOR_CONSUMER: &str = "forge-release-orchestrator";
+pub const ORCHESTRATOR_CONSUMER: &str = "forge-release-orchestrator";
+/// Default finite redelivery bound for `FORGE_ORCHESTRATOR / forge-release-orchestrator`.
+pub const ORCHESTRATOR_MAX_DELIVER: i64 = 5;
+const MAX_LIST_SUBJECT_MESSAGES: usize = 256;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Credentials {
@@ -77,6 +80,14 @@ pub struct PublishReceipt {
     pub sequence: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredMessage {
+    pub sequence: u64,
+    pub subject: String,
+    pub payload: Vec<u8>,
+    pub published_nanos: i128,
+}
+
 pub struct PullRequest {
     pub stream: &'static str,
     pub consumer: String,
@@ -86,6 +97,7 @@ pub struct PullRequest {
 #[derive(Clone, Debug)]
 pub(crate) struct DeliveryMetadata {
     pub delivered: i64,
+    pub stream_sequence: u64,
     pub stream: String,
     pub consumer: String,
     pub published_nanos: i128,
@@ -111,6 +123,13 @@ impl Delivery {
         self.info
             .as_ref()
             .map(|info| info.delivered)
+            .map_err(Clone::clone)
+    }
+
+    pub fn stream_sequence(&self) -> Result<u64, JetStreamError> {
+        self.info
+            .as_ref()
+            .map(|info| info.stream_sequence)
             .map_err(Clone::clone)
     }
 
@@ -169,6 +188,11 @@ impl AcknowledgeClient<'_> {
         }
         self.advise(AckKind::Nak(Some(delay)))
     }
+    /// Permanently terminate a poison or exhausted delivery (`+TERM`) so the
+    /// broker stops redelivering it.
+    pub fn terminate(&self) -> Result<(), JetStreamError> {
+        self.advise(AckKind::Term)
+    }
     fn advise(&self, kind: AckKind) -> Result<(), JetStreamError> {
         self.session.ensure_delivery_owner(self.delivery)?;
         self.delivery.ops.ack_with(kind)
@@ -188,6 +212,13 @@ impl IoClient for AcknowledgeClient<'_> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JetStreamError(String);
+
+impl JetStreamError {
+    #[cfg(any(test, feature = "test-doubles"))]
+    pub fn from_test(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
 
 impl fmt::Display for JetStreamError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -277,6 +308,47 @@ impl JetStreamSession {
             self.driver.check_stream(name)?;
         }
         Ok(())
+    }
+
+    /// Ensure an existing durable consumer has a finite `max_deliver` ceiling,
+    /// upgrading `-1` (unlimited) in place when permitted, and return the
+    /// effective delivery ceiling (`min(broker_max_deliver, max_deliver)`).
+    pub fn ensure_consumer_max_deliver(
+        &self,
+        stream: &str,
+        consumer: &str,
+        max_deliver: i64,
+    ) -> Result<i64, JetStreamError> {
+        if !(2..=100).contains(&max_deliver) {
+            return Err(failed("invalid consumer max_deliver bound"));
+        }
+        let info = self.driver.consumer_info(stream, consumer)?;
+        if info.config.max_deliver > 0 {
+            return Ok(info.config.max_deliver.min(max_deliver));
+        }
+        let mut config = info.config;
+        config.max_deliver = max_deliver;
+        let updated = self.driver.update_consumer(stream, config)?;
+        if updated.config.max_deliver != max_deliver {
+            return Err(failed("unconfirmed consumer delivery limit"));
+        }
+        Ok(max_deliver)
+    }
+
+    /// Read up to `limit` (clamped to 256) stored messages matching `subject`
+    /// from `stream` in sequence order without creating a consumer or mutating
+    /// stream state.
+    pub fn list_subject_messages(
+        &self,
+        stream: &str,
+        subject: &str,
+        limit: usize,
+    ) -> Result<Vec<StoredMessage>, JetStreamError> {
+        if stream.is_empty() || subject.is_empty() || limit == 0 {
+            return Err(failed("invalid stream message listing request"));
+        }
+        self.driver
+            .list_subject_messages(stream, subject, limit.min(MAX_LIST_SUBJECT_MESSAGES))
     }
 
     /// Apply and verify declarative stream/consumer topology against this session's driver.
@@ -390,7 +462,7 @@ impl JetStreamSession {
             ORCHESTRATOR_STREAM,
             ORCHESTRATOR_CONSUMER,
             ORCHESTRATOR_SUBJECT,
-            None,
+            Some(ORCHESTRATOR_MAX_DELIVER),
         )?;
         if !topology.workspace_consumers.is_empty() {
             let _ = ensure_stream(self.driver.as_ref(), workspaces)?;
