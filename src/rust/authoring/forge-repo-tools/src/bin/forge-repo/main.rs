@@ -3,6 +3,7 @@
 mod delivery_subcmds;
 mod reap_subcmd;
 mod rust_ast;
+mod stage1_guards_subcmd;
 mod subcmds;
 
 use forge_core::bootstrap::Registry;
@@ -10,6 +11,11 @@ use forge_core::provider::InstanceProvider;
 use forge_repo_tools::{register_repo_tools, RepoToolsConfig};
 use reap_subcmd::{run_reap_cargo_targets_subcmd, REAP_USAGE};
 use rust_ast::{parse_rust_ast_args, run_rust_ast_report};
+use stage1_guards_subcmd::{
+    run_check_credential_parity, run_check_reachability, run_validate_comprehension,
+    run_validate_requirement, CHECK_CREDENTIAL_PARITY_USAGE, CHECK_REACHABILITY_USAGE,
+    VALIDATE_COMPREHENSION_USAGE, VALIDATE_REQUIREMENT_USAGE,
+};
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -77,6 +83,10 @@ fn subcmd_usage(subcmd: &str) -> Option<&'static str> {
         "check-deps" => "usage: forge-repo check-deps [--root <PATH> | <PATH>]",
         "boot-check" => "usage: forge-repo boot-check [--root <PATH> | <PATH>]",
         "check-process-exec" => "usage: forge-repo check-process-exec [--root <PATH> | <PATH>]",
+        "check-reachability" => CHECK_REACHABILITY_USAGE,
+        "check-credential-parity" => CHECK_CREDENTIAL_PARITY_USAGE,
+        "validate-requirement" => VALIDATE_REQUIREMENT_USAGE,
+        "validate-comprehension" => VALIDATE_COMPREHENSION_USAGE,
         "audit-postgres-connections" => {
             "usage: forge-repo audit-postgres-connections [--root <PATH> | <PATH>] [--format json|text]"
         }
@@ -476,13 +486,17 @@ fn run() -> Result<i32, CliError> {
             );
             Ok(0)
         }
+        "check-reachability" => run_check_reachability(svc, rest),
+        "check-credential-parity" => run_check_credential_parity(svc, rest),
+        "validate-requirement" => run_validate_requirement(svc, rest),
+        "validate-comprehension" => run_validate_comprehension(svc, rest),
         "reap-cargo-targets" => run_reap_cargo_targets_subcmd(svc, rest),
         other => run_other_subcmd(svc, other, rest).map_err(CliError::Runtime),
     }
 }
 
 pub(crate) fn usage() -> String {
-    "usage: forge-repo <workspace-manifests|workspace-set|workspace-features|check-cargo-locks|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover|reap-cargo-targets> [args]".into()
+    "usage: forge-repo <workspace-manifests|workspace-set|workspace-features|check-cargo-locks|check-workspaces|rust-ast|check-imports|check-core-layers|check-deps|boot-check|check-process-exec|check-reachability|check-credential-parity|validate-requirement|validate-comprehension|audit-postgres-connections|check-test-summary|fmt|fmt-check|portal-style-check|ast-yaml|affected|affected-plan-check|dead-code|cargo|ui|game-cook|release-assets|ui-qa|pin-check|conflict-scan|pin-refresh|merge-orchestrate|pre-ci-gate|release-procedure|record-takeover|reap-cargo-targets> [args]".into()
 }
 
 fn main() -> ExitCode {

@@ -31,6 +31,22 @@ pub fn load_yaml_strict(text: &str) -> Result<Value, RepoToolError> {
     Ok(val)
 }
 
+/// Strictly parse a single JSON document into a `Value`, rejecting duplicate object keys,
+/// trailing tokens, empty documents, and invalid syntax.
+pub fn load_json_strict(text: &str) -> Result<Value, RepoToolError> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(RepoToolError::Parse("JSON document is empty".into()));
+    }
+    let mut de = serde_json::Deserializer::from_str(trimmed);
+    let val = StrictYamlSeed
+        .deserialize(&mut de)
+        .map_err(|e| RepoToolError::Parse(format!("invalid JSON document: {e}")))?;
+    de.end()
+        .map_err(|e| RepoToolError::Parse(format!("invalid JSON document: {e}")))?;
+    Ok(val)
+}
+
 /// Deterministically serialize a `Value` to YAML with trailing newline.
 pub fn dump_yaml(value: &Value) -> Result<String, RepoToolError> {
     let mut out =
