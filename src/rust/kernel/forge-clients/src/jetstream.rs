@@ -26,6 +26,31 @@ const MAX_DELIVERY_SUBJECT: &str = "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.F
 const TASK_ROOT: &str = "forge.tasks.dispatch";
 pub const WORKSPACE_STREAM: &str = "FORGE_WORKSPACES";
 const WORKSPACE_SUBJECT: &str = "forge.workspaces.wake";
+pub const WORKSPACE_PVC_READY_FILTER: &str = "forge.workspaces.pvc-ready.*";
+pub const WORKSPACE_PR_READY_FILTER: &str = "forge.workspaces.pr-ready.*";
+pub const GUARDIAN_PR_READY_CONSUMER: &str = "main-pr-ready";
+const GUARDIAN_PR_READY_FILTER: &str = "forge.guardian.main.pr-ready.*";
+const GUARDIAN_SUBJECTS: [&str; 3] = [
+    "forge.guardian.main.*",
+    "forge.guardian.rc.*",
+    "forge.guardian.release.*",
+];
+
+pub fn workspace_pvc_ready_subject(agent: &str) -> String {
+    format!("forge.workspaces.pvc-ready.{agent}")
+}
+
+pub fn workspace_pr_ready_subject(agent: &str) -> String {
+    format!("forge.workspaces.pr-ready.{agent}")
+}
+
+pub fn workspace_pvc_ready_consumer(agent: &str) -> String {
+    format!("pvc-ready-{agent}")
+}
+
+pub fn guardian_pr_ready_subject(agent: &str) -> String {
+    format!("forge.guardian.main.pr-ready.{agent}")
+}
 const RELEASE_SUBJECT: &str = "forge.releases.ready";
 const ORCHESTRATOR_SUBJECT: &str = "forge.orchestrator.restart.>";
 pub const ORCHESTRATOR_CONSUMER: &str = "forge-release-orchestrator";
@@ -407,45 +432,84 @@ impl JetStreamSession {
         let _ = ensure_stream(self.driver.as_ref(), task_config)?;
         let workspaces = stream::Config {
             name: WORKSPACE_STREAM.into(),
-            subjects: vec![WORKSPACE_SUBJECT.into()],
+            subjects: vec![
+                WORKSPACE_SUBJECT.into(),
+                WORKSPACE_PVC_READY_FILTER.into(),
+                WORKSPACE_PR_READY_FILTER.into(),
+            ],
             ..release_config.clone()
         };
-        if topology.guardian_streams {
-            for (name, subjects) in [
-                (
-                    GUARDIAN_STREAM,
-                    [
-                        "forge.guardian.main.*",
-                        "forge.guardian.rc.*",
-                        "forge.guardian.release.*",
-                    ]
-                    .as_slice(),
-                ),
-                (
-                    DEFECT_STREAM,
-                    [
-                        "forge.defects.main.*",
-                        "forge.defects.rc.*",
-                        "forge.defects.release.*",
-                    ]
-                    .as_slice(),
-                ),
-            ] {
-                ensure_stream(
+        if !topology.workspace_consumers.is_empty() {
+            let _ = ensure_stream(self.driver.as_ref(), workspaces)?;
+            for proxy in &topology.workspace_consumers {
+                ensure_consumer(
                     self.driver.as_ref(),
-                    stream::Config {
-                        name: name.into(),
-                        subjects: subjects.iter().map(|subject| (*subject).into()).collect(),
-                        ..release_config.clone()
-                    },
+                    WORKSPACE_STREAM,
+                    proxy,
+                    WORKSPACE_SUBJECT,
+                    None,
+                )?;
+                ensure_consumer(
+                    self.driver.as_ref(),
+                    WORKSPACE_STREAM,
+                    &workspace_pvc_ready_consumer(proxy),
+                    &workspace_pvc_ready_subject(proxy),
+                    None,
                 )?;
             }
+        }
+        if topology.guardian_streams {
+            let sources = if topology.workspace_consumers.is_empty() {
+                None
+            } else {
+                let subject_transforms = topology
+                    .workspace_consumers
+                    .iter()
+                    .map(|agent| stream::SubjectTransform {
+                        source: workspace_pr_ready_subject(agent),
+                        destination: guardian_pr_ready_subject(agent),
+                    })
+                    .collect();
+                Some(vec![stream::Source {
+                    name: WORKSPACE_STREAM.into(),
+                    subject_transforms,
+                    ..Default::default()
+                }])
+            };
+            ensure_stream(
+                self.driver.as_ref(),
+                stream::Config {
+                    name: GUARDIAN_STREAM.into(),
+                    subjects: GUARDIAN_SUBJECTS.map(str::to_owned).to_vec(),
+                    sources,
+                    ..release_config.clone()
+                },
+            )?;
+            ensure_stream(
+                self.driver.as_ref(),
+                stream::Config {
+                    name: DEFECT_STREAM.into(),
+                    subjects: ["forge.defects.main.*", "forge.defects.rc.*", "forge.defects.release.*"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                    ..release_config.clone()
+                },
+            )?;
             for (tier, filter) in [
                 ("main", "forge.guardian.main.*"),
                 ("rc", "forge.guardian.rc.evaluate"),
                 ("release", "forge.guardian.release.evaluate"),
             ] {
                 ensure_consumer(self.driver.as_ref(), GUARDIAN_STREAM, tier, filter, None)?;
+            }
+            if !topology.workspace_consumers.is_empty() {
+                ensure_consumer(
+                    self.driver.as_ref(),
+                    GUARDIAN_STREAM,
+                    GUARDIAN_PR_READY_CONSUMER,
+                    GUARDIAN_PR_READY_FILTER,
+                    None,
+                )?;
             }
         }
         let _ = ensure_stream(self.driver.as_ref(), release_config.clone())?;
@@ -464,18 +528,6 @@ impl JetStreamSession {
             ORCHESTRATOR_SUBJECT,
             Some(ORCHESTRATOR_MAX_DELIVER),
         )?;
-        if !topology.workspace_consumers.is_empty() {
-            let _ = ensure_stream(self.driver.as_ref(), workspaces)?;
-            for proxy in &topology.workspace_consumers {
-                ensure_consumer(
-                    self.driver.as_ref(),
-                    WORKSPACE_STREAM,
-                    proxy,
-                    WORKSPACE_SUBJECT,
-                    None,
-                )?;
-            }
-        }
         for pool in &topology.task_pools {
             ensure_consumer(
                 self.driver.as_ref(),
@@ -546,7 +598,16 @@ fn ensure_stream(
 ) -> Result<StreamState, JetStreamError> {
     let stream = driver.get_or_create_stream(desired.clone())?;
     let actual = &stream.config;
-    if actual.subjects != desired.subjects
+    let add_workspace_subjects = desired.name == WORKSPACE_STREAM
+        && actual.subjects.as_slice() == [WORKSPACE_SUBJECT];
+    let add_guardian_source = desired.name == GUARDIAN_STREAM
+        && actual.subjects.as_slice() == GUARDIAN_SUBJECTS
+        && actual.sources.as_ref().is_none_or(Vec::is_empty)
+        && desired.sources.is_some();
+    let sources_match = actual.sources.as_deref().unwrap_or_default()
+        == desired.sources.as_deref().unwrap_or_default();
+    if (!add_workspace_subjects && actual.subjects != desired.subjects)
+        || (!add_guardian_source && !sources_match)
         || actual.retention != desired.retention
         || actual.discard != desired.discard
         || actual.storage != desired.storage
@@ -580,6 +641,23 @@ fn ensure_stream(
             || refreshed.config.max_age != desired.max_age
         {
             return Err(failed("task retention update did not preserve the stream"));
+        }
+        return Ok(refreshed);
+    }
+    if add_workspace_subjects || add_guardian_source {
+        // Expand the existing streams in place so the retained messages and
+        // durable consumer positions survive the topology cutover.
+        let mut config = actual.clone();
+        config.subjects.clone_from(&desired.subjects);
+        config.sources.clone_from(&desired.sources);
+        let updated = driver.update_stream(config)?;
+        let refreshed = driver.get_stream_info(&desired.name)?;
+        if updated.created_nanos != stream.created_nanos
+            || refreshed.created_nanos != stream.created_nanos
+            || refreshed.config.subjects != desired.subjects
+            || refreshed.config.sources != desired.sources
+        {
+            return Err(failed("workspace publish topology update did not preserve the stream"));
         }
         return Ok(refreshed);
     }

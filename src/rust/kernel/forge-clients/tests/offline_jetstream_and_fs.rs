@@ -43,7 +43,7 @@ mod jetstream_loopback {
                 0i64,
             ),
             WORKSPACE_STREAM => (
-                r#"["forge.workspaces.wake"]"#,
+                r#"["forge.workspaces.wake","forge.workspaces.pvc-ready.*","forge.workspaces.pr-ready.*"]"#,
                 "limits",
                 "old",
                 60_000_000_000i64,
@@ -77,6 +77,9 @@ mod jetstream_loopback {
     }
 
     fn consumer_cfg_json(stream: &str, name: &str) -> String {
+        let pvc_filter = name
+            .strip_prefix("pvc-ready-")
+            .map(|agent| format!("forge.workspaces.pvc-ready.{agent}"));
         let (filter, max_del) = if stream == ADVISORY_STREAM {
             (
                 "$JS.EVENT.ADVISORY.CONSUMER.MAX_DELIVERIES.FORGE_TASKS.*",
@@ -85,7 +88,7 @@ mod jetstream_loopback {
         } else if stream == RELEASE_STREAM {
             ("forge.releases.ready", -1)
         } else if stream == WORKSPACE_STREAM {
-            ("forge.workspaces.wake", -1)
+            (pvc_filter.as_deref().unwrap_or("forge.workspaces.wake"), -1)
         } else if stream == ORCHESTRATOR_STREAM {
             ("forge.orchestrator.restart.>", ORCHESTRATOR_MAX_DELIVER)
         } else {

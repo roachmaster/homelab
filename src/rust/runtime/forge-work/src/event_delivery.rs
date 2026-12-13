@@ -48,6 +48,8 @@ pub enum DeliveryKind {
     TaskDispatch { task_id: Uuid, profile: String },
     ReleaseReady { version: String, roles: Vec<String> },
     WorkspaceWake { project: String },
+    WorkspacePvcReady(WorkspacePvcReady),
+    WorkspacePrReady(WorkspacePrReady),
     ReleaseBundlePublished(ReleaseBundleIdentity),
     ServiceRestartRequest(ServiceRestartRequestEvent),
     BranchPublished(BranchPublishedEvent),
@@ -55,6 +57,90 @@ pub enum DeliveryKind {
     GuardianMainExcise(crate::branch_guardian::ExciseNotice),
     BranchDefectNotice(BranchDefectNotice),
     ReleaseBuildRequested(ReleaseBuildRequested),
+}
+
+/// A committed head reported by the proxy for one admitted workspace lease.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspacePvcReady {
+    pub owner: String,
+    pub project: String,
+    pub agent: String,
+    pub namespace: String,
+    pub claim: String,
+    #[serde(with = "uuid_wire")]
+    pub lease: Uuid,
+    pub branch: String,
+    pub head_sha: String,
+}
+
+impl WorkspacePvcReady {
+    pub fn validate(&self) -> Result<(), DeliveryError> {
+        if !identifier(&self.owner, 128)
+            || !identifier(&self.project, 64)
+            || !matches!(self.agent.as_str(), "codex" | "agy" | "grok" | "muse")
+            || !dns_label(&self.namespace)
+            || self.claim != format!("forge-{}-proxy-smoke-workspace", self.agent)
+            || self.lease.is_nil()
+            || self.branch != format!("feature/{}", self.agent)
+            || !valid_git_oid(&self.head_sha)
+        {
+            return Err(DeliveryError::InvalidEvent("invalid PVC-ready identity"));
+        }
+        Ok(())
+    }
+}
+
+/// A locator interpreted by the guardian's trusted evidence resolver.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StageOneArtifactRef {
+    pub locator: String,
+    pub sha256: String,
+}
+
+impl StageOneArtifactRef {
+    fn is_valid(&self) -> bool {
+        !self.locator.is_empty()
+            && self.locator.len() <= 512
+            && self.locator.bytes().all(|b| b.is_ascii_graphic())
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+}
+
+/// The PR is scoped to its workspace head and exactly two prescribed artifacts.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspacePrReady {
+    pub workspace: WorkspacePvcReady,
+    #[serde(with = "uuid_wire")]
+    pub work_item_id: Uuid,
+    pub pr_number: u64,
+    pub candidate_tree_sha: String,
+    pub unit_test_run: StageOneArtifactRef,
+    pub component_test_report: StageOneArtifactRef,
+}
+
+impl WorkspacePrReady {
+    pub fn validate(&self) -> Result<(), DeliveryError> {
+        self.workspace.validate()?;
+        if self.work_item_id.is_nil()
+            || self.pr_number == 0
+            || !valid_git_oid(&self.candidate_tree_sha)
+            || !self.unit_test_run.is_valid()
+            || !self.component_test_report.is_valid()
+            || self.unit_test_run.sha256 == self.component_test_report.sha256
+        {
+            return Err(DeliveryError::InvalidEvent("invalid PR-ready identity or evidence"));
+        }
+        Ok(())
+    }
+
+    /// The source stream transform adds a dedicated PR-ready route under main.
+    pub fn guardian_subject(&self) -> String {
+        format!("forge.guardian.main.pr-ready.{}", self.workspace.agent)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -222,15 +308,6 @@ impl ServiceRestartRequestEvent {
                     .bytes()
                     .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
         };
-        let dns_label = |value: &str| {
-            !value.is_empty()
-                && value.len() <= 63
-                && !value.starts_with('-')
-                && !value.ends_with('-')
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        };
         let valid_version = |value: &str| {
             let Some((seq, short_commit)) = value.split_once('-') else {
                 return false;
@@ -338,6 +415,8 @@ impl DeliveryEvent {
                     return Err(DeliveryError::InvalidEvent("invalid workspace project"));
                 }
             }
+            DeliveryKind::WorkspacePvcReady(event) => event.validate()?,
+            DeliveryKind::WorkspacePrReady(event) => event.validate()?,
             DeliveryKind::ReleaseReady { version, roles } => {
                 validate_release_roles(version, roles)?
             }
@@ -387,6 +466,12 @@ impl DeliveryEvent {
             }
             DeliveryKind::ServiceRestartRequest(restart) => restart.orchestrator_subject(),
             DeliveryKind::WorkspaceWake { .. } => WORKSPACE_SUBJECT.into(),
+            DeliveryKind::WorkspacePvcReady(event) => {
+                format!("forge.workspaces.pvc-ready.{}", event.agent)
+            }
+            DeliveryKind::WorkspacePrReady(event) => {
+                format!("forge.workspaces.pr-ready.{}", event.workspace.agent)
+            }
             DeliveryKind::BranchPublished(branch) => branch
                 .guardian_subject()
                 .unwrap_or(RELEASE_OBSERVED_SUBJECT)
@@ -407,7 +492,9 @@ impl DeliveryEvent {
                 RELEASE_STREAM
             }
             DeliveryKind::ServiceRestartRequest(_) => ORCHESTRATOR_STREAM,
-            DeliveryKind::WorkspaceWake { .. } => WORKSPACE_STREAM,
+            DeliveryKind::WorkspaceWake { .. }
+            | DeliveryKind::WorkspacePvcReady(_)
+            | DeliveryKind::WorkspacePrReady(_) => WORKSPACE_STREAM,
             DeliveryKind::BranchPublished(_)
             | DeliveryKind::GuardianRcPromoted(_)
             | DeliveryKind::GuardianMainExcise(_)
@@ -430,6 +517,12 @@ impl DeliveryEvent {
             }),
             DeliveryKind::WorkspaceWake { project } => {
                 json!({"schema_version":schema_version,"kind":"workspace_wake","event_id":id,"project":project})
+            }
+            DeliveryKind::WorkspacePvcReady(event) => {
+                self.envelope("workspace.pvc-ready", json!(event))
+            }
+            DeliveryKind::WorkspacePrReady(event) => {
+                self.envelope("workspace.pr-ready", json!(event))
             }
             DeliveryKind::ReleaseBundlePublished(bundle) => {
                 let mut payload = json!(bundle);
@@ -513,6 +606,8 @@ impl DeliveryEvent {
                 .count()
             }
             Some("workspace_wake") => 4,
+            Some("workspace.pvc-ready") => 11,
+            Some("workspace.pr-ready") => 9,
             Some("release.bundle.publish@1" | "branch.published") => 9,
             Some("release.service.restart_request@1") => 12,
             _ => 5,
@@ -533,6 +628,8 @@ impl DeliveryEvent {
             Some("workspace_wake") => DeliveryKind::WorkspaceWake {
                 project: event["project"].as_str().ok_or(invalid)?.to_owned(),
             },
+            Some("workspace.pvc-ready") => DeliveryKind::WorkspacePvcReady(decode_body(&event)?),
+            Some("workspace.pr-ready") => DeliveryKind::WorkspacePrReady(decode_body(&event)?),
             Some("release.bundle.publish@1") => {
                 let mut identity = event.as_object().cloned().ok_or(invalid.clone())?;
                 for field in ["kind", "event_id", "schema_version"] {
@@ -648,6 +745,16 @@ fn validate_candidate(oid: &str, tree: &str, turn: Uuid) -> Result<(), DeliveryE
         ));
     }
     Ok(())
+}
+
+fn dns_label(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 63
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn identifier(value: &str, max_len: usize) -> bool {
@@ -859,5 +966,52 @@ fn guardian_notifications_round_trip() {
         let mut invalid: Value = serde_json::from_slice(&payload).unwrap();
         invalid["unexpected"] = json!(true);
         assert!(DeliveryEvent::from_payload(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod workspace_publish_wire_tests {
+    use super::*;
+
+    #[test]
+    fn workspace_publish_events_round_trip_with_bounded_identity_and_artifacts() {
+        let workspace = WorkspacePvcReady {
+            owner: "mission-control".into(),
+            project: "homelab".into(),
+            agent: "codex".into(),
+            namespace: "cicd".into(),
+            claim: "forge-codex-proxy-smoke-workspace".into(),
+            lease: Uuid::new_v4(),
+            branch: "feature/codex".into(),
+            head_sha: "1".repeat(40),
+        };
+        let event = |kind| DeliveryEvent {
+            schema_version: DELIVERY_SCHEMA_VERSION,
+            event_id: Uuid::new_v4(),
+            kind,
+        };
+        let pvc = event(DeliveryKind::WorkspacePvcReady(workspace.clone()));
+        assert_eq!(pvc.subject(), "forge.workspaces.pvc-ready.codex");
+        assert_eq!(pvc.stream(), WORKSPACE_STREAM);
+        assert_eq!(DeliveryEvent::from_payload(&pvc.to_payload().unwrap()).unwrap(), pvc);
+
+        let mut pr = WorkspacePrReady {
+            workspace,
+            work_item_id: Uuid::new_v4(),
+            pr_number: 13,
+            candidate_tree_sha: "2".repeat(40),
+            unit_test_run: StageOneArtifactRef { locator: "unit-run/13".into(), sha256: "1".repeat(64) },
+            component_test_report: StageOneArtifactRef {
+                locator: "component-report/13".into(),
+                sha256: "2".repeat(64),
+            },
+        };
+        let ready = event(DeliveryKind::WorkspacePrReady(pr.clone()));
+        assert_eq!(ready.subject(), "forge.workspaces.pr-ready.codex");
+        assert_eq!(ready.stream(), WORKSPACE_STREAM);
+        assert_eq!(pr.guardian_subject(), "forge.guardian.main.pr-ready.codex");
+        assert_eq!(DeliveryEvent::from_payload(&ready.to_payload().unwrap()).unwrap(), ready);
+        pr.workspace.branch = "feature/agy".into();
+        assert!(event(DeliveryKind::WorkspacePrReady(pr)).to_payload().is_err());
     }
 }

@@ -423,7 +423,14 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             })
             .unwrap();
         let egress = wake["spec"]["egress"].as_sequence().unwrap();
-        assert_eq!(egress.len(), 2);
+        assert_eq!(egress.len(), 3);
+        assert_eq!(egress[2]["ports"].as_sequence().unwrap().len(), 1);
+        assert_eq!(egress[2]["ports"][0]["port"].as_i64(), Some(443));
+        assert_eq!(egress[2]["ports"][0]["protocol"], "TCP");
+        let github_cidrs = egress[2]["to"].as_sequence().unwrap();
+        assert_eq!(github_cidrs.len(), 2);
+        assert_eq!(github_cidrs[0]["ipBlock"]["cidr"], "140.82.112.0/20");
+        assert_eq!(github_cidrs[1]["ipBlock"]["cidr"], "192.30.252.0/22");
         assert_eq!(
             egress[0]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"],
             "forge-jetstream"
@@ -462,7 +469,27 @@ fn agent_proxy_stages_and_executes_its_own_immutable_bundle() {
             "/run/forge-tools/forge-workspace-control"
         );
         let mounts = control["volumeMounts"].as_sequence().unwrap();
-        assert!(mounts.iter().all(|v| v["name"] != "workspace"));
+        assert!(mounts.iter().any(|v| v["name"] == "workspace"
+            && v["mountPath"] == "/workspace"
+            && v["readOnly"] == true));
+        assert!(mounts.iter().any(|v| v["name"] == "github-token"
+            && v["mountPath"] == "/run/forge-github"
+            && v["readOnly"] == true));
+        let github_token = &volumes.iter().find(|v| v["name"] == "github-token").unwrap()["secret"];
+        assert_eq!(github_token["secretName"], format!("forge-{agent}-github-token"));
+        assert_eq!(github_token["defaultMode"].as_i64(), Some(0o440));
+        assert_eq!(github_token["items"].as_sequence().unwrap().len(), 1);
+        assert_eq!(github_token["items"][0]["key"], "token");
+        assert_eq!(github_token["items"][0]["path"], "token");
+        for container in [&init[0], &init[1], run] {
+            for mount in container["volumeMounts"].as_sequence().unwrap() {
+                let volume = volumes.iter().find(|v| v["name"] == mount["name"]).unwrap();
+                assert!(volume.get("secret").is_none() && volume.get("projected").is_none());
+            }
+            assert!(container.get("envFrom").is_none());
+            assert!(container["env"].as_sequence().unwrap().iter().all(|var|
+                var["valueFrom"].get("secretKeyRef").is_none()));
+        }
         assert!(mounts
             .iter()
             .any(|v| v["name"] == "tools" && v["readOnly"] == true));
@@ -817,7 +844,7 @@ fn workspace_subscriber_credentials_are_scoped_to_the_declared_durable_consumers
             .find(|line| line.contains("publish:"))
             .unwrap()
             .trim();
-        assert_eq!(publish, format!("publish: [\"$JS.API.STREAM.INFO.FORGE_WORKSPACES\", \"$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.{agent}\", \"$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.{agent}\", \"$JS.ACK.FORGE_WORKSPACES.{agent}.>\"]"));
+        assert_eq!(publish, format!("publish: [\"$JS.API.STREAM.INFO.FORGE_WORKSPACES\", \"$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.{agent}\", \"$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.{agent}\", \"$JS.ACK.FORGE_WORKSPACES.{agent}.>\", \"$JS.API.CONSUMER.INFO.FORGE_WORKSPACES.pvc-ready-{agent}\", \"$JS.API.CONSUMER.MSG.NEXT.FORGE_WORKSPACES.pvc-ready-{agent}\", \"$JS.ACK.FORGE_WORKSPACES.pvc-ready-{agent}.>\", \"forge.workspaces.pvc-ready.{agent}\", \"forge.workspaces.pr-ready.{agent}\"]"));
         let subscribe = permissions
             .lines()
             .find(|line| line.contains("subscribe:"))

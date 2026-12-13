@@ -656,3 +656,6 @@ impl PgGuardianStore {
 #[cfg(test)]
 #[path = "branch_guardian_tests.rs"]
 mod tests;
+
+#[path = "branch_guardian_feature_merge.rs"]
+mod feature_merge;

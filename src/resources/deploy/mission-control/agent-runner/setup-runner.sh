@@ -201,6 +201,26 @@ if command -v k3s >/dev/null 2>&1; then
         die 'Could not provision the release publisher Secret in namespace cicd.'
     fi
     unset release_publish_token
+    for proxy_agent in codex grok agy muse; do
+        proxy_token_file="/etc/homelab-forge/agent-runner/github-tokens/$proxy_agent.token"
+        if [[ ! -f "$proxy_token_file" ]]; then
+            printf 'Missing GitHub token file for the %s proxy: %s\n' "$proxy_agent" "$proxy_token_file" >&2
+            continue
+        fi
+        proxy_token=$(<"$proxy_token_file")
+        [[ -n $proxy_token && $proxy_token != *[[:space:]]* ]] ||
+            die "Invalid GitHub token for the $proxy_agent proxy."
+        if ! {
+            printf '%s' "$proxy_token" |
+                k3s kubectl create secret generic "forge-$proxy_agent-github-token" \
+                    --namespace cicd --type=Opaque --from-file=token=/dev/stdin \
+                    --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+        } 2>/dev/null; then
+            die "Could not provision the GitHub token Secret for the $proxy_agent proxy."
+        fi
+        unset proxy_token
+    done
+
 else
     die 'k3s is required to provision runner Secrets in namespace cicd.'
 fi

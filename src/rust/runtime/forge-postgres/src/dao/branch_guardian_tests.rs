@@ -460,3 +460,62 @@ fn baseline_promotion_supplies_release_provenance_in_postgres() {
     let receipt = turn.qualified.unwrap();
     assert_eq!(receipt.candidate, baseline);
 }
+
+#[test]
+fn feature_merge_block_inserts_once_and_reconciles_an_identical_delivery() {
+    use forge_work::branch_guardian::feature_merge::TransitionBlockDecision;
+    use forge_work::event_delivery::{StageOneArtifactRef, WorkspacePrReady, WorkspacePvcReady};
+
+    let tx = Arc::new(ScriptedTx::new());
+    let store = PgGuardianStore::with_transactions("mission-control", "homelab", tx.clone());
+    let ready = WorkspacePrReady {
+        workspace: WorkspacePvcReady {
+            owner: "mission-control".into(),
+            project: "homelab".into(),
+            agent: "codex".into(),
+            namespace: "cicd".into(),
+            claim: "forge-codex-proxy-smoke-workspace".into(),
+            lease: Uuid::new_v4(),
+            branch: "feature/codex".into(),
+            head_sha: "1".repeat(40),
+        },
+        work_item_id: Uuid::new_v4(),
+        pr_number: 13,
+        candidate_tree_sha: "2".repeat(40),
+        unit_test_run: StageOneArtifactRef { locator: "unit/13".into(), sha256: "1".repeat(64) },
+        component_test_report: StageOneArtifactRef {
+            locator: "component/13".into(),
+            sha256: "2".repeat(64),
+        },
+    };
+    let event_id = Uuid::new_v4();
+    for resolution in [
+        "Supply the missing artifact from the prescribed verifier.",
+        "Resolve the failing suite and supply passing evidence for this tree.",
+    ] {
+        let block = TransitionBlockDecision {
+            transition: "feature-to-main",
+            rule_id: "stage1.unit-test-run",
+            policy_version: "stage1-1".into(),
+            evidence_ref: ready.unit_test_run.locator.clone(),
+            resolution,
+        };
+        tx.push(Ok(StatementResult::Affected(1)));
+        tx.push(Ok(StatementResult::Affected(1)));
+        store.record_feature_merge_block(event_id, &ready, &block).unwrap();
+        let statements = tx.take_sqls();
+        assert_eq!(statements.len(), 2);
+        assert!(statements[1].contains("INSERT INTO forge_kernel.transition_block_decisions"));
+        assert!(statements[1].contains("candidate_commit_oid = $12"));
+        assert!(statements[1].contains("candidate_tree_sha = $13"));
+
+        tx.push(Ok(StatementResult::Affected(1)));
+        tx.push(Ok(StatementResult::Affected(0)));
+        tx.push(Ok(StatementResult::Rows(vec![DatabaseRow::fixture(vec![
+            FixtureColumn::new("decision_id", Type::UUID, &event_id),
+        ])])));
+        store.record_feature_merge_block(event_id, &ready, &block).unwrap();
+        assert!(tx.take_sqls()[2].contains("SELECT decision_id"));
+    }
+    assert_eq!(*tx.commits.lock().unwrap(), 4);
+}

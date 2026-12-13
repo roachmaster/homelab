@@ -375,11 +375,65 @@ fn topology_configuration_migration_drift_and_retirement_run_offline() {
 }
 
 #[test]
-fn guardian_streams_use_declared_subjects_and_bounded_file_storage() {
+fn workspace_publish_routes_preserve_live_streams_and_install_scoped_consumers() {
     let driver = ScriptedJetStreamDriver::new();
     let session = JetStreamSession::from_scripted(driver.clone());
     let topology = Topology {
         guardian_streams: true,
+        workspace_consumers: vec!["codex".into(), "grok".into()],
+        ..base_topology()
+    };
+    session.configure_topology(topology.clone()).unwrap();
+    let mut workspaces = driver.get_stream_info(WORKSPACE_STREAM).unwrap().config;
+    workspaces.subjects = vec![WORKSPACE_SUBJECT.into()];
+    driver.seed_stream(workspaces, 123);
+    let mut guardians = driver.get_stream_info(GUARDIAN_STREAM).unwrap().config;
+    guardians.subjects = GUARDIAN_SUBJECTS.map(str::to_owned).to_vec();
+    guardians.sources = None;
+    driver.seed_stream(guardians, 456);
+
+    session.configure_topology(topology.clone()).unwrap();
+    session.configure_topology(topology).unwrap();
+
+    let workspaces = driver.get_stream_info(WORKSPACE_STREAM).unwrap();
+    assert_eq!(workspaces.created_nanos, 123);
+    assert_eq!(
+        workspaces.config.subjects,
+        [WORKSPACE_SUBJECT, WORKSPACE_PVC_READY_FILTER, WORKSPACE_PR_READY_FILTER]
+    );
+    let guardians = driver.get_stream_info(GUARDIAN_STREAM).unwrap();
+    assert_eq!(guardians.created_nanos, 456);
+    let sources = guardians.config.sources.unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].name, WORKSPACE_STREAM);
+    assert_eq!(sources[0].subject_transforms, [
+        stream::SubjectTransform {
+            source: "forge.workspaces.pr-ready.codex".into(),
+            destination: "forge.guardian.main.pr-ready.codex".into(),
+        },
+        stream::SubjectTransform {
+            source: "forge.workspaces.pr-ready.grok".into(),
+            destination: "forge.guardian.main.pr-ready.grok".into(),
+        },
+    ]);
+    for agent in ["codex", "grok"] {
+        let name = format!("pvc-ready-{agent}");
+        let durable = driver.consumer_info(WORKSPACE_STREAM, &name).unwrap();
+        assert_eq!(durable.config.filter_subject, format!("forge.workspaces.pvc-ready.{agent}"));
+    }
+    let main = driver.consumer_info(GUARDIAN_STREAM, "main").unwrap();
+    assert_eq!(main.config.filter_subject, "forge.guardian.main.*");
+    let publish = driver.consumer_info(GUARDIAN_STREAM, GUARDIAN_PR_READY_CONSUMER).unwrap();
+    assert_eq!(publish.config.filter_subject, "forge.guardian.main.pr-ready.*");
+}
+
+#[test]
+fn guardian_streams_without_workspaces_use_declared_subjects_and_bounded_file_storage() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let topology = Topology {
+        guardian_streams: true,
+        workspace_consumers: Vec::new(),
         ..base_topology()
     };
     session.configure_topology(topology.clone()).unwrap();
