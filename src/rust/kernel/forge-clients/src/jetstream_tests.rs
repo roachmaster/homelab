@@ -524,3 +524,55 @@ fn orchestrator_consumer_max_deliver_and_subject_listing_work_offline() {
         .list_subject_messages(DEFECT_STREAM, "forge.defects.release.dlq", 0)
         .is_err());
 }
+
+#[test]
+fn configure_confirms_and_adopts_live_shaped_consumers_and_verifies_updates() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+
+    // Live-shaped FORGE_TASKS consumers: one already bounded (max_deliver=5),
+    // one unlimited via omitted JSON default (max_deliver=0) with filter_subjects list.
+    driver.seed_live_consumer(
+        TASK_STREAM,
+        "codex-primary",
+        "forge.tasks.dispatch.codex-primary",
+        false,
+        5,
+        0,
+    );
+    driver.seed_live_consumer(
+        TASK_STREAM,
+        "agy-primary",
+        "forge.tasks.dispatch.agy-primary",
+        true,
+        0,
+        0,
+    );
+    // Live-shaped FORGE_ORCHESTRATOR consumer starting at 0 upgrades to 5 with read-back confirm.
+    driver.seed_live_consumer(
+        ORCHESTRATOR_STREAM,
+        ORCHESTRATOR_CONSUMER,
+        ORCHESTRATOR_SUBJECT,
+        false,
+        0,
+        0,
+    );
+    driver.set_update_consumer_stale_response(true);
+
+    let topo = Topology {
+        task_max_deliver: None,
+        task_pools: vec!["codex-primary".into(), "agy-primary".into()],
+        ..base_topology()
+    };
+    session.configure_topology(topo.clone()).unwrap();
+    assert_eq!(
+        driver.consumer_max_deliver(TASK_STREAM, "codex-primary"),
+        Some(5)
+    );
+    assert_eq!(
+        driver.consumer_max_deliver(ORCHESTRATOR_STREAM, ORCHESTRATOR_CONSUMER),
+        Some(ORCHESTRATOR_MAX_DELIVER)
+    );
+    // Idempotent re-run succeeds with no drift.
+    session.configure_topology(topo).unwrap();
+}

@@ -138,6 +138,12 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: {{ $target.namespace | quote }}}
           podSelector:
             matchLabels: {app.kubernetes.io/name: {{ printf "forge-release-%s" $target.name | quote }}, forge.thedevex.com/release-consumer: {{ $target.name | quote }}}
+        {{- if ne $target.namespace "cicd" }}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $target.namespace | quote }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ printf "forge-%s" $target.name | quote }}, forge.thedevex.com/role: {{ $target.name | quote }}, forge.thedevex.com/jetstream-client: "true"}
+        {{- end }}
         {{- end }}
         {{- range .Values.nodeClientCidrs }}
         - ipBlock: {cidr: {{ . | quote }}}

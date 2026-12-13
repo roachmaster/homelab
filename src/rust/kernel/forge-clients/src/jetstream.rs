@@ -586,6 +586,15 @@ fn ensure_stream(
     Ok(stream)
 }
 
+fn matches_filter_subject(actual: &async_nats::jetstream::consumer::Config, subject: &str) -> bool {
+    actual.filter_subject == subject
+        || (actual.filter_subject.is_empty() && actual.filter_subjects.as_slice() == [subject])
+}
+
+fn is_unlimited_deliver(limit: i64) -> bool {
+    limit <= 0
+}
+
 fn ensure_consumer(
     driver: &dyn JetStreamDriver,
     stream_name: &str,
@@ -607,7 +616,7 @@ fn ensure_consumer(
         },
     )?;
     let actual = &consumer.config;
-    if actual.filter_subject != subject
+    if !matches_filter_subject(actual, subject)
         || actual.ack_policy != AckPolicy::Explicit
         || actual.deliver_policy != DeliverPolicy::All
         || actual.max_ack_pending != 32
@@ -616,17 +625,23 @@ fn ensure_consumer(
             "JetStream consumer {name} differs from its declaration"
         )));
     }
-    let desired = max_deliver.unwrap_or(-1);
-    if actual.max_deliver != desired {
-        if max_deliver.is_none() || actual.max_deliver != -1 {
-            return Err(failed("consumer delivery limit drift"));
-        }
-        // Keep the durable, its offsets, ack_wait and every unrelated server setting.
-        let mut config = actual.clone();
-        config.max_deliver = desired;
-        let updated = driver.update_consumer(stream_name, config)?;
-        if updated.config.max_deliver != desired {
-            return Err(failed("unconfirmed task delivery limit"));
+    if let Some(desired) = max_deliver {
+        if actual.max_deliver != desired {
+            if !is_unlimited_deliver(actual.max_deliver) {
+                return Err(failed("consumer delivery limit drift"));
+            }
+            // Keep the durable, its offsets, ack_wait and every unrelated server setting.
+            let mut config = actual.clone();
+            config.max_deliver = desired;
+            let updated = driver.update_consumer(stream_name, config)?;
+            let confirmed = if updated.config.max_deliver == desired {
+                true
+            } else {
+                driver.consumer_info(stream_name, name)?.config.max_deliver == desired
+            };
+            if !confirmed {
+                return Err(failed("unconfirmed task delivery limit"));
+            }
         }
     }
     Ok(())

@@ -10,9 +10,10 @@ mod stager_bin {
     use forge_k8s::error::K8sError;
     use forge_k8s::runtime_release::distribution::stager::{
         consume_one_release_delivery, ArtifactFetchChunk, ArtifactFetchRequest,
-        GlobalPvcArtifactSource, OwnedPvcStager, RemoteArtifactFetchSource, RestartRequestReceipt,
-        ServiceRestartRequest, ServiceStagerConfig, StageOutcome, ARTIFACT_FETCH_DESTINATION,
-        MAX_FETCH_CHUNK_BYTES, RESTART_REQUEST_DESTINATION,
+        GlobalPvcArtifactSource, OwnedPvcStager, PrimeOutcome, RemoteArtifactFetchSource,
+        RestartRequestReceipt, ServiceRestartRequest, ServiceStagerConfig, StageOutcome,
+        ARTIFACT_FETCH_DESTINATION, MAX_FETCH_CHUNK_BYTES, ORCHESTRATOR_OWNED_GID,
+        RESTART_REQUEST_DESTINATION,
     };
     use std::path::PathBuf;
     use std::time::Duration;
@@ -145,11 +146,70 @@ mod stager_bin {
         Ok(trimmed.to_owned())
     }
 
+    fn parse_id_str(raw: &str, name: &str) -> Result<Option<u32>, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        trimmed
+            .parse::<u32>()
+            .map(Some)
+            .map_err(|_| format!("{name} must be an unsigned integer"))
+    }
+
+    fn parse_optional_id(name: &str) -> Result<Option<u32>, String> {
+        match std::env::var(name) {
+            Ok(raw) => parse_id_str(&raw, name),
+            Err(std::env::VarError::NotPresent) => Ok(None),
+            Err(err) => Err(format!("invalid {name}: {err}")),
+        }
+    }
+
+    fn run_prime_first_boot() -> Result<(), String> {
+        let role = env_required("FORGE_ROLE")?;
+        let namespace = env_required("FORGE_NAMESPACE")?;
+        let deployment = env_required("FORGE_DEPLOYMENT")?;
+        let owned_root = PathBuf::from(
+            std::env::var("FORGE_STAGER_OWNED_ROOT").unwrap_or_else(|_| "/owned".into()),
+        );
+        let global_root = PathBuf::from(
+            std::env::var("FORGE_STAGER_GLOBAL_ROOT").unwrap_or_else(|_| "/global-release".into()),
+        );
+        let target_uid = parse_optional_id("FORGE_STAGER_OWNED_UID")?;
+        let target_gid =
+            parse_optional_id("FORGE_STAGER_OWNED_GID")?.unwrap_or(ORCHESTRATOR_OWNED_GID);
+        let fs = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+        let source = GlobalPvcArtifactSource::new(fs.clone(), global_root);
+        let stager = OwnedPvcStager::new(
+            fs,
+            ServiceStagerConfig {
+                role,
+                namespace,
+                deployment,
+                owned_root,
+            },
+        )
+        .with_owned_dir_gid(target_gid);
+        match stager
+            .prime_first_boot(&source, target_uid)
+            .map_err(|e| format!("failed to prime owned release tree: {e}"))?
+        {
+            PrimeOutcome::Primed { version } => {
+                println!("Primed owned release {version}");
+            }
+            PrimeOutcome::AlreadyPrimed { version } => {
+                println!("Owned release {version} already primed");
+            }
+        }
+        Ok(())
+    }
+
     pub fn run() -> Result<(), String> {
         let once = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
             [] => false,
             [flag] if flag == "--once" => true,
-            _ => return Err("usage: forge-service-stager [--once]".into()),
+            [flag] if flag == "--prime-first-boot" => return run_prime_first_boot(),
+            _ => return Err("usage: forge-service-stager [--once | --prime-first-boot]".into()),
         };
 
         let role = env_required("FORGE_ROLE")?;
@@ -280,7 +340,7 @@ mod stager_bin {
 
     #[cfg(test)]
     mod tests {
-        use super::{dispatch_endpoint, normalize_token, read_secret_file};
+        use super::{dispatch_endpoint, normalize_token, parse_id_str, read_secret_file};
         use std::fs;
         use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -368,6 +428,26 @@ mod stager_bin {
             assert!(read_secret_file(dir_str, "empty").is_err());
 
             let _ = fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn parse_id_str_parses_numeric_ids_and_rejects_invalid_values() {
+            assert_eq!(parse_id_str("", "FORGE_STAGER_OWNED_UID").unwrap(), None);
+            assert_eq!(
+                parse_id_str("  \n", "FORGE_STAGER_OWNED_UID").unwrap(),
+                None
+            );
+            assert_eq!(
+                parse_id_str("996", "FORGE_STAGER_OWNED_UID").unwrap(),
+                Some(996)
+            );
+            assert_eq!(
+                parse_id_str(" 10082\n", "FORGE_STAGER_OWNED_GID").unwrap(),
+                Some(10082)
+            );
+            for bad in ["-1", "root", "996x"] {
+                assert!(parse_id_str(bad, "FORGE_STAGER_OWNED_UID").is_err());
+            }
         }
     }
 }

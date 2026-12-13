@@ -296,6 +296,198 @@ fn helm_renders_orchestrator_supplemental_group_only_for_stager_enabled_pods() {
 }
 
 #[test]
+fn helm_renders_self_priming_first_boot_init_for_non_guardian_stagers_and_leaves_guardian_unchanged(
+) {
+    let k8s_root = repo_root().join("src/resources/deploy/k8s");
+    let mut helm = K8sConfig::default().helm;
+    helm.chart_root = k8s_root.join("charts");
+    let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
+        ProcessConfig::default(),
+    )));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let env_dir = k8s_root.join("environments/mission-control");
+
+    for (role, release, namespace, overlay, enable_stager, expected_uid, expects_web) in [
+        (
+            "portal",
+            "forge-portal",
+            "mission-control",
+            "forge-portal.yaml",
+            true,
+            "996",
+            true,
+        ),
+        (
+            "mcp",
+            "forge-mcp",
+            "mission-control",
+            "forge-mcp.yaml",
+            true,
+            "988",
+            false,
+        ),
+        (
+            "source-agent",
+            "forge-source-agent",
+            "mission-control",
+            "forge-source-agent.yaml",
+            true,
+            "999",
+            false,
+        ),
+        (
+            "pg-proxy",
+            "forge-pg-proxy",
+            "database",
+            "forge-pg-proxy.yaml",
+            true,
+            "10080",
+            false,
+        ),
+        (
+            "ci",
+            "forge-ci-planner",
+            "cicd",
+            "forge-ci.yaml",
+            false,
+            "10080",
+            false,
+        ),
+        (
+            "event-relay",
+            "forge-event-relay",
+            "cicd",
+            "forge-event-relay.yaml",
+            false,
+            "10081",
+            false,
+        ),
+        (
+            "github-observer",
+            "forge-github-observer",
+            "cicd",
+            "forge-github-observer.yaml",
+            false,
+            "10083",
+            false,
+        ),
+    ] {
+        let mut set_values = BTreeMap::new();
+        let mut set_string_values = BTreeMap::new();
+        if enable_stager {
+            set_values.insert("ownedRelease.stager.enabled".into(), "true".into());
+            set_string_values.extend([
+                (
+                    "ownedRelease.stager.dispatchOrigin".into(),
+                    "http://192.168.4.162:18083".into(),
+                ),
+                (
+                    "ownedRelease.stager.dispatchSecret".into(),
+                    "forge-service-stager-dispatch".into(),
+                ),
+                (
+                    "ownedRelease.stager.natsSecret".into(),
+                    format!("forge-jetstream-release-{role}"),
+                ),
+            ]);
+        }
+        let docs = render_docs(
+            &render,
+            HelmTemplateInput {
+                release: release.into(),
+                namespace: namespace.into(),
+                chart_dir: "forge-runtime".into(),
+                values_files: vec![env_dir.join(overlay)],
+                set_values,
+                set_string_values,
+            },
+        );
+        let deploy = docs
+            .iter()
+            .find(|d| d["kind"] == "Deployment")
+            .expect("missing Deployment");
+        let inits = deploy["spec"]["template"]["spec"]["initContainers"]
+            .as_array()
+            .expect("missing initContainers");
+        let pos = |name: &str| {
+            inits
+                .iter()
+                .position(|c| c["name"] == name)
+                .unwrap_or_else(|| panic!("{overlay} missing initContainer {name}"))
+        };
+        let stager_pos = pos("stage-service-stager");
+        let prime_pos = pos("prime-owned-release");
+        let bin_pos = pos("stage-owned-release");
+        let lib_pos = pos("stage-owned-libraries");
+        assert!(
+            stager_pos < prime_pos && prime_pos < bin_pos && bin_pos < lib_pos,
+            "{overlay} init order must be stage-service-stager < prime-owned-release < stage-owned-release < stage-owned-libraries"
+        );
+        let prime = &inits[prime_pos];
+        assert_eq!(
+            prime["command"],
+            serde_json::json!([
+                "/run/forge-stager/forge-service-stager",
+                "--prime-first-boot"
+            ])
+        );
+        let env = prime["env"].as_array().expect("prime env");
+        assert!(
+            env.contains(
+                &serde_json::json!({"name": "FORGE_STAGER_OWNED_UID", "value": expected_uid})
+            ),
+            "{overlay} prime-owned-release must declare FORGE_STAGER_OWNED_UID={expected_uid}"
+        );
+        assert!(
+            env.contains(&serde_json::json!({"name": "FORGE_STAGER_OWNED_GID", "value": "10082"})),
+            "{overlay} prime-owned-release must declare FORGE_STAGER_OWNED_GID=10082"
+        );
+        assert_eq!(prime["securityContext"]["runAsUser"], 0);
+        assert_eq!(prime["securityContext"]["runAsNonRoot"], false);
+        assert_eq!(prime["securityContext"]["readOnlyRootFilesystem"], true);
+        assert_eq!(prime["securityContext"]["allowPrivilegeEscalation"], false);
+        let mounts = prime["volumeMounts"].as_array().expect("prime mounts");
+        assert!(mounts.iter().any(|m| m["name"] == "owned-release"
+            && m["mountPath"] == "/owned"
+            && m.get("readOnly").is_none()));
+        assert!(mounts.iter().any(|m| m["name"] == "global-release"
+            && m["mountPath"] == "/global-release"
+            && m["readOnly"] == true));
+        assert_eq!(
+            mounts
+                .iter()
+                .any(|m| m["name"] == "global-release-web" && m["readOnly"] == true),
+            expects_web
+        );
+    }
+
+    // Guardian must remain untouched (no prime-owned-release initContainer).
+    let guardian_docs = render_docs(
+        &render,
+        HelmTemplateInput {
+            release: "forge-branch-guardian".into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![env_dir.join("forge-branch-guardian.yaml")],
+            set_values: BTreeMap::new(),
+            set_string_values: BTreeMap::new(),
+        },
+    );
+    let guardian_inits = guardian_docs
+        .iter()
+        .find(|d| d["kind"] == "Deployment")
+        .unwrap()["spec"]["template"]["spec"]["initContainers"]
+        .as_array()
+        .unwrap();
+    assert!(
+        !guardian_inits
+            .iter()
+            .any(|c| c["name"] == "prime-owned-release"),
+        "forge-branch-guardian must not add prime-owned-release"
+    );
+}
+
+#[test]
 #[ignore = "requires helm binary installed on host"]
 fn helm_renders_seven_owned_pvcs_database_ro_projection_and_stager_sidecars() {
     let k8s_root = repo_root().join("src/resources/deploy/k8s");

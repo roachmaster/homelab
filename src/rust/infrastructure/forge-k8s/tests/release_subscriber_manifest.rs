@@ -141,6 +141,19 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         let pod = json!({"matchLabels":{"app.kubernetes.io/name":format!("forge-release-{role}"),"forge.thedevex.com/release-consumer":role}});
         let ns_selector = |n: &str| json!({"matchLabels":{"kubernetes.io/metadata.name":n}});
         assert!(from.contains(&json!({"namespaceSelector":ns_selector(ns),"podSelector":pod})));
+        if ns != "cicd" {
+            let runtime_stager_pod = json!({
+                "matchLabels": {
+                    "app.kubernetes.io/name": format!("forge-{role}"),
+                    "forge.thedevex.com/role": role,
+                    "forge.thedevex.com/jetstream-client": "true"
+                }
+            });
+            assert!(
+                from.contains(&json!({"namespaceSelector": ns_selector(ns), "podSelector": runtime_stager_pod})),
+                "missing cross-namespace runtime stager ingress rule for {ns}/forge-{role}"
+            );
+        }
         let egress = docs
             .iter()
             .find(|d| {
@@ -181,7 +194,7 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         from.iter()
             .filter(|entry| entry.get("namespaceSelector").is_some())
             .count(),
-        8
+        12
     );
     assert!(from
         .iter()

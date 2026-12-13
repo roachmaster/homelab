@@ -1139,6 +1139,383 @@ fn default_stager_attempts_real_chown_to_orchestrator_gid_10082() {
     );
 }
 
+#[test]
+fn staging_preserves_empty_lib_and_other_empty_dirs_for_stage_owned_libraries() {
+    use forge_clients::process::{
+        boot::Config as ProcessConfig, EnvPolicy, ProcessOps, ProcessRequest, ProcessService,
+        StdinPolicy, StdioPolicy, SystemProcessClient, TeardownPolicy, TimeoutPolicy,
+    };
+
+    let env = TempEnv::new("empty-dirs");
+    let expected_gid = test_owned_dir_gid();
+
+    // Publish a release for event-relay with zero shared libraries so releases/<v>/lib
+    // is an empty directory, and add an extra empty directory to the source release tree.
+    let seq = 5u64;
+    let commit = "e".repeat(40);
+    let version = format!("{seq:06}-{}", &commit[..8]);
+    let src = env.root.join("src-empty-lib");
+    fs::create_dir_all(&src).unwrap();
+    let bin = src.join("forge-event-relay");
+    fs::write(&bin, b"\x7fELF-event-relay-static").unwrap();
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let web_file = src.join("web.bin");
+    fs::write(&web_file, b"web-static").unwrap();
+
+    struct NoopAnnounce;
+    impl ReleaseAnnouncement for NoopAnnounce {
+        fn announce(&self, _: &ReleaseBundlePublished, _: &[u8]) -> Result<(), K8sError> {
+            Ok(())
+        }
+    }
+    let fs_svc = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let publisher = GlobalReleasePublisher::new(fs_svc.clone(), env.global.clone(), 1);
+    let published = publisher
+        .publish_pvc_bundle(
+            &env.web,
+            &PvcBundle {
+                abi: AbiManifest {
+                    schema_version: 1,
+                    version: version.clone(),
+                    promotion_seq: seq,
+                    commit: commit.clone(),
+                    rustc_version: "1.97.1".into(),
+                    target_triple: "x86_64-unknown-linux-gnu".into(),
+                    abi_epoch: 12,
+                    min_compatible_abi_epoch: 12,
+                    contracts: WireContracts {
+                        forge_envelope_version: 1,
+                        forge_dispatch_contract_version: 1,
+                        portal_wasm_protocol_version: 1,
+                        portal_wasm_abi_sha256: "b".repeat(64),
+                    },
+                    shared_libraries: BTreeMap::new(),
+                    coupled_roles: Vec::new(),
+                },
+                files: [
+                    ("bin/forge-event-relay", bin),
+                    ("web/portal/manifest.json", web_file.clone()),
+                    ("web/portal/main.js", web_file.clone()),
+                    ("web/portal/app.wasm", web_file.clone()),
+                    ("web/portal/worker.js", web_file.clone()),
+                    ("web/portal/style.css", web_file.clone()),
+                    ("web/studio/manifest.json", web_file.clone()),
+                    ("web/studio/studio.wasm", web_file.clone()),
+                    ("web/studio/scout-playtest.wasm", web_file),
+                ]
+                .into_iter()
+                .map(|(k, v)| (k.into(), v))
+                .collect(),
+                roles: BTreeMap::from([(
+                    "event-relay".into(),
+                    vec!["bin/forge-event-relay".into()],
+                )]),
+            },
+            &NoopAnnounce,
+        )
+        .unwrap();
+
+    // Add a second empty directory alongside empty lib/ in the published source tree.
+    let global_release_dir = env.global.join("releases").join(&version);
+    assert!(
+        global_release_dir.join("lib").is_dir()
+            && fs::read_dir(global_release_dir.join("lib"))
+                .unwrap()
+                .next()
+                .is_none(),
+        "publisher must leave releases/<v>/lib as an empty directory"
+    );
+    fs::create_dir_all(global_release_dir.join("share/empty-extra")).unwrap();
+
+    let announcement = ReleaseReadyAnnouncement {
+        schema_version: 1,
+        event_id: format!("00000000-0000-4000-8000-{seq:012}"),
+        kind: RELEASE_BUNDLE_KIND.into(),
+        version: published.identity.version,
+        promotion_seq: published.identity.promotion_seq,
+        commit: published.identity.commit,
+        abi_epoch: published.identity.abi_epoch,
+        manifest_sha256: published.identity.manifest_sha256,
+        roles: published.roles.into_keys().collect(),
+    };
+
+    let source = GlobalPvcArtifactSource::new(fs_svc.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs_svc,
+        ServiceStagerConfig {
+            role: "event-relay".into(),
+            namespace: "cicd".into(),
+            deployment: "forge-event-relay".into(),
+            owned_root: env.owned.clone(),
+        },
+    )
+    .with_owned_dir_gid(expected_gid);
+
+    struct StaticRoleEmitter;
+    impl IoClient for StaticRoleEmitter {
+        type Request = ServiceRestartRequest;
+        type Response = RestartRequestReceipt;
+        type Error = K8sError;
+        fn execute(&self, req: ServiceRestartRequest) -> Result<RestartRequestReceipt, K8sError> {
+            Ok(RestartRequestReceipt {
+                event_id: format!("evt-{}", req.target_version),
+                request_id: req.request_id(),
+            })
+        }
+    }
+
+    let outcome = stager
+        .stage_release(&announcement, &source, &StaticRoleEmitter)
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        StageOutcome::StagedAndRestartRequested { .. }
+    ));
+
+    let version_dir = env.owned.join("versions").join(&version);
+    for empty_dir in [
+        version_dir.join("lib"),
+        version_dir.join("share/empty-extra"),
+    ] {
+        assert!(
+            empty_dir.is_dir(),
+            "expected preserved empty directory at {}",
+            empty_dir.display()
+        );
+        assert!(
+            fs::read_dir(&empty_dir).unwrap().next().is_none(),
+            "expected {} to remain empty",
+            empty_dir.display()
+        );
+        assert_eq!(dir_mode(&empty_dir), 0o2775);
+        assert_eq!(dir_gid(&empty_dir), expected_gid);
+    }
+
+    // Verify the exact stage-owned-libraries initContainer contract from runtime.yaml
+    // succeeds against the staged /owned/latest/lib tree.
+    let runtime_yaml = include_str!(
+        "../../../../../../resources/deploy/k8s/charts/forge-runtime/templates/runtime.yaml"
+    );
+    assert!(
+        runtime_yaml.contains(
+            r#"args: ["-a", "--no-preserve=ownership", "--", "/owned/latest/lib", "/opt/forge/runtime/lib"]"#
+        ),
+        "runtime.yaml stage-owned-libraries contract drifted"
+    );
+    let runtime_dest = env.root.join("runtime");
+    fs::create_dir_all(&runtime_dest).unwrap();
+    let process = ProcessService::from_io(SystemProcessClient::new(ProcessConfig::default()));
+    let cp_out = process
+        .execute(ProcessRequest {
+            argv: vec![
+                "/usr/bin/cp".into(),
+                "-a".into(),
+                "--no-preserve=ownership".into(),
+                "--".into(),
+                env.owned.join("latest/lib").display().to_string(),
+                runtime_dest.join("lib").display().to_string(),
+            ],
+            cwd: None,
+            env: EnvPolicy::Cleared {
+                retain: vec!["PATH".into()],
+                set: BTreeMap::new(),
+            },
+            stdin: StdinPolicy::Null,
+            stdio: StdioPolicy::Capture {
+                max_stdout: Some(4096),
+                max_stderr: Some(4096),
+                discard_stderr: false,
+            },
+            timeout: TimeoutPolicy::Bounded(Duration::from_secs(10)),
+            teardown: TeardownPolicy::KillChild,
+            credentials: None,
+        })
+        .unwrap();
+    assert_eq!(
+        cp_out.status.code(),
+        Some(0),
+        "stage-owned-libraries cp must succeed against staged latest/lib: stderr={}",
+        String::from_utf8_lossy(&cp_out.stderr)
+    );
+    assert!(runtime_dest.join("lib").is_dir());
+}
+
+#[test]
+fn first_boot_priming_populates_empty_owned_tree_with_full_layout_and_second_boot_is_noop() {
+    let env = TempEnv::new("first-boot-prime");
+    let expected_uid = fs::metadata("/proc/self").expect("stat /proc/self").uid();
+    let expected_gid = test_owned_dir_gid();
+
+    // Start from an empty /owned directory with legacy 0755 permissions (simulating fresh PVC).
+    fs::set_permissions(&env.owned, fs::Permissions::from_mode(0o755)).unwrap();
+    let v1 = env.publish_release(1, 'a', b"\x7fELF-portal-v1");
+
+    let fs_svc = FsService::from_io(SystemFsClient::new(FsConfig::default()));
+    let source = GlobalPvcArtifactSource::new(fs_svc.clone(), env.global.clone());
+    let stager = OwnedPvcStager::new(
+        fs_svc.clone(),
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: env.owned.clone(),
+        },
+    )
+    .with_owned_dir_gid(expected_gid);
+
+    // First boot primes the full layout from global-release/latest.json.
+    let first = stager
+        .prime_first_boot(&source, Some(expected_uid))
+        .unwrap();
+    assert_eq!(
+        first,
+        PrimeOutcome::Primed {
+            version: v1.version.clone()
+        }
+    );
+
+    let v1_dir = env.owned.join("versions").join(&v1.version);
+    assert_eq!(
+        fs::read_link(env.owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v1.version)
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v1.version)
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("active.json")).unwrap(),
+        PathBuf::from("latest/active.json")
+    );
+    let active_in_version: OwnedActiveMetadata =
+        serde_json::from_slice(&fs::read(v1_dir.join("active.json")).unwrap()).unwrap();
+    let active_via_root: OwnedActiveMetadata =
+        serde_json::from_slice(&fs::read(env.owned.join("active.json")).unwrap()).unwrap();
+    assert_eq!(active_in_version, active_via_root);
+    assert_eq!(active_in_version.version, v1.version);
+    assert_eq!(active_in_version.manifest_sha256, v1.manifest_sha256);
+
+    for dir in [
+        env.owned.clone(),
+        env.owned.join("versions"),
+        env.owned.join("staged"),
+        v1_dir.clone(),
+        v1_dir.join("bin"),
+        v1_dir.join("abi"),
+        v1_dir.join("lib"),
+        v1_dir.join("web"),
+        v1_dir.join("web/portal"),
+    ] {
+        let meta = fs::symlink_metadata(&dir).unwrap();
+        assert_eq!(
+            meta.uid(),
+            expected_uid,
+            "uid mismatch on {}",
+            dir.display()
+        );
+        assert_eq!(
+            meta.gid(),
+            expected_gid,
+            "gid mismatch on {}",
+            dir.display()
+        );
+        assert_eq!(dir_mode(&dir), 0o2775, "mode mismatch on {}", dir.display());
+    }
+    for file in [
+        v1_dir.join("bin/forge-portal"),
+        v1_dir.join("abi/abi.json"),
+        v1_dir.join("manifest.json"),
+        v1_dir.join("active.json"),
+    ] {
+        let meta = fs::symlink_metadata(&file).unwrap();
+        assert_eq!(
+            meta.uid(),
+            expected_uid,
+            "file uid mismatch on {}",
+            file.display()
+        );
+        assert_eq!(
+            meta.gid(),
+            expected_gid,
+            "file gid mismatch on {}",
+            file.display()
+        );
+    }
+    assert_eq!(dir_mode(&v1_dir.join("bin/forge-portal")), 0o755);
+
+    // Publish a newer v2 release in global-release, then run a second boot:
+    // priming MUST be a strict no-op (never overwrites an already-primed owned tree).
+    let v2 = env.publish_release(2, 'b', b"\x7fELF-portal-v2");
+    let before_second_boot = snapshot_tree(&env.owned);
+    let second = stager
+        .prime_first_boot(&source, Some(expected_uid))
+        .unwrap();
+    assert_eq!(
+        second,
+        PrimeOutcome::AlreadyPrimed {
+            version: v1.version.clone()
+        }
+    );
+    assert_eq!(snapshot_tree(&env.owned), before_second_boot);
+
+    // Boot-time repair walk succeeds with zero EPERM, and normal stager upgrade v1 -> v2 works.
+    stager.recover_pending_rotation().unwrap();
+    let emitter = OrderedEmitter::new(env.owned.clone());
+    let upgraded = stager.stage_release(&v2, &source, &emitter).unwrap();
+    assert!(matches!(
+        upgraded,
+        StageOutcome::StagedAndRestartRequested {
+            from_version: Some(ref prev),
+            ref target_version,
+            ..
+        } if prev == &v1.version && target_version == &v2.version
+    ));
+    assert_eq!(
+        fs::read_link(env.owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v2.version)
+    );
+    assert_eq!(
+        fs::read_link(env.owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v1.version)
+    );
+
+    // Also verify priming when owned_root itself does not yet exist (absent dir).
+    let absent_owned = env.root.join("absent-owned");
+    assert!(!absent_owned.exists());
+    let absent_stager = OwnedPvcStager::new(
+        fs_svc,
+        ServiceStagerConfig {
+            role: "portal".into(),
+            namespace: "mission-control".into(),
+            deployment: "forge-portal".into(),
+            owned_root: absent_owned.clone(),
+        },
+    )
+    .with_owned_dir_gid(expected_gid);
+    let primed_absent = absent_stager
+        .prime_first_boot(&source, Some(expected_uid))
+        .unwrap();
+    assert_eq!(
+        primed_absent,
+        PrimeOutcome::Primed {
+            version: v2.version.clone()
+        }
+    );
+    assert_eq!(dir_mode(&absent_owned), 0o2775);
+    assert_eq!(
+        fs::read_link(absent_owned.join("latest")).unwrap(),
+        PathBuf::from("versions").join(&v2.version)
+    );
+    assert_eq!(
+        fs::read_link(absent_owned.join("previous")).unwrap(),
+        PathBuf::from("versions").join(&v2.version)
+    );
+    assert_eq!(
+        fs::read_link(absent_owned.join("active.json")).unwrap(),
+        PathBuf::from("latest/active.json")
+    );
+}
+
 fn encode_base64_for_test(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
