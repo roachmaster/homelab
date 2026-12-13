@@ -197,8 +197,8 @@ fn prepare_candidate_covers_replay_errors_validation_and_clean_bundle_export() {
         .is_err());
 
     let quarantine = fixture.action_path("quarantine");
-    std::fs::create_dir_all(quarantine.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(quarantine.parent().unwrap(), &quarantine).unwrap();
+    let quarantine_dir = fixture.port.directory(&preparation_request()).unwrap();
+    std::os::unix::fs::symlink(&quarantine_dir, &quarantine).unwrap();
     assert!(fixture
         .port
         .prepare_candidate(&preparation_request(), &lease_ok)
@@ -319,8 +319,11 @@ fn prepare_candidate_covers_replay_errors_validation_and_clean_bundle_export() {
         None,
         Ok(vec![]),
     );
-    let bundle_path = fixture5.action_path("candidate.bundle");
-    std::fs::create_dir_all(bundle_path.parent().unwrap()).unwrap();
+    let bundle_path = fixture5
+        .port
+        .directory(&preparation_request())
+        .unwrap()
+        .join("candidate.bundle");
     std::fs::write(&bundle_path, b"synthetic-bundle-bytes").unwrap();
     fixture5.git(
         Some(&repo5),

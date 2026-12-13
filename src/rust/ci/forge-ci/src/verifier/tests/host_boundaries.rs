@@ -508,6 +508,17 @@ fn release_inventory_round_trip(peers: bool) {
     let (temp, target, assets, results, id) = fixture();
     let source = temp.0.join("source");
     fs::create_dir_all(source.join("src/rust")).unwrap();
+    fn normalize_source_tree(path: &Path, file_mode: u32) {
+        let m = path.symlink_metadata().unwrap();
+        if m.is_dir() {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o750)).unwrap();
+            for e in fs::read_dir(path).unwrap() {
+                normalize_source_tree(&e.unwrap().path(), file_mode);
+            }
+        } else {
+            fs::set_permissions(path, fs::Permissions::from_mode(file_mode)).unwrap();
+        }
+    }
     let mut profile_data = json!({"compiler_and_feature_env":{"CARGO_INCREMENTAL":"0"},"toolchain":{"cargo":"pinned"},"repo_build_config":{},"host_platform":"fixture"});
     let (policy, commands) = if peers {
         fs::write(
@@ -521,6 +532,7 @@ fn release_inventory_round_trip(peers: bool) {
             fs::write(dir.join("Cargo.toml"), format!("[workspace]\n# {owner}")).unwrap();
             fs::write(dir.join("Cargo.lock"), format!("version = 4\n# {owner}")).unwrap();
         }
+        normalize_source_tree(&source, 0o640);
         let files = release_inputs::workspace_file_map(|path| {
             fs::read(source.join(path)).map_err(|e| e.to_string())
         })
@@ -532,11 +544,7 @@ fn release_inventory_round_trip(peers: bool) {
         )
     } else {
         fs::write(source.join("src/rust/Cargo.lock"), "pinned release inputs").unwrap();
-        fs::set_permissions(
-            source.join("src/rust/Cargo.lock"),
-            fs::Permissions::from_mode(0o440),
-        )
-        .unwrap();
+        normalize_source_tree(&source, 0o440);
         (native_policy::native_policy_sha256(), Vec::new())
     };
     let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
@@ -591,6 +599,7 @@ fn release_inventory_round_trip(peers: bool) {
         let write = |name: &str, bytes: &[u8]| {
             let path = assets.join(name);
             fs::write(&path, bytes).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
             if nix::unistd::geteuid().is_root() {
                 nix::unistd::chown(
                     &path,

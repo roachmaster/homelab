@@ -1,13 +1,15 @@
-//! Host provisioning must mint the three release credentials the runner already
-//! loads, keep them pairwise disjoint, and publish the global release root.
+//! Host provisioning must mint the two release credentials the runner loads,
+//! keep them pairwise disjoint, forbid the legacy unbound artifact-fetch token,
+//! and publish a single global release root.
 
 use std::{fs, path::PathBuf};
 
-const RELEASE_TOKENS: [&str; 3] = [
-    "release-publish.token",
-    "service-stager.token",
-    "mac-node-artifact-fetch.token",
-];
+const RELEASE_TOKENS: [&str; 2] = ["release-publish.token", "service-stager.token"];
+
+const FORBIDDEN_UNBOUND_FETCH_TOKEN: &str = "mac-node-artifact-fetch.token";
+
+const EXPECTED_GLOBAL_ROOT_ENV: &str =
+    "Environment=FORGE_RELEASE_GLOBAL_ROOT=/var/lib/forge-release/global-release";
 
 const PRIOR_CREDENTIALS: [&str; 6] = [
     "token",
@@ -53,6 +55,10 @@ fn setup_runner_mints_disjoint_release_tokens_and_units_load_them() {
         script.contains("ensure_disjoint_token()"),
         "release tokens must reuse the disjoint helper"
     );
+    assert!(
+        !script.contains(FORBIDDEN_UNBOUND_FETCH_TOKEN),
+        "setup-runner.sh must not provision or reference legacy unbound {FORBIDDEN_UNBOUND_FETCH_TOKEN}; per-role mac-node-artifact-fetch.<role>.token files are the only permitted shape"
+    );
     let mut minted = Vec::new();
     for token in RELEASE_TOKENS {
         let peers = peers_for(&script, token);
@@ -77,8 +83,18 @@ fn setup_runner_mints_disjoint_release_tokens_and_units_load_them() {
     ] {
         let text = fs::read_to_string(runner_dir().join(unit)).unwrap();
         assert!(
-            text.contains("Environment=FORGE_RELEASE_GLOBAL_ROOT=/global-release"),
-            "{unit} must set FORGE_RELEASE_GLOBAL_ROOT"
+            !text.contains(FORBIDDEN_UNBOUND_FETCH_TOKEN),
+            "{unit} must not load legacy unbound {FORBIDDEN_UNBOUND_FETCH_TOKEN}; per-role mac-node-artifact-fetch.<role>.token files are the only permitted shape"
+        );
+        let global_root_lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with('#') && line.contains("FORGE_RELEASE_GLOBAL_ROOT="))
+            .collect();
+        assert_eq!(
+            global_root_lines,
+            vec![EXPECTED_GLOBAL_ROOT_ENV],
+            "{unit} must carry exactly one {EXPECTED_GLOBAL_ROOT_ENV} line"
         );
         for token in RELEASE_TOKENS {
             let entry = format!("LoadCredential={token}:/etc/homelab-forge/agent-runner/{token}");
