@@ -215,10 +215,13 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
                 chunk_count: 1,
             }),
             Some(json!({
-                "input_tokens": 1800,
-                "output_tokens": 650,
-                "latency_ms": 3100,
-                "model": "gpt-5"
+                "input_tokens": "1800",
+                "output_tokens": "650",
+                "cached_input_tokens": "0",
+                "total_tokens": "2450",
+                "source": "codex-exec-turn-v1",
+                "coverage": "complete",
+                "session_provenance": "fresh_session"
             })),
             "Candidate published for review",
             &stop_proof,
