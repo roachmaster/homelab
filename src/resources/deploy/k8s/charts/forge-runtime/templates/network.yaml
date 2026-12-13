@@ -18,6 +18,14 @@ spec:
       ports:
         - {protocol: TCP, port: {{ int $.Values.ingress.listenPort }}}
     {{- end }}
+  {{- else if and (eq .Values.role "ci") ((.Values.ci | default dict).hostDispatch) }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              forge.thedevex.com/role: branch-guardian
+      ports:
+        - {protocol: TCP, port: {{ int .Values.ci.hostDispatch.port }}}
   {{- else }}
   ingress: []
   {{- end }}
@@ -41,6 +49,15 @@ spec:
         - {protocol: TCP, port: 53}
     {{- if eq .Values.role "branch-guardian" }}
     {{- $g := .Values.guardian | default dict }}
+    {{- if $g.ciHostCidrs }}
+    - to:
+        {{- range $cidr := $g.ciHostCidrs }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: {{ int (required "guardian.ciServicePort is required for ciHostCidrs" $g.ciServicePort) }}}
+    {{- end }}
     {{- range $cidr := ($g.githubCidrs | default list) }}
     - to:
         - ipBlock:

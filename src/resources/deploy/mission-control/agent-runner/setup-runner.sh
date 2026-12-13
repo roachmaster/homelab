@@ -68,6 +68,103 @@ ensure_disjoint_token() {
     done
 }
 
+# Order-2 uses a separate commit/tree launcher, supplied in the qualified release.
+# The action-ID native verifier implements a different command contract.
+provision_order2_verifier() {
+    local launcher="$1" config_dir=/etc/homelab-forge/ci-order2
+    local binary="$release/bin/forge-ci-service" file
+    [[ $launcher =~ ^[a-zA-Z0-9_-]+$ ]] || die 'Set FORGE_ORDER2_LAUNCHER to a launcher basename in the qualified release bin directory.'
+    launcher="$release/bin/$launcher"
+    for file in "$binary" "$launcher"; do
+        [[ ! -L $file && -f $file && -x $file && $(stat -c '%u:%g:%h' "$file") == 0:0:1 ]] ||
+            die "Missing or unsafe Order-2 executable $file"
+        (( (8#$(stat -c %a "$file") & 06022) == 0 )) || die "Unsafe executable permissions $file"
+    done
+    id jenkins >/dev/null || die 'The native CI service account jenkins is required.'
+
+    local token="$secrets/ci-order2.token"
+    ensure_disjoint_token "$token" "$secrets/token" "$secrets/branch-guardian.token" \
+        "$secrets/release-publish.token" "$secrets/service-stager.token" "$secrets/coding-worker.token"
+    local bearer
+    bearer=$(<"$token")
+    [[ $bearer =~ ^[0-9a-f]{64}$ ]] || die 'Invalid Order-2 bearer token.'
+
+    install -d -m 0750 -o root -g jenkins "$config_dir"
+    jq -n --arg launcher "$launcher" '{
+        mode: "planning",
+        bind_addr: "127.0.0.1:18092",
+        state_dir: "/var/lib/forge-ci-order2",
+        results_root: "/var/lib/forge-ci-order2/results",
+        order2_command: $launcher,
+        token_file: "/run/credentials/forge-ci-order2.service/token"
+    }' | install -m 0640 -o root -g jenkins /dev/stdin "$config_dir/config.json"
+
+    cat > /etc/systemd/system/forge-ci-order2.service <<EOF
+[Unit]
+Description=Forge host Order-2 verifier
+[Service]
+User=jenkins
+Group=jenkins
+Environment=FORGE_ROLE=ci
+StateDirectory=forge-ci-order2
+UMask=0077
+LoadCredential=token:$token
+ExecStart=$binary --config $config_dir/config.json
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+EOF
+    cat > /etc/systemd/system/forge-ci-order2-proxy.socket <<'EOF'
+[Unit]
+Description=Mission Control LAN/K3s socket for Forge Order-2 dispatch
+Requires=forge-ci-order2.service
+After=forge-ci-order2.service network-online.target
+[Socket]
+ListenStream=192.168.4.162:18092
+Accept=no
+Backlog=64
+[Install]
+WantedBy=sockets.target
+EOF
+    cat > /etc/systemd/system/forge-ci-order2-proxy.service <<'EOF'
+[Unit]
+Description=Forward K3s Order-2 dispatch to the loopback verifier
+Requires=forge-ci-order2.service forge-ci-order2-proxy.socket
+After=forge-ci-order2.service forge-ci-order2-proxy.socket
+[Service]
+DynamicUser=yes
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd --exit-idle-time=infinity 127.0.0.1:18092
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+EOF
+    systemctl daemon-reload
+    systemctl enable forge-ci-order2.service
+    systemctl restart forge-ci-order2.service
+    systemctl enable --now forge-ci-order2-proxy.socket
+
+    # Verify the host proxy and service with the same credential before projecting it.
+    if ! printf 'Authorization: Bearer %s\n' "$bearer" |
+        curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 2 \
+            --header @- http://192.168.4.162:18092/health >/dev/null; then
+        die 'Forge host Order-2 dispatch did not become ready.'
+    fi
+
+    # Both consumers read the same dedicated token. Keep it out of argv and diagnostics.
+    if ! {
+        printf '%s' "$bearer" |
+            k3s kubectl create secret generic forge-branch-guardian-ci-dispatch \
+                --namespace cicd --from-file=token=/dev/stdin \
+                --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+    } 2>/dev/null; then
+        die 'Could not provision the guardian Order-2 dispatch Secret in namespace cicd.'
+    fi
+}
+
 ensure_disjoint_token "$secrets/token"
 ensure_disjoint_token "$secrets/drive-packet.token" "$secrets/token"
 ensure_disjoint_token "$secrets/github-observer.token" "$secrets/token" "$secrets/drive-packet.token"
@@ -157,6 +254,9 @@ for ((attempt=0; attempt<40; attempt++)); do
     if { printf 'Authorization: Bearer '; cat "$secrets/token"; } |
         curl -fsS --max-time 1 --header @- http://127.0.0.1:18083/health 2>/dev/null |
         jq -e '.worker_ready == true' >/dev/null; then
+        if [[ -n ${FORGE_ORDER2_LAUNCHER:-} ]]; then
+            provision_order2_verifier "$FORGE_ORDER2_LAUNCHER"
+        fi
         printf 'Forge runner is ready.\n'
         exit 0
     fi

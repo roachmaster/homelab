@@ -29,9 +29,11 @@ guardian:
   dispatchPort: 18083
   dispatchCredentialsSecret: "forge-branch-guardian-dispatch"
   # Scoped bearer token and ClusterIP Service target for Forge CI Order-2 (`guardian.order2.verify@1`) calls.
-  ciServiceName: "forge-ci-planner"
+  ciServiceName: "forge-ci-host-dispatch"
   ciServiceNamespace: "cicd"
-  ciServicePort: 8792
+  ciServicePort: 18092
+  ciHostCidrs:
+    - 192.168.4.162/32
   ciDispatchPath: "/forge/v1/dispatch"
   ciDispatchCredentialsSecret: "forge-branch-guardian-ci-dispatch"
   rcSmokeSourcePath: "/var/lib/forge/rc-source"
