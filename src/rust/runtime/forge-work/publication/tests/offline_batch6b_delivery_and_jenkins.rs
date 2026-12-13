@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -227,8 +228,10 @@ fn ci_service_client_exercises_loopback_http_submit_find_stop_and_errors() {
     let temp = std::env::temp_dir().join(format!("fpub-cisvc-{}", Uuid::new_v4()));
     let _ = std::fs::remove_dir_all(&temp);
     std::fs::create_dir_all(&temp).unwrap();
+    std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o750)).unwrap();
     let tok_file = temp.join("token");
     std::fs::write(&tok_file, "0123456789abcdef0123456789abcdef\n").unwrap();
+    std::fs::set_permissions(&tok_file, std::fs::Permissions::from_mode(0o600)).unwrap();
 
     for bad in [
         json!(null),
