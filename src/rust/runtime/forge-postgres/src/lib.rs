@@ -14,7 +14,7 @@ pub use boot::{config, publication_composition, runner_composition, worker_compo
 pub(crate) use dao::projection::{work_projection, work_projection_cicd, work_projection_review};
 pub use dao::{
     branch, branch_guardian, defect_dlq, external_adapter, gpu_worker, jetstream_outbox,
-    kernel_branch_publish, kernel_outbox, kernel_store, reconciler, retry_evidence, tx,
+    kernel_branch_publish, kernel_outbox, kernel_store, reconciler, retry_evidence, tx, work_queue,
     work_read_scope, work_rows, worker, worker_context, workflow_adapter,
 };
 pub(crate) use dao::{work_receipt_replay, work_transition};
@@ -58,6 +58,7 @@ pub use kernel_store::PgKernelStore;
 pub use manager::{PgWorkStore, ReviewPolicy};
 pub use reconciler::{ReconcilerApi, RecoveryLease};
 pub use tx::Tx;
+pub use work_queue::{PgWorkQueueStore, CLAIM_NEXT_WORK_ITEM_SQL};
 pub use worker::{
     AdvertisedProfile, AdvertisedProject, Claim, PublishReceipt, PublishResult, RenewDeadline,
     RenewStatus, ResultManifest, StopProof, WorkerApi,

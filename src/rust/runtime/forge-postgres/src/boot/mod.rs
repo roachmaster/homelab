@@ -106,9 +106,12 @@ mod workspace_grants;
 pub use workspace_grants::{register_workspace_supervisor, GrantFactory};
 
 pub mod kernel_store;
+pub mod work_queue;
 pub use crate::dao::kernel_outbox::PgKernelOutbox;
 pub use crate::dao::kernel_store::PgKernelStore;
+pub use crate::dao::work_queue::PgWorkQueueStore;
 pub use kernel_store::{
     register_kernel_outbox, register_kernel_store, KernelOutboxFactory, KernelStoreFactory,
     KERNEL_OUTBOX_BINDING, KERNEL_OUTBOX_GROUP_ID, KERNEL_STORE_BINDING, KERNEL_STORE_GROUP_ID,
 };
+pub use work_queue::{register_work_queue_store, WorkQueueStoreFactory, WORK_QUEUE_STORE_GROUP_ID};

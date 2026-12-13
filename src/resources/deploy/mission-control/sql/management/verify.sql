@@ -698,5 +698,6 @@ ORDER BY version;
 \ir verify-workspace-publish-authority.sql
 \ir verify-workspace-publish-candidate-binding.sql
 \ir verify-sdlc-febok-kernel.sql
+\ir verify-work-queue-claiming.sql
 
 COMMIT;

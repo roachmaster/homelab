@@ -64,6 +64,7 @@ pub mod work_config;
 pub mod work_error;
 pub mod work_events;
 pub mod work_payload;
+pub mod work_queue;
 pub mod work_requests;
 pub mod work_response;
 pub mod work_service;

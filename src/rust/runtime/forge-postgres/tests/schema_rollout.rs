@@ -1,7 +1,16 @@
 //! Protected-main migration checks against the standard socket-only PostgreSQL 16 fixture,
-//! plus offline M0090 SDLC/FEBOK rollout contract & fail-first mutation guards.
+//! plus offline M0090 SDLC/FEBOK and M0091 WorkState queue rollout contract & fail-first guards.
 #![cfg(feature = "test-support")]
+use forge_core::io_client::IoClient;
 use forge_postgres::pg_fixture::{pg16_available, sql_dir, DisposablePostgresCluster};
+use forge_postgres::{PgConfig, PgWorkQueueStore};
+use forge_work::kernel::VisibilityBoundary;
+use forge_work::work_queue::{
+    empty_metadata, AdvanceStageInput, BacklogEnqueueInput, BlockKind, ClaimWorkInput, IntakeKind,
+    OpenBlockDecisionInput, PacketSettleIntakeInput, PacketSliceSpec, RecordStageFactInput,
+    ResolveBlockDecisionInput, StageFact, TerminalOutcome, TerminalSettleInput, WorkItemKind,
+    WorkQueueError, WorkQueueRequest, WorkQueueResponse, WorkState,
+};
 use std::collections::BTreeSet;
 use std::sync::Barrier;
 
@@ -113,7 +122,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=87 AND name='branch_guardian_and_defects'), \
                     bool_or(version=88 AND name='workspace_publish_authority'), \
                     bool_or(version=89 AND name='workspace_publish_candidate_binding'), \
-                    bool_or(version=90 AND name='sdlc_febok_kernel') \
+                    bool_or(version=90 AND name='sdlc_febok_kernel'), \
+                    bool_or(version=91 AND name='work_queue_claiming') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -121,7 +131,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .unwrap();
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert!(row.get::<_, i32>(3) >= 90);
+        assert!(row.get::<_, i32>(3) >= 91);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -154,9 +164,14 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             row.get::<_, bool>(11),
             "migration 0090 (sdlc_febok_kernel) must be recorded"
         );
+        assert!(
+            row.get::<_, bool>(12),
+            "migration 0091 (work_queue_claiming) must be recorded"
+        );
         let policies = peer
             .query(
-                "SELECT c.relname::text, c.relrowsecurity, p.polqual IS NOT NULL, p.polwithcheck IS NOT NULL \
+                "SELECT c.relname::text, c.relrowsecurity, c.relforcerowsecurity, \
+                        p.polqual IS NOT NULL, p.polwithcheck IS NOT NULL \
                  FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid \
                  WHERE p.polrelid IN ( \
                      'forge_kernel.branch_anchors'::regclass, \
@@ -169,7 +184,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                      'forge_kernel.defect_taxonomy'::regclass, \
                      'forge_kernel.defect_rcas'::regclass, \
                      'forge_kernel.requirement_contracts'::regclass, \
-                     'forge_kernel.comprehension_manifests'::regclass \
+                     'forge_kernel.comprehension_manifests'::regclass, \
+                     'forge_kernel.project_claim_sequences'::regclass \
                  ) \
                  ORDER BY c.relname",
                 &[],
@@ -179,10 +195,17 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
         let names: Vec<String> = policies
             .iter()
             .map(|policy| {
+                let name: String = policy.get(0);
                 assert!(policy.get::<_, bool>(1));
-                assert!(policy.get::<_, bool>(2));
+                if name == "project_claim_sequences" {
+                    assert!(
+                        policy.get::<_, bool>(2),
+                        "project_claim_sequences must FORCE ROW LEVEL SECURITY"
+                    );
+                }
                 assert!(policy.get::<_, bool>(3));
-                policy.get(0)
+                assert!(policy.get::<_, bool>(4));
+                name
             })
             .collect();
         assert_eq!(
@@ -193,6 +216,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                 "comprehension_manifests",
                 "defect_rcas",
                 "defect_taxonomy",
+                "project_claim_sequences",
                 "requirement_contracts",
                 "stage_facts",
                 "transition_block_decisions",
@@ -363,12 +387,12 @@ fn live_m59_with_muse_events_and_m55_upgrades_cleanly_through_head_and_verifies(
 
     // 3. Execute full live upgrade twice (0060..HEAD + grant-runner.sql
     //    + verify.sql + verify-runner-privileges.sql) to prove both cutover
-    //    correctness and re-run idempotency with 0090 as head.
+    //    correctness and re-run idempotency with 0091 as head.
     cluster.apply_and_verify().unwrap();
     cluster.apply_and_verify().unwrap();
 
     let check_sql = concat!(
-        "SELECT (SELECT max(version) FROM forge_agent.schema_migrations) >= 90, ",
+        "SELECT (SELECT max(version) FROM forge_agent.schema_migrations) >= 91, ",
         "to_regclass('forge_agent.jenkins_events') IS NULL, ",
         "to_regclass('forge_agent.mail_threads') IS NULL, ",
         "to_regclass('forge_kernel.orchestrations') IS NOT NULL, ",
@@ -384,11 +408,15 @@ fn live_m59_with_muse_events_and_m55_upgrades_cleanly_through_head_and_verifies(
         "NOT has_table_privilege('homelab_mcp', 'forge_kernel.work_items', 'SELECT'), ",
         "NOT has_table_privilege('homelab_mcp', 'forge_kernel.dora_metrics_v', 'SELECT'), ",
         "NOT has_table_privilege('public', 'forge_kernel.work_items', 'SELECT'), ",
-        "NOT has_table_privilege('public', 'forge_kernel.dora_metrics_v', 'SELECT')",
+        "NOT has_table_privilege('public', 'forge_kernel.dora_metrics_v', 'SELECT'), ",
+        "to_regclass('forge_kernel.project_claim_sequences') IS NOT NULL, ",
+        "NOT has_table_privilege('muse_events', 'forge_kernel.project_claim_sequences', 'SELECT'), ",
+        "NOT has_table_privilege('homelab_mcp', 'forge_kernel.project_claim_sequences', 'SELECT'), ",
+        "NOT has_table_privilege('public', 'forge_kernel.project_claim_sequences', 'SELECT')",
     );
     rt.block_on(async {
         let row = peer.query_one(check_sql, &[]).await.unwrap();
-        for idx in 0..15 {
+        for idx in 0..19 {
             assert!(
                 row.get::<_, bool>(idx),
                 "live cutover invariant {idx} failed"
@@ -1261,4 +1289,876 @@ fn migration_0090_offline_rollout_contract_and_fail_first_mutations() {
     )
     .unwrap_err()
     .contains("muse_events and homelab_mcp"));
+}
+
+#[test]
+fn migration_0091_upgrades_from_0090_and_enforces_work_queue_invariants() {
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start_provisioned().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut peer = rt.block_on(cluster.connect("postgres")).unwrap();
+    let sql_dir = sql_dir();
+
+    // 1. Seed a disposable PG16 cluster strictly through 0090 with optional reader roles.
+    let apply_raw = std::fs::read_to_string(sql_dir.join("apply.sql")).unwrap();
+    let m91_marker =
+        "SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=91)";
+    let m90_prefix = apply_raw
+        .split_once(m91_marker)
+        .expect("migration 91 marker in apply.sql")
+        .0;
+    let abs_mig = format!("\\i {}/migrations/", sql_dir.display());
+    let apply_m90 = format!(
+        "{}\nCOMMIT;\n",
+        m90_prefix.replace("\\ir migrations/", &abs_mig)
+    );
+    let apply_m90_path = cluster.root.join("apply-up-to-m90.sql");
+    std::fs::write(&apply_m90_path, apply_m90).unwrap();
+
+    rt.block_on(async {
+        peer.batch_execute(
+            "CREATE ROLE muse_events LOGIN NOINHERIT; \
+             CREATE ROLE homelab_mcp LOGIN NOINHERIT;",
+        )
+        .await
+        .unwrap();
+    });
+
+    run_cluster_psql(
+        &cluster,
+        "postgres",
+        &[
+            "-d".to_string(),
+            "forge_agent".to_string(),
+            "-c".to_string(),
+            "SET ROLE forge_agent_owner".to_string(),
+            "-f".to_string(),
+            apply_m90_path.to_string_lossy().into_owned(),
+            "-f".to_string(),
+            sql_dir
+                .join("management/grant-runner.sql")
+                .to_string_lossy()
+                .into_owned(),
+            "-f".to_string(),
+            sql_dir
+                .join("management/grant-muse-read-access.sql")
+                .to_string_lossy()
+                .into_owned(),
+        ],
+    );
+
+    let pre_row = rt.block_on(async {
+        peer.query_one(
+            "SELECT max(version), to_regclass('forge_kernel.project_claim_sequences') IS NULL \
+             FROM forge_agent.schema_migrations",
+            &[],
+        )
+        .await
+        .unwrap()
+    });
+    assert_eq!(pre_row.get::<_, i32>(0), 90);
+    assert!(pre_row.get::<_, bool>(1));
+
+    // 2. Preflight ROLLBACK leaves head at 90; apply_and_verify twice advances to 91 idempotently.
+    cluster.preflight_migrations().unwrap();
+    let after_preflight: i32 = rt.block_on(async {
+        peer.query_one(
+            "SELECT max(version) FROM forge_agent.schema_migrations",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0)
+    });
+    assert_eq!(after_preflight, 90);
+
+    cluster.apply_and_verify().unwrap();
+    cluster.apply_and_verify().unwrap();
+
+    let head: i32 = rt.block_on(async {
+        peer.query_one(
+            "SELECT max(version) FROM forge_agent.schema_migrations",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0)
+    });
+    assert_eq!(head, 91, "schema_rollout head must reach migration 91");
+
+    // 3. Enroll test principals and capability grants for live PgWorkQueueStore checks.
+    rt.block_on(async {
+        peer.batch_execute(
+            "INSERT INTO forge_kernel.principals (principal_id, principal_kind, owner_id, visibility_boundary, active) \
+             VALUES \
+               ('forge_coding_worker:agy', 'worker', 'owner-a', 'internal', true), \
+               ('forge_coding_worker:codex', 'worker', 'owner-a', 'internal', true), \
+               ('forge_gpu_worker', 'worker', 'owner-a', 'internal', true); \
+             INSERT INTO forge_kernel.capability_grants (grant_id, principal_id, owner_id, project_alias, capability, visibility_boundary) \
+             VALUES \
+               ('00000000-0000-4000-8000-000000000001', 'forge_coding_worker:agy', 'owner-a', 'homelab', 'coding.task.execute', 'internal'), \
+               ('00000000-0000-4000-8000-000000000002', 'forge_coding_worker:codex', 'owner-a', 'homelab', 'coding.task.execute', 'internal'), \
+               ('00000000-0000-4000-8000-000000000003', 'forge_gpu_worker', 'owner-a', 'homelab', 'gpu.inference.execute', 'internal');",
+        )
+        .await
+        .unwrap();
+    });
+
+    // 4. Negative CHECK & FK guards on migration 0091 columns.
+    let mut agent = rt.block_on(cluster.connect("forge_agent")).unwrap();
+    rt.block_on(async {
+        expect_scoped_sqlstate(
+            &mut agent,
+            "owner-a",
+            "internal",
+            "INSERT INTO forge_kernel.work_items (owner_id, project_alias, title, work_state, claimed_by, claimed_at) \
+             VALUES ('owner-a', 'homelab', 'queued with claim', 'queued', 'forge_coding_worker:agy', clock_timestamp())",
+            "23514",
+            "queued row cannot carry claimed_by",
+        )
+        .await;
+
+        expect_scoped_sqlstate(
+            &mut agent,
+            "owner-a",
+            "internal",
+            "INSERT INTO forge_kernel.work_items (owner_id, project_alias, title, work_state, claimed_by) \
+             VALUES ('owner-a', 'homelab', 'unpaired claim', 'in_progress', 'forge_coding_worker:agy')",
+            "23514",
+            "claimed_by without claimed_at rejected",
+        )
+        .await;
+
+        expect_scoped_sqlstate(
+            &mut agent,
+            "owner-a",
+            "internal",
+            "INSERT INTO forge_kernel.work_items (owner_id, project_alias, title, work_state, claimed_by, claimed_at) \
+             VALUES ('owner-a', 'homelab', 'unknown principal', 'in_progress', 'unenrolled:worker', clock_timestamp())",
+            "23503",
+            "claimed_by must reference forge_kernel.principals",
+        )
+        .await;
+
+        expect_scoped_sqlstate(
+            &mut agent,
+            "owner-a",
+            "internal",
+            "INSERT INTO forge_kernel.work_items (owner_id, project_alias, title, intake_kind) \
+             VALUES ('owner-a', 'homelab', 'bad intake', 'legacy.intake@0')",
+            "23514",
+            "unsupported intake_kind rejected",
+        )
+        .await;
+
+        expect_scoped_sqlstate(
+            &mut agent,
+            "owner-a",
+            "internal",
+            "INSERT INTO forge_kernel.project_claim_sequences (owner_id, project_alias, claim_seq) \
+             VALUES ('owner-a', 'homelab', -1)",
+            "23514",
+            "negative claim_seq rejected",
+        )
+        .await;
+    });
+
+    // 5. End-to-end PgWorkQueueStore checks on real PG16:
+    //    - touched_files overlap inserts 'merged' dependency (disjoint inserts none)
+    //    - capability mismatch never claims
+    //    - SKIP LOCKED skips row locked by another PG16 transaction
+    //    - virtual-round aging drops dynamic_rank at round 3
+    //    - authorization_gate preserves work_state
+    //    - stage advancement gated on stage_facts + atomic terminal closure
+    let worker_cfg = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("owner-a")
+    };
+    let store = PgWorkQueueStore::new(worker_cfg, VisibilityBoundary::Internal);
+    let now_ms = 1_797_000_000_000i64;
+
+    let enq_a = match store
+        .execute(WorkQueueRequest::EnqueueBacklog(BacklogEnqueueInput {
+            work_item_id: None,
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            correlation_id: None,
+            parent_work_item_id: None,
+            work_key: Some("PG-A".into()),
+            work_kind: WorkItemKind::Feature,
+            title: "PG Slice A".into(),
+            base_rank: 10,
+            required_capability: "coding.task.execute".into(),
+            touched_files: vec!["src/shared.rs".into()],
+            explicit_dependencies: vec![],
+            policy_digest: None,
+            idempotency_key: Some("pg-a".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms,
+        }))
+        .unwrap()
+    {
+        WorkQueueResponse::Enqueued(e) => e,
+        _ => panic!("expected Enqueued"),
+    };
+    assert_eq!(enq_a.item.enqueued_at_claim_seq, 0);
+    assert_eq!(enq_a.item.intake_kind, Some(IntakeKind::WorkBacklogEnqueue));
+
+    // Overlapping touched_files inserts 'merged' edge to A.
+    let enq_b = match store
+        .execute(WorkQueueRequest::EnqueueBacklog(BacklogEnqueueInput {
+            work_item_id: None,
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            correlation_id: None,
+            parent_work_item_id: None,
+            work_key: Some("PG-B".into()),
+            work_kind: WorkItemKind::Feature,
+            title: "PG Slice B overlaps A".into(),
+            base_rank: 1,
+            required_capability: "coding.task.execute".into(),
+            touched_files: vec!["src/shared.rs".into(), "src/b.rs".into()],
+            explicit_dependencies: vec![],
+            policy_digest: None,
+            idempotency_key: Some("pg-b".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms + 10,
+        }))
+        .unwrap()
+    {
+        WorkQueueResponse::Enqueued(e) => e,
+        _ => panic!("expected Enqueued"),
+    };
+    assert_eq!(enq_b.auto_dependency_ids, vec![enq_a.item.work_item_id]);
+
+    // Disjoint touched_files inserts zero edges.
+    let enq_c = match store
+        .execute(WorkQueueRequest::EnqueueBacklog(BacklogEnqueueInput {
+            work_item_id: None,
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            correlation_id: None,
+            parent_work_item_id: None,
+            work_key: Some("PG-C".into()),
+            work_kind: WorkItemKind::Feature,
+            title: "PG Slice C disjoint".into(),
+            base_rank: 20,
+            required_capability: "coding.task.execute".into(),
+            touched_files: vec!["src/only_c.rs".into()],
+            explicit_dependencies: vec![],
+            policy_digest: None,
+            idempotency_key: Some("pg-c".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms + 20,
+        }))
+        .unwrap()
+    {
+        WorkQueueResponse::Enqueued(e) => e,
+        _ => panic!("expected Enqueued"),
+    };
+    assert!(enq_c.auto_dependency_ids.is_empty());
+
+    // Enqueue a lower-priority item at claim_seq = 0 (base_rank = 30) to verify
+    // pure-SQL virtual-round aging drops its dynamic_rank to 29 at claim_seq = 3.
+    let enq_aged = match store
+        .execute(WorkQueueRequest::EnqueueBacklog(BacklogEnqueueInput {
+            work_item_id: None,
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            correlation_id: None,
+            parent_work_item_id: None,
+            work_key: Some("PG-AGED".into()),
+            work_kind: WorkItemKind::Feature,
+            title: "PG Slice Aged".into(),
+            base_rank: 30,
+            required_capability: "coding.task.execute".into(),
+            touched_files: vec!["src/aged.rs".into()],
+            explicit_dependencies: vec![],
+            policy_digest: None,
+            idempotency_key: Some("pg-aged".into()),
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms + 25,
+        }))
+        .unwrap()
+    {
+        WorkQueueResponse::Enqueued(e) => e,
+        _ => panic!("expected Enqueued"),
+    };
+    assert_eq!(enq_aged.item.enqueued_at_claim_seq, 0);
+    assert!(enq_aged.auto_dependency_ids.is_empty());
+
+    // Capability mismatch (gpu worker cannot claim coding.task.execute).
+    let gpu_claim = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_gpu_worker".into(),
+            lease_token: uuid::Uuid::new_v4(),
+            lease_ttl_secs: 300,
+            now_unix_ms: now_ms + 30,
+        }))
+        .unwrap();
+    assert_eq!(gpu_claim, WorkQueueResponse::Claimed(None));
+
+    // Real PG16 FOR UPDATE SKIP LOCKED under live row lock contention:
+    // Lock A in a separate transaction; codex skips A (and blocked B) and claims C!
+    let mut blocker = rt.block_on(cluster.connect("forge_agent")).unwrap();
+    rt.block_on(async {
+        let tx = blocker.transaction().await.unwrap();
+        tx.execute(
+            "SELECT set_config('forge.kernel_owner', 'owner-a', true), \
+                    set_config('forge.kernel_boundary', 'internal', true)",
+            &[],
+        )
+        .await
+        .unwrap();
+        let locked_id: uuid::Uuid = tx
+            .query_one(
+                "SELECT work_item_id FROM forge_kernel.work_items \
+                  WHERE work_item_id = $1 FOR UPDATE",
+                &[&enq_a.item.work_item_id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(locked_id, enq_a.item.work_item_id);
+
+        let store_clone = store.clone();
+        let claimed_while_locked = std::thread::spawn(move || {
+            store_clone
+                .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+                    project_alias: "homelab".into(),
+                    principal_id: "forge_coding_worker:codex".into(),
+                    lease_token: uuid::Uuid::new_v4(),
+                    lease_ttl_secs: 300,
+                    now_unix_ms: now_ms + 40,
+                }))
+                .unwrap()
+        })
+        .join()
+        .unwrap();
+        let WorkQueueResponse::Claimed(Some(claimed_c)) = claimed_while_locked else {
+            panic!("SKIP LOCKED must skip locked A and claim C");
+        };
+        assert_eq!(claimed_c.item.work_item_id, enq_c.item.work_item_id);
+        assert_eq!(claimed_c.claim_seq_after, 1);
+
+        tx.rollback().await.unwrap();
+    });
+
+    // Claim A, advance to stage1_verify, record 'merged', advance to stage2_main,
+    // verify authorization_gate preserves stage2_main, resolve gate, cancel C atomically.
+    let WorkQueueResponse::Claimed(Some(claimed_a)) = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:agy".into(),
+            lease_token: uuid::Uuid::new_v4(),
+            lease_ttl_secs: 300,
+            now_unix_ms: now_ms + 50,
+        }))
+        .unwrap()
+    else {
+        panic!("expected A to be claimed");
+    };
+    assert_eq!(claimed_a.item.work_item_id, enq_a.item.work_item_id);
+    assert_eq!(claimed_a.claim_seq_after, 2);
+
+    let tree_a = "c".repeat(40);
+    let WorkQueueResponse::Advanced(a_s1) = store
+        .execute(WorkQueueRequest::AdvanceStage(AdvanceStageInput {
+            work_item_id: claimed_a.item.work_item_id,
+            expected_version: claimed_a.item.version,
+            target_state: WorkState::Stage1Verify,
+            candidate_tree_sha: Some(tree_a.clone()),
+            candidate_commit_oid: None,
+            now_unix_ms: now_ms + 60,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Advanced");
+    };
+
+    // Advancing without 'merged' fails cleanly.
+    assert_eq!(
+        store.execute(WorkQueueRequest::AdvanceStage(AdvanceStageInput {
+            work_item_id: a_s1.work_item_id,
+            expected_version: a_s1.version,
+            target_state: WorkState::Stage2Main,
+            candidate_tree_sha: None,
+            candidate_commit_oid: None,
+            now_unix_ms: now_ms + 70,
+        })),
+        Err(WorkQueueError::MissingStageFact {
+            work_item_id: a_s1.work_item_id,
+            target_state: WorkState::Stage2Main,
+            missing_fact: StageFact::Merged,
+        })
+    );
+
+    store
+        .execute(WorkQueueRequest::RecordStageFact(RecordStageFactInput {
+            project_alias: "homelab".into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            candidate_tree_sha: tree_a.clone(),
+            candidate_commit_oid: None,
+            work_item_id: Some(a_s1.work_item_id),
+            stage_fact: StageFact::Merged,
+            actor_id: "forge-ci".into(),
+            evidence_ref: "ev://pg-merged".into(),
+            artifact_sha256: None,
+            correlation_id: None,
+            metadata: empty_metadata(),
+            now_unix_ms: now_ms + 80,
+        }))
+        .unwrap();
+
+    let WorkQueueResponse::Advanced(a_s2) = store
+        .execute(WorkQueueRequest::AdvanceStage(AdvanceStageInput {
+            work_item_id: a_s1.work_item_id,
+            expected_version: a_s1.version,
+            target_state: WorkState::Stage2Main,
+            candidate_tree_sha: None,
+            candidate_commit_oid: None,
+            now_unix_ms: now_ms + 90,
+        }))
+        .unwrap()
+    else {
+        panic!("expected stage2_main");
+    };
+
+    // Open authorization gate on A at stage2_main -> work_state remains stage2_main.
+    let WorkQueueResponse::BlockOpened(gate) = store
+        .execute(WorkQueueRequest::OpenBlockDecision(
+            OpenBlockDecisionInput {
+                decision_id: None,
+                work_item_id: a_s2.work_item_id,
+                correlation_id: None,
+                transition: "stage2_main->stage3_rc".into(),
+                to_state: Some(WorkState::Stage3Rc),
+                block_kind: BlockKind::AuthorizationGate,
+                rule_id: "gate.pg_check".into(),
+                policy_version: "v1".into(),
+                evidence_ref: Some("ev://gate".into()),
+                resolution: Some("awaiting owner".into()),
+                metadata: empty_metadata(),
+                now_unix_ms: now_ms + 100,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected BlockOpened");
+    };
+    assert_eq!(gate.block_kind, BlockKind::AuthorizationGate);
+    assert!(gate.resolved_at_ms.is_none());
+
+    let WorkQueueResponse::WorkItem(Some(a_reloaded)) = store
+        .execute(WorkQueueRequest::GetWorkItem {
+            work_item_id: a_s2.work_item_id,
+        })
+        .unwrap()
+    else {
+        panic!("expected WorkItem");
+    };
+    assert_eq!(a_reloaded.work_state, WorkState::Stage2Main);
+
+    store
+        .execute(WorkQueueRequest::ResolveBlockDecision(
+            ResolveBlockDecisionInput {
+                decision_id: gate.decision_id,
+                resolved_by: "leonardo".into(),
+                resolution: Some("approved".into()),
+                now_unix_ms: now_ms + 110,
+            },
+        ))
+        .unwrap();
+
+    // Terminal settle atomically writes done + cancelled + settled_at.
+    let WorkQueueResponse::Settled(a_done) = store
+        .execute(WorkQueueRequest::SettleTerminal(TerminalSettleInput {
+            work_item_id: a_s2.work_item_id,
+            expected_version: a_s2.version,
+            outcome: TerminalOutcome::Cancelled,
+            now_unix_ms: now_ms + 120,
+        }))
+        .unwrap()
+    else {
+        panic!("expected Settled");
+    };
+    assert_eq!(a_done.work_state, WorkState::Done);
+    assert_eq!(a_done.terminal_outcome, Some(TerminalOutcome::Cancelled));
+    assert!(a_done.settled_at_ms.is_some());
+
+    // B is now unlocked because A recorded 'merged'; claiming B advances claim_seq 2 -> 3.
+    let WorkQueueResponse::Claimed(Some(claimed_b)) = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:codex".into(),
+            lease_token: uuid::Uuid::new_v4(),
+            lease_ttl_secs: 300,
+            now_unix_ms: now_ms + 130,
+        }))
+        .unwrap()
+    else {
+        panic!("expected unlocked B to be claimed");
+    };
+    assert_eq!(claimed_b.item.work_item_id, enq_b.item.work_item_id);
+    assert_eq!(claimed_b.dynamic_rank, 1);
+    assert_eq!(
+        (claimed_b.claim_seq_before, claimed_b.claim_seq_after),
+        (2, 3)
+    );
+
+    // Enqueue a drive.packet.settle@1 batch at claim_seq = 3 with base_rank = 30
+    // (dynamic_rank = 30) and overlapping intra-packet touched_files.
+    let WorkQueueResponse::PacketEnqueued(pkt_items) = store
+        .execute(WorkQueueRequest::IntakeSettledPacket(
+            PacketSettleIntakeInput {
+                project_alias: "homelab".into(),
+                visibility_boundary: VisibilityBoundary::Internal,
+                correlation_id: None,
+                policy_digest: None,
+                slices: vec![
+                    PacketSliceSpec {
+                        work_item_id: None,
+                        work_key: Some("PG-PKT-1".into()),
+                        work_kind: WorkItemKind::Feature,
+                        title: "PG Packet Slice 1".into(),
+                        base_rank: 30,
+                        required_capability: "coding.task.execute".into(),
+                        touched_files: vec!["src/pkt_shared.rs".into()],
+                        explicit_dependencies: vec![],
+                        idempotency_key: Some("pg-pkt-1".into()),
+                        metadata: empty_metadata(),
+                    },
+                    PacketSliceSpec {
+                        work_item_id: None,
+                        work_key: Some("PG-PKT-2".into()),
+                        work_kind: WorkItemKind::Feature,
+                        title: "PG Packet Slice 2".into(),
+                        base_rank: 1,
+                        required_capability: "coding.task.execute".into(),
+                        touched_files: vec!["src/pkt_shared.rs".into(), "src/pkt2.rs".into()],
+                        explicit_dependencies: vec![],
+                        idempotency_key: Some("pg-pkt-2".into()),
+                        metadata: empty_metadata(),
+                    },
+                ],
+                now_unix_ms: now_ms + 140,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected PacketEnqueued");
+    };
+    assert_eq!(pkt_items.len(), 2);
+    assert_eq!(pkt_items[0].item.enqueued_at_claim_seq, 3);
+    assert_eq!(
+        pkt_items[0].item.intake_kind,
+        Some(IntakeKind::DrivePacketSettle)
+    );
+    assert!(pkt_items[0].auto_dependency_ids.is_empty());
+    assert_eq!(pkt_items[1].item.enqueued_at_claim_seq, 3);
+    assert_eq!(
+        pkt_items[1].auto_dependency_ids,
+        vec![pkt_items[0].item.work_item_id]
+    );
+
+    // At claim_seq = 3, enq_aged (base_rank 30, enqueued at 0) has dynamic_rank = 30 - (3/3) = 29,
+    // beating fresh PKT-1 (dynamic_rank = 30) in pure SQL without any background sweep!
+    let WorkQueueResponse::Claimed(Some(claimed_aged)) = store
+        .execute(WorkQueueRequest::ClaimNext(ClaimWorkInput {
+            project_alias: "homelab".into(),
+            principal_id: "forge_coding_worker:agy".into(),
+            lease_token: uuid::Uuid::new_v4(),
+            lease_ttl_secs: 300,
+            now_unix_ms: now_ms + 150,
+        }))
+        .unwrap()
+    else {
+        panic!("expected aged item to win at claim_seq = 3");
+    };
+    assert_eq!(claimed_aged.item.work_item_id, enq_aged.item.work_item_id);
+    assert_eq!(claimed_aged.dynamic_rank, 29);
+    assert_eq!(
+        (claimed_aged.claim_seq_before, claimed_aged.claim_seq_after),
+        (3, 4)
+    );
+
+    // 6. Prove FORCE ROW LEVEL SECURITY on forge_kernel.project_claim_sequences
+    //    (even table owner forge_agent_owner sees 0 rows without matching GUCs).
+    rt.block_on(async {
+        let tx = peer.transaction().await.unwrap();
+        tx.batch_execute("SET LOCAL ROLE forge_agent_owner;")
+            .await
+            .unwrap();
+        let owner_no_guc: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM forge_kernel.project_claim_sequences",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            owner_no_guc, 0,
+            "FORCE ROW LEVEL SECURITY must hide rows from forge_agent_owner without GUCs"
+        );
+        tx.execute(
+            "SELECT set_config('forge.kernel_owner', 'owner-b', true), \
+                    set_config('forge.kernel_boundary', 'internal', true)",
+            &[],
+        )
+        .await
+        .unwrap();
+        let wrong_owner: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM forge_kernel.project_claim_sequences",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(wrong_owner, 0, "cross-owner RLS isolation failed");
+        tx.execute(
+            "SELECT set_config('forge.kernel_owner', 'owner-a', true), \
+                    set_config('forge.kernel_boundary', 'external', true)",
+            &[],
+        )
+        .await
+        .unwrap();
+        let wrong_boundary: i64 = tx
+            .query_one(
+                "SELECT count(*) FROM forge_kernel.project_claim_sequences",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(wrong_boundary, 0, "external boundary RLS isolation failed");
+        tx.commit().await.unwrap();
+    });
+}
+
+/// Offline M0091 SQL contract verifier proving migration 0091 registration,
+/// `project_claim_sequences`, additive `work_items` columns, partial claimable index,
+/// GIN `touched_files` index, ENABLE + FORCE ROW LEVEL SECURITY, owner+visibility_boundary
+/// RLS policy, and explicit PUBLIC + muse_events + homelab_mcp revokes.
+fn verify_m0091_sql_contract(
+    m0091_sql: &str,
+    apply_sql: &str,
+    grant_runner_sql: &str,
+    verify_sql: &str,
+    verify_m0091_sql: &str,
+) -> Result<(), String> {
+    let compact: String = m0091_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    // 1. Registered at head = 91 in apply.sql, grant-runner.sql, verify.sql, verify-work-queue-claiming.sql.
+    if !apply_sql.contains("\\ir migrations/0091_work_queue_claiming.sql")
+        || !apply_sql.contains("(91,'work_queue_claiming')")
+    {
+        return Err("apply.sql must register migration 91 (work_queue_claiming)".into());
+    }
+    if !grant_runner_sql.contains("version=91 AND name='work_queue_claiming'") {
+        return Err("grant-runner.sql must guard M0091 grants on version=91".into());
+    }
+    if !verify_sql.contains("\\ir verify-work-queue-claiming.sql") {
+        return Err("verify.sql must include verify-work-queue-claiming.sql".into());
+    }
+    if !verify_m0091_sql.contains("version = 91 AND name = 'work_queue_claiming'") {
+        return Err("verify-work-queue-claiming.sql must check version 91".into());
+    }
+    if !verify_m0091_sql.contains("c.relrowsecurity")
+        || !verify_m0091_sql.contains("c.relforcerowsecurity")
+    {
+        return Err(
+            "verify-work-queue-claiming.sql must prove BOTH relrowsecurity and relforcerowsecurity"
+                .into(),
+        );
+    }
+
+    // 2. project_claim_sequences table & claim_seq column.
+    if !compact.contains("CREATE TABLE forge_kernel.project_claim_sequences (") {
+        return Err("missing CREATE TABLE forge_kernel.project_claim_sequences".into());
+    }
+    if !compact.contains("claim_seq bigint NOT NULL DEFAULT 0") {
+        return Err(
+            "project_claim_sequences must define claim_seq bigint NOT NULL DEFAULT 0".into(),
+        );
+    }
+
+    // 3. Required additive columns on forge_kernel.work_items.
+    for col_needle in [
+        "ADD COLUMN base_rank integer NOT NULL DEFAULT 100",
+        "ADD COLUMN enqueued_at_claim_seq bigint NOT NULL DEFAULT 0",
+        "ADD COLUMN required_capability text NOT NULL DEFAULT 'coding.task.execute'",
+        "ADD COLUMN claimed_by text",
+        "ADD COLUMN claimed_at timestamptz",
+        "ADD COLUMN lease_token uuid",
+        "ADD COLUMN lease_expires_at timestamptz",
+        "ADD COLUMN touched_files text[] NOT NULL DEFAULT ARRAY[]::text[]",
+        "ADD COLUMN intake_kind text",
+        "ADD COLUMN idempotency_key text",
+        "ADD COLUMN version bigint NOT NULL DEFAULT 1",
+    ] {
+        if !compact.contains(col_needle) {
+            return Err(format!("missing additive work_items column: {col_needle}"));
+        }
+    }
+
+    // 4. Partial claimable index on queued state + GIN index on touched_files.
+    if !compact.contains("CREATE INDEX work_items_queued_claimable_idx ON forge_kernel.work_items")
+        || !compact.contains("WHERE work_state = 'queued';")
+    {
+        return Err(
+            "missing partial claimable index work_items_queued_claimable_idx WHERE work_state = 'queued'"
+                .into(),
+        );
+    }
+    if !compact.contains(
+        "CREATE INDEX work_items_touched_files_gin_idx ON forge_kernel.work_items USING gin (touched_files)",
+    ) {
+        return Err("missing GIN index work_items_touched_files_gin_idx on touched_files".into());
+    }
+
+    // 5. M59 ACL & RLS GUARD: ENABLE + FORCE ROW LEVEL SECURITY + owner/visibility_boundary policy
+    //    + explicit REVOKE ALL from PUBLIC, muse_events, homelab_mcp.
+    if !compact
+        .contains("ALTER TABLE forge_kernel.project_claim_sequences ENABLE ROW LEVEL SECURITY;")
+    {
+        return Err(
+            "missing ENABLE ROW LEVEL SECURITY on forge_kernel.project_claim_sequences".into(),
+        );
+    }
+    if !compact
+        .contains("ALTER TABLE forge_kernel.project_claim_sequences FORCE ROW LEVEL SECURITY;")
+    {
+        return Err(
+            "missing FORCE ROW LEVEL SECURITY on forge_kernel.project_claim_sequences".into(),
+        );
+    }
+    if !compact.contains(
+        "CREATE POLICY project_claim_sequences_boundary_isolation ON forge_kernel.project_claim_sequences",
+    ) || !compact.contains("forge.kernel_owner")
+        || !compact.contains("forge.kernel_boundary")
+        || !compact.contains("visibility_boundary = 'external'")
+    {
+        return Err(
+            "missing owner + visibility_boundary RLS policy on forge_kernel.project_claim_sequences"
+                .into(),
+        );
+    }
+    if !compact.contains("REVOKE ALL ON TABLE forge_kernel.project_claim_sequences FROM PUBLIC;") {
+        return Err(
+            "missing explicit REVOKE ALL FROM PUBLIC on forge_kernel.project_claim_sequences"
+                .into(),
+        );
+    }
+    if !compact.contains("ARRAY['muse_events', 'homelab_mcp']")
+        || !compact.contains("REVOKE ALL ON TABLE forge_kernel.project_claim_sequences FROM %I")
+    {
+        return Err("missing explicit REVOKE ALL for muse_events and homelab_mcp in 0091".into());
+    }
+
+    Ok(())
+}
+
+#[test]
+fn migration_0091_offline_rollout_contract_and_fail_first_mutations() {
+    let dir = sql_dir();
+    let m0091 =
+        std::fs::read_to_string(dir.join("migrations/0091_work_queue_claiming.sql")).unwrap();
+    let apply = std::fs::read_to_string(dir.join("apply.sql")).unwrap();
+    let grant_runner = std::fs::read_to_string(dir.join("management/grant-runner.sql")).unwrap();
+    let verify = std::fs::read_to_string(dir.join("management/verify.sql")).unwrap();
+    let verify_m0091 =
+        std::fs::read_to_string(dir.join("management/verify-work-queue-claiming.sql")).unwrap();
+
+    // Positive: actual checked-in M0091 satisfies every invariant.
+    verify_m0091_sql_contract(&m0091, &apply, &grant_runner, &verify, &verify_m0091)
+        .expect("checked-in M0091 must satisfy full rollout contract");
+
+    // Negative / fail-first proofs: stripping any required invariant MUST fail.
+    let no_force_rls = m0091.replace(
+        "ALTER TABLE forge_kernel.project_claim_sequences FORCE ROW LEVEL SECURITY;",
+        "",
+    );
+    assert!(verify_m0091_sql_contract(
+        &no_force_rls,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0091
+    )
+    .unwrap_err()
+    .contains("FORCE ROW LEVEL SECURITY"));
+
+    let no_enable_rls = m0091.replace(
+        "ALTER TABLE forge_kernel.project_claim_sequences ENABLE ROW LEVEL SECURITY;",
+        "",
+    );
+    assert!(verify_m0091_sql_contract(
+        &no_enable_rls,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0091
+    )
+    .unwrap_err()
+    .contains("ENABLE ROW LEVEL SECURITY"));
+
+    let no_public_revoke = m0091.replace(
+        "REVOKE ALL ON TABLE forge_kernel.project_claim_sequences FROM PUBLIC;",
+        "",
+    );
+    assert!(verify_m0091_sql_contract(
+        &no_public_revoke,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0091
+    )
+    .unwrap_err()
+    .contains("REVOKE ALL FROM PUBLIC"));
+
+    let no_optional_readers =
+        m0091.replace("ARRAY['muse_events', 'homelab_mcp']", "ARRAY[]::text[]");
+    assert!(verify_m0091_sql_contract(
+        &no_optional_readers,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0091
+    )
+    .unwrap_err()
+    .contains("muse_events and homelab_mcp"));
+
+    let no_partial_idx = m0091.replace("WHERE work_state = 'queued';", ";");
+    assert!(verify_m0091_sql_contract(
+        &no_partial_idx,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0091
+    )
+    .unwrap_err()
+    .contains("work_items_queued_claimable_idx"));
+
+    let no_touched_files = m0091.replace(
+        "ADD COLUMN touched_files text[] NOT NULL DEFAULT ARRAY[]::text[]",
+        "ADD COLUMN files text[] NOT NULL DEFAULT ARRAY[]::text[]",
+    );
+    assert!(verify_m0091_sql_contract(
+        &no_touched_files,
+        &apply,
+        &grant_runner,
+        &verify,
+        &verify_m0091
+    )
+    .unwrap_err()
+    .contains("touched_files"));
 }

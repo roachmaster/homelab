@@ -1,0 +1,432 @@
+//! Capability service for the mechanical `WorkState` queue (`work.backlog.enqueue@1`,
+//! `drive.packet.settle@1`, agent-agnostic claiming, stage advancement, terminal closure,
+//! and authorization-gate block decisions).
+
+use super::port::{WorkQueueRequest, WorkQueueResponse};
+use super::types::{
+    empty_metadata, validate_owner_id, validate_project_alias, AdvanceStageInput,
+    BacklogEnqueueInput, BlockKind, ClaimWorkInput, ClaimedWorkItem, EnqueuedWorkItem,
+    OpenBlockDecisionInput, PacketSettleIntakeInput, PacketSliceSpec, RecordStageFactInput,
+    ResolveBlockDecisionInput, StageFact, StageFactRecord, TerminalOutcome, TerminalSettleInput,
+    TransitionBlockDecision, WorkDependencyEdge, WorkItemRecord, WorkQueueError, WorkState,
+    DEFAULT_LEASE_TTL_SECS,
+};
+use crate::drive_packet::DrivePacketSettled;
+use crate::kernel::VisibilityBoundary;
+use forge_core::io_client::IoClient;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+
+pub type ClockMsFn = Arc<dyn Fn() -> i64 + Send + Sync>;
+
+fn system_clock_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Mechanical `WorkState` queue service operating strictly behind a `WorkQueueRequest` `IoClient`.
+#[derive(Clone)]
+pub struct WorkQueueService<S> {
+    owner_id: String,
+    allowed_projects: BTreeSet<String>,
+    store: S,
+    clock_ms: ClockMsFn,
+}
+
+impl<S> WorkQueueService<S> {
+    pub fn new(
+        owner_id: impl Into<String>,
+        allowed_projects: BTreeSet<String>,
+        store: S,
+    ) -> Result<Self, WorkQueueError> {
+        Self::with_clock(owner_id, allowed_projects, store, Arc::new(system_clock_ms))
+    }
+
+    pub fn with_clock(
+        owner_id: impl Into<String>,
+        allowed_projects: BTreeSet<String>,
+        store: S,
+        clock_ms: ClockMsFn,
+    ) -> Result<Self, WorkQueueError> {
+        let owner_id = owner_id.into();
+        validate_owner_id(&owner_id)?;
+        if allowed_projects.is_empty() {
+            return Err(WorkQueueError::Validation(
+                "allowed_projects must contain at least one project_alias".into(),
+            ));
+        }
+        for project in &allowed_projects {
+            validate_project_alias(project)?;
+        }
+        Ok(Self {
+            owner_id,
+            allowed_projects,
+            store,
+            clock_ms,
+        })
+    }
+
+    pub fn owner_id(&self) -> &str {
+        &self.owner_id
+    }
+
+    pub fn allowed_projects(&self) -> &BTreeSet<String> {
+        &self.allowed_projects
+    }
+
+    pub fn store(&self) -> &S {
+        &self.store
+    }
+
+    fn ensure_project_allowed(&self, project_alias: &str) -> Result<(), WorkQueueError> {
+        if !self.allowed_projects.contains(project_alias) {
+            return Err(WorkQueueError::Unauthorized(format!(
+                "project `{project_alias}` is not allowed for this WorkQueueService"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl<S> WorkQueueService<S>
+where
+    S: IoClient<Request = WorkQueueRequest, Response = WorkQueueResponse, Error = WorkQueueError>,
+{
+    /// Admit a `work.backlog.enqueue@1` item into `'queued'`.
+    pub fn enqueue_backlog(
+        &self,
+        mut input: BacklogEnqueueInput,
+    ) -> Result<EnqueuedWorkItem, WorkQueueError> {
+        self.ensure_project_allowed(&input.project_alias)?;
+        if input.now_unix_ms == 0 {
+            input.now_unix_ms = (self.clock_ms)();
+        }
+        let input = input.normalize_and_validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::EnqueueBacklog(input))?
+        {
+            WorkQueueResponse::Enqueued(item) => Ok(item),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for EnqueueBacklog".into(),
+            )),
+        }
+    }
+
+    /// Admit unpacked slices from a `drive.packet.settle@1` settlement into `'queued'`.
+    pub fn intake_settled_packet(
+        &self,
+        mut input: PacketSettleIntakeInput,
+    ) -> Result<Vec<EnqueuedWorkItem>, WorkQueueError> {
+        self.ensure_project_allowed(&input.project_alias)?;
+        if input.now_unix_ms == 0 {
+            input.now_unix_ms = (self.clock_ms)();
+        }
+        let input = input.normalize_and_validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::IntakeSettledPacket(input))?
+        {
+            WorkQueueResponse::PacketEnqueued(items) => Ok(items),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for IntakeSettledPacket".into(),
+            )),
+        }
+    }
+
+    /// Bridge a succeeded `DrivePacketSettled` receipt directly into `drive.packet.settle@1`
+    /// queue intake. Rejects failed settlements before touching the store.
+    pub fn intake_from_drive_packet_settled(
+        &self,
+        settled: &DrivePacketSettled,
+        visibility_boundary: VisibilityBoundary,
+        policy_digest: Option<String>,
+        slices: Vec<PacketSliceSpec>,
+    ) -> Result<Vec<EnqueuedWorkItem>, WorkQueueError> {
+        if settled.status != "succeeded" {
+            return Err(WorkQueueError::Validation(format!(
+                "cannot enqueue slices from non-succeeded drive.packet.settle status `{}`",
+                settled.status
+            )));
+        }
+        self.intake_settled_packet(PacketSettleIntakeInput {
+            project_alias: settled.project_alias.clone(),
+            visibility_boundary,
+            correlation_id: Some(settled.correlation_id),
+            policy_digest,
+            slices,
+            now_unix_ms: (self.clock_ms)(),
+        })
+    }
+
+    /// Claim the highest-priority (lowest `dynamic_rank`) claimable item for `principal_id`.
+    pub fn claim_next(
+        &self,
+        project_alias: impl Into<String>,
+        principal_id: impl Into<String>,
+        lease_token: Uuid,
+        lease_ttl_secs: Option<u64>,
+    ) -> Result<Option<ClaimedWorkItem>, WorkQueueError> {
+        let project_alias = project_alias.into();
+        self.ensure_project_allowed(&project_alias)?;
+        let input = ClaimWorkInput {
+            project_alias,
+            principal_id: principal_id.into(),
+            lease_token,
+            lease_ttl_secs: lease_ttl_secs.unwrap_or(DEFAULT_LEASE_TTL_SECS),
+            now_unix_ms: (self.clock_ms)(),
+        };
+        input.validate()?;
+        match self.store.execute(WorkQueueRequest::ClaimNext(input))? {
+            WorkQueueResponse::Claimed(claimed) => Ok(claimed),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ClaimNext".into(),
+            )),
+        }
+    }
+
+    /// Append one immutable stage fact (`merged`, `main_embedded_passed`, `rc_passed`,
+    /// `deployed`, `qa_passed`).
+    pub fn record_stage_fact(
+        &self,
+        mut input: RecordStageFactInput,
+    ) -> Result<(StageFactRecord, bool), WorkQueueError> {
+        self.ensure_project_allowed(&input.project_alias)?;
+        if input.now_unix_ms == 0 {
+            input.now_unix_ms = (self.clock_ms)();
+        }
+        input.validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::RecordStageFact(input))?
+        {
+            WorkQueueResponse::StageFactRecorded {
+                fact,
+                already_recorded,
+            } => Ok((fact, already_recorded)),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for RecordStageFact".into(),
+            )),
+        }
+    }
+
+    /// Advance a work item to the next pipeline stage after verifying its required stage fact(s).
+    pub fn advance_stage(
+        &self,
+        mut input: AdvanceStageInput,
+    ) -> Result<WorkItemRecord, WorkQueueError> {
+        if input.now_unix_ms == 0 {
+            input.now_unix_ms = (self.clock_ms)();
+        }
+        input.validate()?;
+        match self.store.execute(WorkQueueRequest::AdvanceStage(input))? {
+            WorkQueueResponse::Advanced(item) => Ok(item),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for AdvanceStage".into(),
+            )),
+        }
+    }
+
+    /// Atomically move a work item to `done` with `terminal_outcome` + `settled_at`.
+    pub fn settle_terminal(
+        &self,
+        work_item_id: Uuid,
+        expected_version: i64,
+        outcome: TerminalOutcome,
+    ) -> Result<WorkItemRecord, WorkQueueError> {
+        let input = TerminalSettleInput {
+            work_item_id,
+            expected_version,
+            outcome,
+            now_unix_ms: (self.clock_ms)(),
+        };
+        input.validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::SettleTerminal(input))?
+        {
+            WorkQueueResponse::Settled(item) => Ok(item),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for SettleTerminal".into(),
+            )),
+        }
+    }
+
+    /// Open a persisted `authorization_gate` `TransitionBlockDecision` (`resolved_at = None`)
+    /// without altering the work item's `work_state`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_authorization_gate(
+        &self,
+        work_item_id: Uuid,
+        transition: impl Into<String>,
+        to_state: Option<WorkState>,
+        rule_id: impl Into<String>,
+        policy_version: impl Into<String>,
+        evidence_ref: Option<String>,
+        resolution: Option<String>,
+    ) -> Result<TransitionBlockDecision, WorkQueueError> {
+        let input = OpenBlockDecisionInput {
+            decision_id: None,
+            work_item_id,
+            correlation_id: None,
+            transition: transition.into(),
+            to_state,
+            block_kind: BlockKind::AuthorizationGate,
+            rule_id: rule_id.into(),
+            policy_version: policy_version.into(),
+            evidence_ref,
+            resolution,
+            metadata: empty_metadata(),
+            now_unix_ms: (self.clock_ms)(),
+        };
+        input.validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::OpenBlockDecision(input))?
+        {
+            WorkQueueResponse::BlockOpened(decision) => Ok(decision),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for OpenBlockDecision".into(),
+            )),
+        }
+    }
+
+    /// Open any typed `TransitionBlockDecision` (`unmet_dependency`, `stage_failure`,
+    /// `authorization_gate`) without changing `work_state`.
+    pub fn open_block_decision(
+        &self,
+        mut input: OpenBlockDecisionInput,
+    ) -> Result<TransitionBlockDecision, WorkQueueError> {
+        if input.now_unix_ms == 0 {
+            input.now_unix_ms = (self.clock_ms)();
+        }
+        input.validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::OpenBlockDecision(input))?
+        {
+            WorkQueueResponse::BlockOpened(decision) => Ok(decision),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for OpenBlockDecision".into(),
+            )),
+        }
+    }
+
+    /// Resolve an open `TransitionBlockDecision`.
+    pub fn resolve_block_decision(
+        &self,
+        decision_id: Uuid,
+        resolved_by: impl Into<String>,
+        resolution: Option<String>,
+    ) -> Result<TransitionBlockDecision, WorkQueueError> {
+        let input = ResolveBlockDecisionInput {
+            decision_id,
+            resolved_by: resolved_by.into(),
+            resolution,
+            now_unix_ms: (self.clock_ms)(),
+        };
+        input.validate()?;
+        match self
+            .store
+            .execute(WorkQueueRequest::ResolveBlockDecision(input))?
+        {
+            WorkQueueResponse::BlockResolved(decision) => Ok(decision),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ResolveBlockDecision".into(),
+            )),
+        }
+    }
+
+    pub fn get_work_item(
+        &self,
+        work_item_id: Uuid,
+    ) -> Result<Option<WorkItemRecord>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::GetWorkItem { work_item_id })?
+        {
+            WorkQueueResponse::WorkItem(item) => Ok(item),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for GetWorkItem".into(),
+            )),
+        }
+    }
+
+    pub fn list_dependencies(
+        &self,
+        work_item_id: Uuid,
+    ) -> Result<Vec<WorkDependencyEdge>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::ListDependencies { work_item_id })?
+        {
+            WorkQueueResponse::Dependencies(edges) => Ok(edges),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ListDependencies".into(),
+            )),
+        }
+    }
+
+    pub fn list_open_blocks(
+        &self,
+        work_item_id: Uuid,
+    ) -> Result<Vec<TransitionBlockDecision>, WorkQueueError> {
+        match self
+            .store
+            .execute(WorkQueueRequest::ListOpenBlocks { work_item_id })?
+        {
+            WorkQueueResponse::OpenBlocks(blocks) => Ok(blocks),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for ListOpenBlocks".into(),
+            )),
+        }
+    }
+
+    pub fn current_claim_seq(
+        &self,
+        project_alias: impl Into<String>,
+    ) -> Result<i64, WorkQueueError> {
+        let project_alias = project_alias.into();
+        self.ensure_project_allowed(&project_alias)?;
+        match self
+            .store
+            .execute(WorkQueueRequest::CurrentClaimSeq { project_alias })?
+        {
+            WorkQueueResponse::ClaimSeq(seq) => Ok(seq),
+            _ => Err(WorkQueueError::Store(
+                "unexpected store response for CurrentClaimSeq".into(),
+            )),
+        }
+    }
+
+    /// Convenience helper confirming `stage_fact` was recorded for a candidate tree.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_stage_fact_simple(
+        &self,
+        project_alias: impl Into<String>,
+        candidate_tree_sha: impl Into<String>,
+        work_item_id: Option<Uuid>,
+        stage_fact: StageFact,
+        actor_id: impl Into<String>,
+        evidence_ref: impl Into<String>,
+    ) -> Result<(StageFactRecord, bool), WorkQueueError> {
+        self.record_stage_fact(RecordStageFactInput {
+            project_alias: project_alias.into(),
+            visibility_boundary: VisibilityBoundary::Internal,
+            candidate_tree_sha: candidate_tree_sha.into(),
+            candidate_commit_oid: None,
+            work_item_id,
+            stage_fact,
+            actor_id: actor_id.into(),
+            evidence_ref: evidence_ref.into(),
+            artifact_sha256: None,
+            correlation_id: None,
+            metadata: empty_metadata(),
+            now_unix_ms: (self.clock_ms)(),
+        })
+    }
+}
