@@ -66,6 +66,15 @@ pub enum TransitionAction {
         blocker_code: String,
         detail: String,
     },
+    RecordStageOneEvidence {
+        stage: String,
+        locator: String,
+        evidence_rule: String,
+        suite: String,
+        execution_profile: String,
+        policy_version: String,
+        candidate_tree_sha: String,
+    },
     CompleteSucceeded {
         lease_token: Option<Uuid>,
         final_stage: String,
@@ -447,6 +456,39 @@ pub fn evaluate_transition(
                 stage: head.current_stage.clone(),
                 blocker_code: blocker_code.clone(),
                 detail: detail.clone(),
+            }
+        }
+        TransitionAction::RecordStageOneEvidence {
+            stage,
+            locator,
+            evidence_rule,
+            suite,
+            execution_profile,
+            policy_version,
+            candidate_tree_sha,
+        } => {
+            if cmd.artifact_sha256.is_none() {
+                return Err(KernelError::Validation(
+                    "Stage-1 evidence transition requires artifact_sha256".into(),
+                ));
+            }
+            super::stage1_evidence::validate_stage1_fields(
+                stage,
+                locator,
+                evidence_rule,
+                suite,
+                execution_profile,
+                policy_version,
+                candidate_tree_sha,
+            )?;
+            SubEventPayload::StageOneEvidence {
+                stage: stage.clone(),
+                locator: locator.clone(),
+                evidence_rule: evidence_rule.clone(),
+                suite: suite.clone(),
+                execution_profile: execution_profile.clone(),
+                policy_version: policy_version.clone(),
+                candidate_tree_sha: candidate_tree_sha.clone(),
             }
         }
         TransitionAction::CompleteSucceeded {

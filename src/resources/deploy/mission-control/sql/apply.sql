@@ -653,6 +653,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=91) A
 \ir migrations/0091_work_queue_claiming.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(91,'work_queue_claiming');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=92) AS apply_0092
+\gset
+\if :apply_0092
+\ir migrations/0092_stage1_evidence_authority.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(92,'stage1_evidence_authority');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

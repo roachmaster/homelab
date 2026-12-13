@@ -2,14 +2,23 @@
 
 use super::fsm::{evaluate_start, evaluate_transition, TransitionAction, TransitionCommand};
 use super::port::{ClaimSpec, CommittedEvent, KernelStoreRequest, KernelStoreResponse};
+use super::stage1_evidence::{Stage1EvidenceAppendInput, Stage1EvidenceRule};
 use super::types::{
     ArtifactBlob, KernelError, OrchestrationHead, OrchestrationStatus, OutboxRecord, OutboxWakeup,
     SubEventPayload, SubEventRecord, VisibilityBoundary,
 };
 use forge_core::io_client::IoClient;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+
+#[path = "memory_stage1.rs"]
+mod memory_stage1;
+use memory_stage1::{
+    MemoryCapabilityGrant, MemoryPrincipal, MemorySessionBinding, MemoryStage1Attestation,
+    MemoryWorkItemBinding,
+};
 
 const MAX_OUTBOX_BATCH: usize = 256;
 
@@ -20,6 +29,12 @@ struct Backing {
     artifacts: BTreeMap<String, ArtifactBlob>,
     outbox: Vec<OutboxRecord>,
     next_outbox_seq: i64,
+    frozen_policies: BTreeMap<String, (String, Value)>,
+    principals: BTreeMap<String, MemoryPrincipal>,
+    capability_grants: Vec<MemoryCapabilityGrant>,
+    session_bindings: BTreeMap<String, MemorySessionBinding>,
+    stage1_attestations: Vec<MemoryStage1Attestation>,
+    work_items: BTreeMap<Uuid, MemoryWorkItemBinding>,
 }
 
 /// Thread-safe in-memory `IoClient` honoring identical CAS, idempotency, and RLS rules as Postgres.
@@ -27,6 +42,7 @@ struct Backing {
 pub struct MemoryKernelStore {
     owner_id: String,
     visibility_boundary: VisibilityBoundary,
+    session_role: Option<String>,
     backing: Arc<Mutex<Backing>>,
 }
 
@@ -35,6 +51,7 @@ impl MemoryKernelStore {
         Self {
             owner_id: owner_id.into(),
             visibility_boundary,
+            session_role: None,
             backing: Arc::new(Mutex::new(Backing::default())),
         }
     }
@@ -44,6 +61,7 @@ impl MemoryKernelStore {
         Self {
             owner_id: self.owner_id.clone(),
             visibility_boundary,
+            session_role: self.session_role.clone(),
             backing: Arc::clone(&self.backing),
         }
     }
@@ -57,6 +75,17 @@ impl MemoryKernelStore {
         Self {
             owner_id: owner_id.into(),
             visibility_boundary,
+            session_role: self.session_role.clone(),
+            backing: Arc::clone(&self.backing),
+        }
+    }
+
+    /// Share the same backing state under a specific authenticated DB session role (`session_user`).
+    pub fn with_session_role(&self, db_role: impl Into<String>) -> Self {
+        Self {
+            owner_id: self.owner_id.clone(),
+            visibility_boundary: self.visibility_boundary,
+            session_role: Some(db_role.into()),
             backing: Arc::clone(&self.backing),
         }
     }
@@ -526,10 +555,51 @@ impl IoClient for MemoryKernelStore {
                 if let Some(w) = &wakeup {
                     super::relay::validate_outbox_delivery(command.sub_event_id, w)?;
                 }
+                if let TransitionAction::RecordStageOneEvidence {
+                    stage,
+                    locator,
+                    evidence_rule,
+                    suite,
+                    execution_profile,
+                    policy_version,
+                    candidate_tree_sha,
+                } = &command.action
+                {
+                    let art = artifact.ok_or_else(|| {
+                        KernelError::Validation(
+                            "Stage-1 evidence transition requires matching artifact bytes".into(),
+                        )
+                    })?;
+                    let rule = Stage1EvidenceRule::parse(evidence_rule)?;
+                    let input = Stage1EvidenceAppendInput {
+                        correlation_id,
+                        expected_version,
+                        expected_last_seq,
+                        sub_event_id: command.sub_event_id,
+                        node_name: command.node_name.clone(),
+                        claimed_actor_id: Some(command.actor_id.clone()),
+                        idempotency_key: command.idempotency_key.clone(),
+                        causation_ids: command.causation_ids.clone(),
+                        stage: stage.clone(),
+                        locator: locator.clone(),
+                        evidence_rule: rule,
+                        suite: suite.clone(),
+                        execution_profile: execution_profile.clone(),
+                        policy_version: policy_version.clone(),
+                        candidate_tree_sha: candidate_tree_sha.clone(),
+                        artifact: art,
+                        now_unix_ms,
+                    };
+                    let committed =
+                        self.append_stage1_evidence_committed(&input, wakeup.as_ref())?;
+                    return Ok(KernelStoreResponse::Committed(committed));
+                }
+
                 let mut guard = self
                     .backing
                     .lock()
                     .map_err(|_| KernelError::Store("memory kernel lock poisoned".into()))?;
+                self.check_actor_not_reserved(&guard, &command.actor_id)?;
                 let current = guard
                     .orchestrations
                     .get(&correlation_id)

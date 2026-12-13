@@ -136,6 +136,47 @@ pub(crate) fn validate_artifact_binding(
     Ok(())
 }
 
+pub(crate) fn verify_artifact_entitlement_tx(
+    tx: &mut Tx<'_, '_>,
+    owner_id: &str,
+    visibility_boundary: VisibilityBoundary,
+    referenced_sha: Option<&str>,
+    supplied: Option<&ArtifactBlob>,
+) -> Result<(), KernelError> {
+    validate_artifact_binding(referenced_sha, supplied)?;
+    let Some(digest) = referenced_sha else {
+        return Ok(());
+    };
+    if supplied.is_some() {
+        return Ok(());
+    }
+    let boundary = visibility_boundary.as_str();
+    let rows = tx
+        .query_rows(
+            "SELECT 1 AS entitled \
+               FROM forge_kernel.artifacts a \
+              WHERE a.sha256 = $1 \
+                AND EXISTS ( \
+                    SELECT 1 \
+                      FROM forge_kernel.sub_events se \
+                      JOIN forge_kernel.orchestrations o \
+                        ON o.correlation_id = se.correlation_id \
+                     WHERE se.artifact_sha256 = a.sha256 \
+                       AND o.owner_id = $2 \
+                       AND ($3 = 'internal' OR o.visibility_boundary = 'external') \
+                ) \
+              LIMIT 1",
+            &[&digest, &owner_id, &boundary],
+        )
+        .map_err(map_adapter_err)?;
+    if rows.is_empty() {
+        return Err(KernelError::Unauthorized(format!(
+            "store ({owner_id}, {boundary}) is not entitled to reference artifact `{digest}` without supplying matching bytes"
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) fn required_start_capability(actor_id: &str, node_name: &str) -> Option<&'static str> {
     if actor_id == "mcp.drive_packet" || node_name == "drive.packet_notified" {
         Some("drive.packet.notify")
@@ -143,6 +184,25 @@ pub(crate) fn required_start_capability(actor_id: &str, node_name: &str) -> Opti
         Some("git.github.event.ingest")
     } else if actor_id == "forge_branch_guardian" {
         Some("guardian.turn.claim")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn required_transition_capability(
+    actor_id: &str,
+    node_name: &str,
+) -> Option<&'static str> {
+    if actor_id == "forge-ci-verifier" || node_name.starts_with("stage1.") {
+        Some(forge_work::kernel::STAGE1_VERIFY_CAPABILITY)
+    } else if actor_id == "forge_branch_guardian" {
+        Some("guardian.turn.settle")
+    } else if actor_id == "mac.worker.mac-mini-drive-01" {
+        if node_name == "drive.packet_leased" {
+            Some("drive.packet.claim")
+        } else {
+            Some("drive.packet.settle")
+        }
     } else {
         None
     }
