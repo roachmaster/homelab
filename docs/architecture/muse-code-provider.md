@@ -1,5 +1,7 @@
 # Muse Code provider
 
+> Historical schema 19 checkpoint. See the Muse contract and runtime source for current admission. [Current reference](muse-agent.md)
+
 Status: source implementation for schema19 / `forge-coding-v10`. Muse email
 remains the primary integration. Native Muse execution defaults **disabled** in
 both admission and worker configuration; metadata-only selection never enables

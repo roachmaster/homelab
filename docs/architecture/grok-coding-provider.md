@@ -1,5 +1,7 @@
 # Grok coding provider
 
+> Historical provider checkpoint. Use the runtime and infrastructure guides for current feature selection and composition. [Current reference](../../src/rust/runtime/README.md)
+
 Status: source support for Grok1.0.92 (`b06756fd6256`), policy9 and additive
 migration0018. This page does not claim that the provider is deployed or that
 an authenticated account has an available allowance. Grok execution defaults

@@ -56,4 +56,4 @@ tested in the HTTPS package.
 
 A second adapter implements this same port and owns its own wire codec/security
 boundary. It must preserve these behavioral guarantees, not just compile against
-the trait. See the [assembly and request design](../../../docs/architecture/remote-node-info.md).
+the trait. See the [assembly and request design](../../../../docs/architecture/remote-node-info.md).

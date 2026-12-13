@@ -1,5 +1,7 @@
 # Agent review and repair loop
 
+> Historical feedback-loop design and source checkpoint. The runtime guide owns the current workflow contracts. [Current reference](../../src/rust/runtime/README.md)
+
 For configured autonomous projects, the
 [agent author/reviewer workflow](forge-autonomous-agent-workflow.md) delegates
 routine approvals to an independent agent and proceeds through checked automatic

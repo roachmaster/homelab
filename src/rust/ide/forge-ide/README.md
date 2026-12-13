@@ -191,7 +191,7 @@ Permission-dependent checks only exercise denial where host permissions enforce 
 a special-file fixture explicitly reports a skip when socket creation is denied.
 Linux is the tested host, not evidence of a Raspberry Pi image or Windows conformance.
 
-[Implemented flow diagram](../../../docs/diagrams/mermaid/README.md#implemented-forge-ide)
+[Implemented flow diagram](../../../../docs/diagrams/mermaid/README.md#implemented-forge-ide)
 
 ## Optional remote conversation and project catalogs
 
@@ -203,7 +203,7 @@ providers. The `remote` feature adds typed `InspectCall`/`InspectReply`,
 adds no HTTP/TLS/YAML dependency. It validates report structure and original
 addressing/correlation, not the truth of a remote filesystem snapshot.
 
-The separate [forge-agent application](../forge-agent/README.md) selects these
+The separate [forge-agent application](../../authoring/forge-agent/README.md) selects these
 contracts and the HTTPS adapter, authorizes server-owned project aliases, and
 displays YAML. This crate never imports that host or HTTPS. Default consumers
 and the existing local CLI retain their previous behavior. Remote acceptance

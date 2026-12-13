@@ -1,5 +1,7 @@
 # Forge Module Stitch Guide & Crate-Spreading Matrix
 
+> Historical scaffold proposal. Use the maintained module authoring guide and current workspace contracts for the selected capability. [Current reference](module-authoring.md)
+
 **Status:** Generalized convention & scaffold proposal on `feature/gemini` (derived from Homelab revision `0435481`).  
 **Companions:** [Module authoring](module-authoring.md) · [Bootstrap registrars](bootstrap-registrars.md) · [Crate dependency tree](crate-dependency-tree.md) · [Starter scaffold](templates/forge-module-scaffold/README.md)
 

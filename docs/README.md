@@ -1,23 +1,24 @@
 # Forge documentation
 
-Start with the [current implementation reference](design/implementation-status.md). It separates what the repository implements from what is configured and live. The [roadmap](roadmap/forge-framework.md) is the delivery sequence.
+Start with the [current implementation overview](design/implementation-status.md)
+for the system and its delivery path. The [Rust workspace index](../src/rust/README.md)
+and its ten workspace guides own package inventory, public APIs, dependency
+direction and build commands.
 
-This page is the front door. Each section page links every document in that section, so any document here is at most two hops away.
+## Browse
 
-## Sections
+- [Architecture](architecture/README.md) covers contracts, workflow, verification and release.
+- [Design](design/README.md) covers the Portal, Workbench and documentation tooling.
+- [Operations](operations/forge-mac-node-macos26-bringup.md) records the macOS node bring-up.
+- [Diagrams](diagrams/README.md) includes editable views and historical schematics.
+- [Proposals](proposals/README.md) includes designs, implementation notes and retained PDFs.
+- [Roadmap](roadmap/forge-framework.md) describes delivery priorities.
+- [Reports](reports/README.md) and [repository reviews](reviews/README.md) retain dated evidence.
+- [Mantra](MANTRA.md) describes the engineering principles behind Forge.
 
-- [Architecture](architecture/README.md) — current system design, contracts, and the module scaffold.
-- [Proposals](proposals/README.md) — implementation proposals and their historical PDFs.
-- [Diagrams](diagrams/README.md) — C4/DOT views, the Mermaid gallery, and mission-control sagas.
-- [Design](design/README.md) — implementation status, UI contracts, wireframes, and skill provenance.
-- [Reports](reports/README.md) — dated evidence, including the Wave 5 offline verification bundle.
-- [Reviews](reviews/README.md) — read-only reviews of related Forge repositories.
-- [Roadmap](roadmap/forge-framework.md) — sequenced delivery plan.
-
-## Also on this page
-
-- [Mantra](MANTRA.md)
-- [Cleanup manifest](docs-cleanup-manifest.md) — what was deleted or moved, and why.
-- [Preserved task queue](../src/resources/deploy/mission-control/preserved-task-queue/README.md) — task definitions kept with deploy data, not in this documentation home.
+Deployment configuration lives with the [K3s charts](../src/resources/deploy/k8s/charts)
+and [Mission Control resources](../src/resources/deploy/mission-control).
+The [preserved task queue](../src/resources/deploy/mission-control/preserved-task-queue/README.md)
+records collection-time requests and decisions.
 
 [Homelab](../README.md)

@@ -1,5 +1,7 @@
 # Forge portal landing and documentation navigation
 
+> Historical implementation checkpoint. Current Portal navigation is Agents, Workbench, Home and Design. [Current reference](../../src/rust/applications/README.md)
+
 **Implemented reference — reviewed 18 November 2026.** `/home` is the tool launcher and `/design` is the documentation index. The root `/` remains the generated IDE. The original planning baseline was `c57ef4b`; the current composition includes the later Home, Chat, Mail, Workbench and docs-reader updates.
 
 ## Routes and roles

@@ -1,5 +1,7 @@
 # Autonomous agent author and reviewer workflow
 
+> Historical Jenkins-era design and deployment checkpoint. Current verification and branch progression follow the four-stage SDLC. [Current reference](../../AGENTS.md#2-four-stage-sdlc)
+
 **Status: base lifecycle deployed; native Jenkins provider added in source.** This extends the
 [review and repair lifecycle](forge-agent-feedback-loop.md). The earlier manual
 approval path remains for legacy/manual tasks. The intended new default for a

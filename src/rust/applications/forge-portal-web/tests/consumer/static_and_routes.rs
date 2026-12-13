@@ -362,10 +362,10 @@ fn design_reference_serves_only_the_fixed_documents_and_images() {
         assert!(request("GET", path).starts_with("HTTP/1.1 404"), "{path}");
     }
     let implementation = request("GET", "/design/implementation");
-    assert!(implementation.contains("4,096 context / 1,024 completion"));
-    assert!(implementation.contains("no Studio relay configured"));
-    assert!(implementation.contains("without managed-write opt-in"));
-    assert!(implementation.contains("revision/journal checks"));
+    assert!(implementation.contains("Agents, Workbench, Home and Design"));
+    assert!(implementation.contains("Managed edits require project authority and revision"));
+    assert!(implementation.contains("Unit and component reports for the exact candidate tree"));
+    assert!(implementation.contains("November deployment and source checkpoints"));
     assert!(implementation.contains("<a href=\"/design/chat-history\">Chat history</a>"));
     assert!(!implementation.contains("target=\"_blank\""));
     assert!(!implementation.contains("<script"));

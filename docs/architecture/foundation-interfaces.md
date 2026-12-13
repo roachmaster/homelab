@@ -1,9 +1,11 @@
 # Foundation interfaces: jobs, access and remote calls
 
+> Historical design for jobs, access and remote boundaries. See the workspace guides for current types and ownership. [Current reference](../../src/rust/README.md#cross-workspace-api-map)
+
 **Current checkpoint — 18 November 2026:** the repository now includes the
 [volatile stepped counter](../../src/rust/interfaces/forge-local/JOBS.md), a separate
 [durable sum-job store and worker](../../src/rust/runtime/forge-jobs/README.md),
-[verified access contexts and route grants](../../src/rust/kernel/forge-core/src/access.rs),
+[verified access contexts and route grants](../../src/rust/kernel/forge-core/src/access/mod.rs),
 and the [typed HTTPS boundary](remote-node-info.md) used by the configured agent.
 The agent also supplies source reads and explicitly granted managed-project writes.
 See the [source-backed implementation inventory](forge-framework-blueprint.md#current-implementation).

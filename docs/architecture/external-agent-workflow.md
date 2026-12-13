@@ -1,5 +1,7 @@
 # External author and native reviewer SDLC
 
+> Historical M22 design and Jenkins-era execution record. Current provider composition and durable workflow are described in the runtime guide. [Current reference](../../src/rust/runtime/README.md)
+
 Follow the [persistent agent branch and cache rules](../../AGENTS.md) for every profile
 and configured alias: one permanent `feature/<agent>`, no agent-created per-task
 branches, rebase onto current main before authorized pushes, incremental pushes

@@ -1,5 +1,7 @@
 # Forge system plan source ledger
 
+> Sources for the historical hosted-system plan. Current API ownership follows the Rust workspace guides. [Current reference](../../src/rust/README.md)
+
 Checked **2026-10-31** for the [hosted-system plan](forge-system-plan.md).
 These are public primary/maintainer sources. Summaries are paraphrases, not copied
 book material. Source facts inform the design; none implements or endorses Forge.
@@ -24,10 +26,10 @@ Baseline inspected: public homelab
 Relative links below refer to the working repository; the pinned baseline defines
 what was reviewed for this plan.
 
-- [Ingress source](../../src/rust/kernel/forge-core/src/ingress.rs): exact header fields, typed envelope, host-supplied admission context.
-- [Bridge source](../../src/rust/kernel/forge-core/src/bridge.rs): ordered checks, synchronous non-`Send`/`Sync` handler erasure, payload/context handler signature.
-- [Task source](../../src/rust/kernel/forge-core/src/task.rs) and [I/O client source](../../src/rust/kernel/forge-core/src/io_client.rs): synchronous contracts, no built-in job runner or cancellation.
-- [Bootstrap source](../../src/rust/kernel/forge-core/src/bootstrap.rs) and [provider source](../../src/rust/kernel/forge-core/src/provider.rs): typed consuming registration/freeze, explicit construction and acquisition.
+- [Ingress source](../../src/rust/kernel/forge-core/src/ingress/mod.rs): exact header fields, typed envelope, host-supplied admission context.
+- [Bridge source](../../src/rust/kernel/forge-core/src/bridge/mod.rs): ordered checks, synchronous non-`Send`/`Sync` handler erasure, payload/context handler signature.
+- [Task source](../../src/rust/kernel/forge-core/src/task/mod.rs) and [I/O client source](../../src/rust/kernel/forge-core/src/io_client/mod.rs): synchronous contracts, no built-in job runner or cancellation.
+- [Bootstrap source](../../src/rust/kernel/forge-core/src/bootstrap/mod.rs) and [provider source](../../src/rust/kernel/forge-core/src/provider/mod.rs): typed consuming registration/freeze, explicit construction and acquisition.
 - [Disk source](../../src/rust/kernel/forge-clients/src/disk/mod.rs) and [contract](../../src/rust/kernel/forge-clients/README.md): native path/session semantics, no sandbox, unbounded materialized listing, no network codec or file mutation API.
 - [Recorded verification](../../src/rust/README.md): previous implementation checks. Reading those records is not a fresh test execution.
 

@@ -1,13 +1,15 @@
-# Proposals
+# Proposals and implementation notes
 
-Implementation proposals and the historical PDFs that accompany two of them. A proposal states source status in its own header. The [implementation reference](../design/implementation-status.md) is the current system picture.
+These designs record the intent and source status of their checkpoints.
+Use the [implementation overview](../design/implementation-status.md) and
+the owning Rust workspace guide for current behavior. The historical
+PDFs can be rebuilt using [forge-doc-tools](../../src/rust/authoring/README.md#forge-doc-tools).
 
-PDF generation lives in `forge-doc-tools`. The older Python rebuild guides were removed; the PDFs themselves stay here.
+The [release plan packet manifest](../plans/IMPLEMENTATION_MANIFEST) records the
+original proposal artifact and baseline.
 
 <!-- catalog:start -->
 ## Catalog
-
-Every file in this section:
 
 - [external-plan-approve-override.md](external-plan-approve-override.md)
 - [forge-agent-feedback-loop.md](forge-agent-feedback-loop.md)

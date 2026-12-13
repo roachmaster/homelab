@@ -1,5 +1,7 @@
 # Rust crate dependency tree and consolidation analysis
 
+> Historical crate-consolidation analysis. The checklist and counts belong to the old layout. [Current reference](../../src/rust/README.md#production-dependency-graph)
+
 **Status: working todo list for the crate consolidation and CI revision,
 2026-11-22. Traced against main `c738faa`. Crate formalization complete
 22/22 (section 7); the `forge-core` merge is done (section 8);

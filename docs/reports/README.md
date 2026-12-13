@@ -7,8 +7,6 @@ The Wave 5 directory is the offline verification bundle, including its logs and 
 <!-- catalog:start -->
 ## Catalog
 
-Every file in this section:
-
 - [event-stream-stability-20261125.md](event-stream-stability-20261125.md)
 - [forge-cargo-cache-publication-correctness-20261122.json](forge-cargo-cache-publication-correctness-20261122.json)
 - [forge-cargo-cache-publication-correctness-20261122.md](forge-cargo-cache-publication-correctness-20261122.md)

@@ -8,7 +8,7 @@ durable jobs now consume the pattern. Automatic
 graph execution, dynamic loading, pooled scopes and a universal managed lifecycle
 engine remain deferred. See the [current implementation inventory](forge-framework-blueprint.md#current-implementation),
 [canonical vocabulary](framework-dsl.md), [DI ownership](dependency-injection.md)
-and [original bootstrap checkpoint](../roadmap/forge-framework.md#next-core-slice-bootstrap-and-registrars).
+and the bootstrap contract below.
 
 ## The developer-facing contract
 

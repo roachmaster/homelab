@@ -1,12 +1,14 @@
 # Agent token limits and portal usage visibility
 
+> Historical provider and Portal checkpoint. See the runtime guide for current accounting and provider metadata contracts. [Current reference](../../src/rust/runtime/README.md#forge-usage-accounting-and-metadata)
+
 **Status: implemented and deployed on 19 November 2026 (code `619ac0a`, ABI6).**
 **Updated: 19 November 2026.** This supersedes the earlier design-only scope at
 `2e1300a00da92e9f97bdb1a656c2b182d4219a6c`. Generated Agents views, Work/Usage
 relays, provider adapters, collector and storage now exist. Optional configuration
 still governs enablement. The live Homelab profiles were verified through real
 tasks, stored results and truthful provider metadata; see the
-[deployment checkpoint](../design/implementation-status.md#observed-deployment-checkpoint).
+[deployment checkpoint](https://github.com/roachmaster/homelab/blob/99fd186029ed289398edde831702bd6a24d38a31/docs/design/implementation-status.md#historical-deployment-checkpoint--19-november-2026).
 
 See [Coding-agent workflow](../architecture/coding-admission.md) for execution, role fences,
 result paging and explicit review/resume. The original diagram stereotypes below

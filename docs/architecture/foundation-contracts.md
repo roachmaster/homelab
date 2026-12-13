@@ -1,15 +1,17 @@
 # Proposed foundation contract sketches
 
+> Historical contract sketches. Current access, job and remote contracts live in their owning workspaces. [Current reference](../../src/rust/README.md#cross-workspace-api-map)
+
 **Illustrative APIs, not the exact implemented exports.** Reviewed against the
 repository on 18 November 2026. The sketches below preserve the original broader
 design; several narrower capabilities now exist with different public names:
 
 | Sketch area | Actual implementation to use |
 | --- | --- |
-| Verified access | [`forge_core::access::{Verifier, AuthenticatedBoundary, Context, Grant, RoutePolicy}`](../../src/rust/kernel/forge-core/src/access.rs): verified subject, bounded call deadline and exact-route grants; no generic delegation/federation contract |
+| Verified access | [`forge_core::access::{Verifier, AuthenticatedBoundary, Context, Grant, RoutePolicy}`](../../src/rust/kernel/forge-core/src/access/mod.rs): verified subject, bounded call deadline and exact-route grants; no generic delegation/federation contract |
 | Explicitly stepped jobs | [`forge-local` counter](../../src/rust/interfaces/forge-local/JOBS.md): volatile, owner-scoped and manually progressed |
 | Durable jobs | [`forge-jobs`](../../src/rust/runtime/forge-jobs/README.md): bounded sum work, committed file-store receipts, leased worker attempts and restart recovery; not the generic `JobProgram` API below |
-| Remote conversation | [`forge-remote`](../../src/rust/forge-remote/src/lib.rs), [HTTPS boundary](remote-node-info.md) and [configured agent composition](../../src/rust/authoring/forge-agent/src/boot/host/server.rs): typed node/project/source calls and explicitly granted managed writes, not arbitrary remote jobs |
+| Remote conversation | [`forge-remote`](../../src/rust/ide/forge-remote/src/lib.rs), [HTTPS boundary](remote-node-info.md) and [configured agent composition](../../src/rust/authoring/forge-agent/src/boot/host/server.rs): typed node/project/source calls and explicitly granted managed writes, not arbitrary remote jobs |
 
 The [current blueprint inventory](forge-framework-blueprint.md#current-implementation)
 and source files distinguish these concrete APIs from the proposed type spellings
@@ -164,7 +166,7 @@ memory bound. `inspect` returns bounded summary/progress, not an unbounded event
 `dyn JobService<Input = CounterInput, ResultView = CounterResult>` and
 `dyn JobStepper<Output = CounterResult, Failure = CounterFailure>` are intended
 object-safe seams; a concrete generic engine is equally valid. There is no `Send`
-or `Sync` promise. The actual [provider GAT](../../src/rust/kernel/forge-core/src/provider.rs)
+or `Sync` promise. The actual [provider GAT](../../src/rust/kernel/forge-core/src/provider/mod.rs)
 is a different contract and is not made dyn-compatible by these sketches.
 [Rust's dyn-compatibility rules](https://doc.rust-lang.org/reference/items/traits.html#dyn-compatibility)
 explain why generic methods/associated type families cannot simply be hidden behind

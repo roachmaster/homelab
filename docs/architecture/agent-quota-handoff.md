@@ -54,7 +54,10 @@ An existing Opus model overlay composes with the handoff without rewriting
 either historical record. Completed handoffs do not bounce back to AGY or
 follow arbitrary agent chains.
 
-## Sequence
+## Historical handoff sequence
+
+The diagram records the Jenkins-era delivery adapter. Current verification
+uses the [native pipeline](ci-pipeline.md).
 
 ```mermaid
 sequenceDiagram
@@ -100,4 +103,5 @@ Apply and verify M39/M40 using the normal migration and privilege checks. Instal
 matched controller/standalone V3 protection sets. Activate only qualified source
 with matched configuration and quiescent native work. Verify actual process
 source, shared roots, fresh readiness, API health and a genuine handoff. Normal
-independent review, exact-source Jenkins and automatic merge remain required.
+independent review, exact-source verification and protected merge remain governed
+by the [stage policy](../../AGENTS.md#2-four-stage-sdlc).

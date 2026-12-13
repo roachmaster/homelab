@@ -77,7 +77,7 @@ If an external format is selected, add a boundary codec mapping that format to t
 
 ## Full-target extension test matrix
 
-Apply only rows whose mechanism exists; the [next-core gates](../roadmap/forge-framework.md#next-core-slice-bootstrap-and-registrars) are narrower.
+Apply only rows whose mechanism exists; the [next-core gates](bootstrap-registrars.md#the-developer-facing-contract) are narrower.
 
 | Scenario | Expected invariant |
 | --- | --- |

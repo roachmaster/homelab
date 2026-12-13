@@ -294,7 +294,7 @@ forced client for pure tasks or concrete transport is introduced.
 ## Root Makefile
 
 From the repository root, run `make` for help. Requirements: **GNU Make**, a
-current stable Rust toolchain with `rustfmt`/`clippy`, and **Python 3.9+** (standard-library scripts only). UI generation/CI also needs Node20+ and the `wasm32-unknown-unknown` Rust target. Make routes each Cargo invocation through its owning workspace and defaults to a shared build directory at `src/rust/target`. An explicit `CARGO_TARGET_DIR` overrides it.
+current stable Rust toolchain with `rustfmt` and `clippy`. UI generation and QA also need Node.js and the `wasm32-unknown-unknown` Rust target. See the [browser QA guide](applications/forge-portal-web/tests/browser/README.md) for its full prerequisites. Make routes each Cargo invocation through its owning workspace and defaults to a shared build directory at `src/rust/target`. An explicit `CARGO_TARGET_DIR` overrides it.
 All Cargo build/check/run commands use `--offline --locked`. Run
 `make fetch-locked` once from repository root
 to populate the dependency cache for all ten workspaces. Use `make check SET=interfaces` to check one workspace, or `make check-cargo-locks` to audit compatible pins, sources and registry checksums across all ten. Toolchain installation itself needs network
@@ -312,7 +312,7 @@ access when the selected toolchain is not already available.
 | `run`, `session` | Forge terminal command / interactive session |
 | `template`, `ide` | Opt-in capability CLIs; default is help |
 | `asm` | Selected library or binary release assembly |
-| `ui-qa` | Rebuild matching inputs and run 18 ordered headless Chrome acceptance groups; fresh safe reports |
+| `ui-qa` | Rebuild matching inputs and run the ordered headless Chrome acceptance groups; fresh safe reports |
 | `ui-qa-check` | Reporting/cleanup regression tests; no browser pass implied |
 
 ### Select packages and features
@@ -337,7 +337,7 @@ make session ARGS='--cwd "/path with spaces"'
 `run`/`session` always select the `forge-local` terminal, ignoring `PACKAGE`;
 `run` defaults to `--help`. For `session`, `ARGS` holds startup options, not a
 command; the helper appends `--session`. `ARGS` is tokenized with POSIX-style
-quoting by Python, **not evaluated by a shell**: no variable expansion, globbing,
+quoting by the repository tool, **not evaluated by a shell**: no variable expansion, globbing,
 pipes or command substitution. Make itself remains a trusted developer interface;
 do not feed untrusted Make expressions/variable definitions to it. Inside the
 running terminal, the separate literal-path session grammar still applies.
@@ -372,7 +372,7 @@ can also affect output. See [rustc code-generation options](https://doc.rust-lan
 
 `make ci` deliberately ignores `PACKAGE`/feature overrides and runs:
 
-1. Make-helper regression tests, workspace format check and dependency guard
+1. Repository-tool regression tests, workspace format check and dependency guard
    (including negative fixtures).
 2. All-feature workspace build, check, strict Clippy, debug/release tests and
    strict no-dependency Rustdoc.
@@ -381,7 +381,7 @@ can also affect output. See [rustc code-generation options](https://doc.rust-lan
    removed demo packages and their old feature combinations are not CI inputs.
 5. Node-only system tests and optional UI facade default-profile checks.
 6. Deterministic generated assets, JavaScript grammar, actual WASM ABI and isolated worker-fault tests (`make ui-check`).
-7. Headless-QA reporting/orchestration regressions (`make ui-qa-check` plus the Python helper tests).
+7. Headless-QA reporting/orchestration regressions (`make ui-qa-check`).
 
 Actual sandboxed browser execution remains a separate gate: `make ui-qa` locally
 or the [browser workflow](../../.github/workflows/ide-ui-browser.yml). See the
@@ -389,8 +389,7 @@ or the [browser workflow](../../.github/workflows/ide-ui-browser.yml). See the
 inventory, safe artifacts, failure categories and real-versus-injected evidence.
 
 The retained [GitHub Actions definition](../../.github/workflows/rust.yml) is
-disabled; it is not the current execution path. Trusted Jenkins verification and
-source-versus-live CI profile status are documented in the
+disabled. Native protected verification and stage ownership are documented in the
 [pipeline guide](../../docs/architecture/ci-pipeline.md). Make checks do not deploy
 services or grant source approval by themselves.
 
@@ -531,8 +530,9 @@ larger proposed model and the [source-set guide](../README.md) for organization.
 
 [`forge-portal-web`](applications/forge-portal-web/README.md) owns the [portable event/view/effect model](applications/forge-portal-web/MODEL.md), the WASM worker facade and optional native asset generation. Its [native host](applications/forge-portal-web/HOST.md) owns session, static-asset and command handling with mTLS credentials. The three packages under `ui/` provide the shared model, declarative web emitters and loopback host primitives.
 The browser gets portable report metadata, never native paths as authority or keys.
-Application HTML/CSS/JS is generated from Rust/YAML declarations. Chat, Mail,
-Workbench and same-tab portal/design navigation are implemented. Workbench's
+Application HTML/CSS/JS is generated from Rust/YAML declarations. Portal
+navigation exposes Agents, Workbench, Home and Design. Legacy Chat links
+resolve to Agents without Chat I/O. Workbench's
 verified source viewer remains separate from its bounded textarea editor:
 `OpenDocument`/`SetDocument`/`SaveDocument`/`CloseDocument` carry model-owned identity
 and drafts. Native saves require the managed-write authorization path. A general

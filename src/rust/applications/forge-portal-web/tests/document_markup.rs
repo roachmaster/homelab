@@ -67,12 +67,11 @@ fn document_markers_and_rendering_remain_bounded() {
 fn embedded_implementation_document_renders_completely_with_file_bounds() {
     let markdown = include_str!("../../../../../docs/design/implementation-status.md");
     let html = markup::render_document_markdown(markdown).unwrap();
-    assert!(html.len() > 32 * 1024);
     assert!(html.len() <= 128 * 1024);
     assert!(html.starts_with("<h1>Current Forge implementation</h1>"));
-    assert!(html.contains("<h2>Source and verification</h2>"));
-    assert!(html.contains("rather than a permanent claim that every future revision passes."));
-    assert!(html.contains("href=\"/design/forge-workers\""));
+    assert!(html.contains("<h2>Delivery and evidence</h2>"));
+    assert!(html.contains("November deployment and source checkpoints"));
+    assert!(html.contains("href=\"/design/chat-history\""));
     assert!(!html.contains("target=\"_blank\""));
     assert!(!html.contains("forge-docs.invalid"));
 }

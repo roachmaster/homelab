@@ -2093,28 +2093,18 @@ async function implementationDesignJourney(page, designUrl) {
   assert.deepEqual(page.context().pages(), pages, 'the current implementation reader opens in the existing Design page');
   const main = page.getByRole('main');
   await check(main.getByRole('heading', { level: 1 })).toHaveText('Current Forge implementation');
-  await check(main.getByRole('table')).toHaveCount(6);
   const report = main.locator('article.implementation-report');
   await check(report).toHaveCount(1);
-  await check(report).toContainText('The current portal navigation is Agents, Workbench, Home and Design');
-  await check(report).toContainText('Chat is inactive and Mail retired as portal views');
-  const browserContract = report.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Browser application', exact: true }) });
-  await check(browserContract).toContainText('browser ABI is 16');
-  await check(report).toContainText('The retained pre-delivery live checkpoint was main 95651a5 (tree 6d380c5a)');
-  await check(report).toContainText('actual built revision a3a14e9');
-  await check(report).toContainText('499 consumed build inputs');
-  await check(report).toContainText('The Agents project/task delivery panel and protected Root receipts are the runtime authority for the latest source, checks and activation');
-  await check(report).toContainText('updating this reference does not establish a new rollout');
-  const lastDeployment = report.locator('p').filter({ hasText: 'That Web-only rollout preserved' });
-  await check(lastDeployment).toContainText('PostgreSQL schema26');
-  await check(lastDeployment).toContainText('no Studio relay');
-  await check(lastDeployment).toContainText('neither managed-write opt-in nor write grants');
-  const mailBudget = report.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Historical Mail token profile', exact: true }) });
-  await check(mailBudget).toContainText('4,096 context / 1,024 completion');
-  await check(mailBudget).toContainText('dated profile observations');
-  const editing = report.getByRole('row').filter({ has: page.getByRole('cell', { name: 'Editing', exact: true }) });
-  await check(editing).toContainText('revision/journal checks');
-  await check(editing).toContainText('not enabled for the last checked live');
+  await check(report).toContainText('Agents, Workbench, Home and Design');
+  await check(report).toContainText('Managed edits require project authority and revision checks');
+  const stageTable = report.getByRole('table');
+  await check(stageTable).toHaveCount(1);
+  await check(stageTable.getByRole('row')).toHaveCount(5);
+  await check(stageTable.getByRole('row', { name: /Feature to main/ }))
+    .toContainText('Unit and component reports for the exact candidate tree');
+  await check(stageTable.getByRole('row', { name: /RC to live QA/ }))
+    .toContainText('Protected activation followed by live canary and browser QA');
+  await check(report.getByRole('link', { name: 'November deployment and source checkpoints' })).toBeVisible();
   await check(page.locator('#previous-chat-menu, script')).toHaveCount(0);
   for (const width of [375, 390, 1440]) {
     await page.setViewportSize({ width, height: 844 });

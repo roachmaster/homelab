@@ -1,5 +1,11 @@
 # Mermaid UML-like views
 
+The gallery records implementation and design checkpoints. Read each view at
+its stated scope. The [Rust workspace index](../../../src/rust/README.md)
+owns current package and dependency information. For active Portal navigation
+and verification stages, use the [implementation overview](../../design/implementation-status.md).
+
+
 ## Source content and verification identity
 
 These source implementation views document explicitly selected `content-v2`
@@ -22,7 +28,7 @@ exact-candidate CI/merge authority after content equality is established.
 
 ## Framework and UI views
 
-Editable Mermaid sources and committed SVGs for the current Forge framework. **M01–M03 describe implemented synchronous code. M04 distinguishes the implemented local checkpoint from proposed later phases. M05/M06/M08 detail proposed future interfaces; M07 shows the implemented local counter lifecycle. M09/M10 describe the implemented optional template library and its development examples.** M11 shows implemented Forge IDE inspection. M12 shows the implemented HTTPS gateway; M13–M17 show the proposed two-machine IDE milestone. These complement, rather than replace, the existing [DOT/C4 architecture views](../README.md). M04 is a milestone view; DOT07 remains the hosted-system component planning view.
+Editable Mermaid sources and committed SVGs for the framework checkpoints. **M01–M03 describe implemented synchronous code. M04 distinguishes the implemented local checkpoint from proposed later phases. M05/M06/M08 detail proposed future interfaces; M07 shows the implemented local counter lifecycle. M09/M10 describe the implemented optional template library and its development examples.** M11 shows implemented Forge IDE inspection. M12 shows the implemented HTTPS gateway; M13–M17 show the proposed two-machine IDE milestone. These complement, rather than replace, the existing [DOT/C4 architecture views](../README.md). M04 is a milestone view; DOT07 remains the hosted-system component planning view.
 
 | View | Status and purpose | Source | Image |
 | --- | --- | --- | --- |
@@ -39,7 +45,7 @@ Editable Mermaid sources and committed SVGs for the current Forge framework. **M
 
 UML-like notation abbreviates Rust, not a generated API reference. Dashed hollow-triangle arrows mean trait implementation; diamonds mean ownership; other labeled arrows show construction or use. Type parameters are omitted from class names for readability: the actual contracts include `Factory<T>` and `InstanceProvider<T>`, and the concrete containers are generic. `InstanceProvider::Lease<'a>` is a borrow-tied **GAT** promising `Deref`, not a dyn-compatible universal provider. `Singleton` owns one prebuilt value per provider and returns a borrow; `Transient` retains its factory and constructs an `OwnedLease` on each acquisition. Associated errors are preserved in `Result`.
 
-`Task` and `IoClient` have independent normal dependency graphs. A pure task requires no client. `ListCurrentTask<C>` demonstrates constructor-injected client use, not a dependency of the Task contract on disk. The client accepts the task's prepared typed request. See the [actual Rust API](../../../src/rust/README.md), [provider contracts](../../../src/rust/forge-provider/src/lib.rs) and [disk consumer](../../../src/rust/examples/forge-bootstrap-demo/src/disk.rs).
+`Task` and `IoClient` have independent normal dependency graphs. A pure task requires no client. `ListCurrentTask<C>` demonstrates constructor-injected client use, not a dependency of the Task contract on disk. The client accepts the task's prepared typed request. See the [actual Rust API](../../../src/rust/README.md), [provider contracts](https://github.com/roachmaster/homelab/blob/b95cbb046d1256e72546c691544b33336e38fb4f/src/rust/forge-provider/src/lib.rs) and [disk consumer](https://github.com/roachmaster/homelab/blob/d03f6d479c6ac29e4e4d3c050e34c3389ef7a79b/src/rust/examples/forge-bootstrap-demo/src/disk.rs).
 
 `DescribeCommand` is independent of `Task`: `NodeTask<C>` implements both,
 while discovery implements description without Task and the older list-current
@@ -282,7 +288,7 @@ The typed report becomes YAML only at the optional output boundary. Dashed edges
 are ownership/result annotations, not additional entry points; no callbacks bypass
 the bridge. The local policy flag is not authentication. Filesystem handles prevent
 symlink traversal, not all snapshot/mount races, and parser budgets are not a
-hostile-source execution sandbox. See [actual contracts and limits](../../../src/rust/forge-ide/README.md).
+hostile-source execution sandbox. See [actual contracts and limits](../../../src/rust/ide/forge-ide/README.md).
 
 ## M12 — Implemented authenticated node-info boundary
 
@@ -377,7 +383,7 @@ preempted. No remote jobs, mutations or additional verbs are implemented.
 
 ## Forge IDE workbench decomposition
 
-[Current specification](../../design/forge-ide-components/README.md) · [components](../../design/forge-ide-components/components.md) · [transitions](../../design/forge-ide-components/transitions.md) · [current layouts](../../design/forge-ide-wireframes/README.md).
+[Component design checkpoint](../../design/forge-ide-components/README.md) · [components](../../design/forge-ide-components/components.md) · [transitions](../../design/forge-ide-components/transitions.md) · [current layouts](../../design/forge-ide-wireframes/README.md).
 
 ### M26 — Components and state ownership
 

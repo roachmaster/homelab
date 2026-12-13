@@ -1,10 +1,6 @@
 # Autonomous agent self-push, shared branch guardians (`main` / `rc` / `release`), and the `FORGE_DEFECTS` high-order repair loop
 
-**Status: proposal, drafted 2026-12-10 at Leonardo's request against baseline
-`ee58a1399edcca5fe5e2625ec973c2f9cab648a4`. Not implemented. This proposal
-introduces the architecture specification, SQL contract, and six-slice rollout
-plan only, with no new runtime binaries, JetStream streams, or database tables
-activated by this document.**
+> Historical proposal drafted 10 December 2026 against `ee58a139`. The branch guardian and defect paths now have source implementations. The original plan below records the proposal baseline. [Current reference](../architecture/ci-pipeline.md)
 
 Related references:
 

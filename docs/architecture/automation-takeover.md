@@ -1,5 +1,7 @@
 # Authorized takeover path when automation stops
 
+> Earlier operator takeover design. Follow the current repository authority and stage policy for any intervention. [Current reference](../../AGENTS.md)
+
 This rule governs recovery when automated delivery stalls at an approval or
 escalation checkpoint with verified work already ready, implemented in
 [`forge_repo_tools::takeover`](../../src/rust/authoring/forge-repo-tools/src/takeover.rs).

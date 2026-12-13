@@ -673,7 +673,7 @@ publication units need the same narrow grant during the matching rollout.
 
 Focused implementation tests are not a deployment or a real-agent repair pilot.
 See [the complete flow and rollout status](../../../docs/proposals/forge-agent-feedback-loop.md)
-and [the implementation checkpoint](../../../docs/design/implementation-status.md#agent-feedback-loop-source-checkpoint--20-november-2026).
+and [the implementation checkpoint](https://github.com/roachmaster/homelab/blob/99fd186029ed289398edde831702bd6a24d38a31/docs/design/implementation-status.md#historical-feedback-loop-source-checkpoint--20-november-2026).
 
 ### Database roles, WorkerDB, and UsageStore
 
@@ -727,7 +727,7 @@ state. This retains strict regular-file/owner/`0600` HMAC validation. Child
 scopes mask the entire control state, credential directory and explicit key path.
 The key never enters a DTO or browser response.
 
-[Verified deployment and operational boundaries](../../../docs/design/implementation-status.md#observed-deployment-checkpoint).
+[Verified deployment and operational boundaries](https://github.com/roachmaster/homelab/blob/99fd186029ed289398edde831702bd6a24d38a31/docs/design/implementation-status.md#historical-deployment-checkpoint--19-november-2026).
 
 The coding workspace expects `rg` on its sanitized public tool PATH
 (`/usr/local/bin:/usr/bin:/bin`, following the selected Rust tools). The dashboard

@@ -1,5 +1,7 @@
 # Round 2 `forge-model` Corpus Sync: `forge-foundation` + `forge-scene`
 
+> Historical corpus handoff. Current scene APIs and integration checks live in the authoring guide. [Current reference](../../src/rust/authoring/README.md#forge-scene)
+
 **Status:** Handoff spec for `forge-gpu` (requires local `cargo` toolchain to execute the `cargo test -D warnings` gate).  
 **Context:** The 2026-11-27 Google Drive `data-scene/train.jsonl` snapshot (204 rows) predates `feature/muse` (`0435481`), where `forge-foundation` and `forge-scene` became real workspace crates. It has **0** occurrences of `forge_foundation`, `ProviderRef`, `EnvBuilder`, `Slot::`, or `OnceLock`, and **249** occurrences of the superseded `Via<...>` hand-rolled wrapper.
 

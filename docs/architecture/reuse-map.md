@@ -1,5 +1,7 @@
 # From the Forge repositories to one framework
 
+> Historical synthesis of earlier repository reviews. The Rust index describes the resulting source layout. [Current reference](../../src/rust/README.md)
+
 **Status:** Architecture synthesis from 16 finalized repository reports: the original reviews dated 30 October 2026, plus Pi Cluster Control reviewed on 31 October 2026. This is an architectural selection, not a claim that extracted code builds or is ready for public distribution.
 
 ## Current implementation checkpoint — 18 November 2026

@@ -1,3 +1,6 @@
+# Historical Mission Control systemd inventory used by forge-services.
+# Status values record the inventory checkpoint, not live deployment state.
+# Current source and role boundaries are in src/rust/infrastructure/README.md.
 schema_version: 1
 system: Forge IDE and local agent
 verified_at_utc: '2026-11-11T20:18:21Z'

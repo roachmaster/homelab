@@ -1,5 +1,7 @@
 # Forge IDE inline edit
 
+> Historical implementation checkpoint. The Portal Workbench guide tracks current editing and source behavior. [Current reference](../../src/rust/applications/forge-portal-web/WORKBENCH.md)
+
 **Implemented repository slice — reviewed 18 November 2026.** The Workbench prompt, structured single-file diff, direct textarea editing and managed Apply/Undo/status path exist in the current Rust model, host and source agent. The live source project remains read-only unless explicitly opted in. The UML below records the implemented responsibility/recovery flow; conceptual role names in the data table are not a claim of exact exported Rust types. Chat remains the place for longer conversations. The [editable wireframe](../design/forge-ide-wireframes/forge-ide-inline-edit-mobile.svg) preserves the earlier prompt/review sketch; current captures are in the [layout reference](../design/forge-ide-wireframes/README.md).
 
 ![Proposed mobile Workbench prompt and diff review](../design/forge-ide-wireframes/forge-ide-inline-edit-mobile.svg)

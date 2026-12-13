@@ -1,5 +1,7 @@
 # Coordinator-owned post-merge verification
 
+> Historical coordinator design for Jenkins receipts and recovery. Current post-merge verification follows the native stage contracts. [Current reference](ci-pipeline.md)
+
 **Status: implemented delivery pipeline; runtime state requires receipts.** This closes the gap
 between a trusted exact-tree merge and full main verification. It extends the
 existing publication coordinator, PostgreSQL outbox and Rust Jenkins I/O client.
@@ -9,7 +11,7 @@ observed-main verification and guarded portal activation. The Agents delivery
 projection and protected operational receipts identify actual runtime outcomes;
 a source document never substitutes for a successful rollout.
 
-See the [versioned CI contracts](ci-pipeline.md#7-versioned-execution-and-accounting),
+See the [versioned CI contracts](ci-pipeline.md),
 [native Jenkins workflow](forge-ci-common.md#native-gemini-workflow) and
 [autonomous author/reviewer design](../proposals/forge-autonomous-agent-workflow.md).
 The diagrams below are editable Mermaid source; they are not rendered assets

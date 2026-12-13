@@ -49,7 +49,7 @@ Do not scaffold a bridge or framework just to satisfy a directory diagram.
 
 1. Choose its language and purpose; check whether an existing capability should
    own the behavior instead.
-2. For Rust, select a compartment from the [workspace inventory](../docs/architecture/sub-compartments.md#workspace-inventory).
+2. For Rust, select a compartment from the [workspace inventory](rust/README.md#workspace-inventory).
    For Python and Bash, use `src/<language>/<purpose>/`. Follow the
    [Rust](rust/README.md), [Python](python/README.md), or [Bash](bash/README.md)
    conventions for source files and build metadata.

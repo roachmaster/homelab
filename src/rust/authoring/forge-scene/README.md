@@ -68,7 +68,7 @@ the application request or data transfer. A reply completes the same exchange.
 When a worker reads stored data, the arrow points from storage to the consumer.
 A bidirectional link carries independent messages in both directions.
 
-The [task delivery contract](../../../../docs/architecture/event-stream-delivery-contract.md#k3s-target-with-nats-jetstream)
+The [task delivery contract](../../../../docs/architecture/event-stream-delivery-contract.md)
 describes the PostgreSQL outbox, JetStream dispatch, and release announcements
 covered by the edge features.
 

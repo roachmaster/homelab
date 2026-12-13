@@ -3,7 +3,7 @@
 **Implemented transport library, not a deployed remote-management service.**
 The default profile retains the original unary `node.info` client/server. The
 opt-in `ide` feature adds a typed `ide.inspect` client and private report codec;
-[forge-agent](../forge-agent/README.md) composes these capabilities behind one
+[forge-agent](../../authoring/forge-agent/README.md) composes these capabilities behind one
 bridge and application policy. No job, process or filesystem-mutation operation
 is exposed. The original `ServerConfig` remains loopback-only; the new gateway
 config requires an explicit opt-in before binding a non-loopback address.
@@ -152,7 +152,7 @@ no `Send`/`Sync` retrofit to the core bridge is implied. Idle adapter destructio
 uses nonblocking runtime shutdown (no adapter-spawned work); it does not interrupt
 an already-blocked trusted callback.
 
-See [design, limits and primary API sources](../../../docs/architecture/remote-node-info.md)
+See [design, limits and primary API sources](../../../../docs/architecture/remote-node-info.md)
 and the [transport-neutral conversation](../forge-remote/README.md). The new gateway supports deliberate network binding, but deployment, certificate
 operations and production hardening still require explicit operational design.
 Only local-loopback tests are claimed, not two physical machines.

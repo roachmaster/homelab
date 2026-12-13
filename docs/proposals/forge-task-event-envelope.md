@@ -1,5 +1,7 @@
 # Task correlation IDs and the event envelope
 
+> Historical M21 protocol checkpoint. Use the current runtime guide for Work and event source boundaries. [Current reference](../../src/rust/runtime/README.md)
+
 Status: implemented in M21 and the ABI12 task reader; deployment remains separately verified.
 
 The source includes required UUID projections, a separate50-event history page,

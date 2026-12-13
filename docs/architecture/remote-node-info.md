@@ -92,7 +92,7 @@ PUT, PATCH or DELETE support requires an actual operation and method semantics;
 GET must remain read-only and have no request-body convention. No file deletion
 or other new capability follows from naming an HTTP verb.
 
-The [exact HTTP header projection](../../src/rust/forge-remote-https/README.md#http-header-projection)
+The [exact HTTP header projection](../../src/rust/ide/forge-remote-https/README.md)
 puts destination/contract version, target/incarnation, request/correlation IDs,
 absolute expiry and envelope version in bounded, uniquely occurring `Forge-*`
 headers. It creates the unchanged typed Header/NodeCall. The body contains only
@@ -181,7 +181,7 @@ Primary API references (facts about protocols/libraries, not endorsements of our
 - A current-thread Tokio runtime is driven by its owner; a timeout cannot preempt
   non-yielding synchronous work. [Tokio runtime builder](https://docs.rs/tokio/latest/tokio/runtime/struct.Builder.html), [Tokio timeout](https://docs.rs/tokio/latest/tokio/time/fn.timeout.html).
 
-[Typed contract](../../src/rust/forge-remote/README.md) ·
-[Adapter API and usage](../../src/rust/forge-remote-https/README.md) ·
+[Typed contract](../../src/rust/ide/forge-remote/README.md) ·
+[Adapter API and usage](../../src/rust/ide/forge-remote-https/README.md) ·
 [Mermaid source](../diagrams/mermaid/m12-remote-node-info.mmd) ·
 [Rendered SVG](../diagrams/mermaid/images/m12-remote-node-info.svg).

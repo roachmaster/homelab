@@ -1,5 +1,7 @@
 # Forge hosted system research and implementation plan
 
+> Historical research and planning record. Use the workspace index and protected delivery guides for current implementation. [Current reference](../../src/rust/README.md)
+
 **Current direction, 26 November 2026:** local tools, durable jobs, configured
 remote inspection and the Agents delivery application already exist in narrower
 forms. Prioritize the [integrated delivery roadmap](../roadmap/forge-framework.md)
@@ -17,7 +19,7 @@ distributed scheduler or shell platform.
 [volatile stepped counter](../../src/rust/interfaces/forge-local/JOBS.md) are implemented.
 A separate [durable sum-job capability](../../src/rust/runtime/forge-jobs/README.md) owns a
 locked file store, restart-persistent receipts and leased worker attempts.
-[`forge_core::access`](../../src/rust/kernel/forge-core/src/access.rs) supplies verified
+[`forge_core::access`](../../src/rust/kernel/forge-core/src/access/mod.rs) supplies verified
 subject/deadline contexts and exact-route grants. The configured HTTPS agent
 provides node/project/source operations and explicitly granted managed writes.
 Automatic peer discovery, generic remote jobs, broad delegation and a bootable
@@ -66,11 +68,11 @@ does not replace those controls. [Linux cgroup v2 documentation](https://docs.ke
 
 | Existing code | Reuse | Missing capability, not an implicit promise |
 | --- | --- | --- |
-| [Ingress contract](../../src/rust/kernel/forge-core/src/ingress.rs) | Typed `Envelope<P>`/response; route/version, request ID and correlation | No node identity, deadline, cancellation or idempotency enforcement |
-| [Bridge](../../src/rust/kernel/forge-core/src/bridge.rs) | Header-selected registration → admission → variant check → handler | Synchronous closures lack `Send`/`Sync`; handlers receive payload/context, not the header |
-| [Bootstrap](../../src/rust/kernel/forge-core/src/bootstrap.rs) | Atomic typed groups, dependency-order validation, consuming freeze | No automatic graph execution, route catalog or managed host lifecycle |
-| [Provider](../../src/rust/kernel/forge-core/src/provider.rs) | Explicit factories, singleton/transient ownership and leases | No pools, request scopes, async construction or service locator |
-| [Task](../../src/rust/kernel/forge-core/src/task.rs) and [IoClient](../../src/rust/kernel/forge-core/src/io_client.rs) | Task prepares/computes/orchestrates; client executes typed prepared requests | `run`/`execute` may block; neither supplies a scheduler or cancellation |
+| [Ingress contract](../../src/rust/kernel/forge-core/src/ingress/mod.rs) | Typed `Envelope<P>`/response; route/version, request ID and correlation | No node identity, deadline, cancellation or idempotency enforcement |
+| [Bridge](../../src/rust/kernel/forge-core/src/bridge/mod.rs) | Header-selected registration → admission → variant check → handler | Synchronous closures lack `Send`/`Sync`; handlers receive payload/context, not the header |
+| [Bootstrap](../../src/rust/kernel/forge-core/src/bootstrap/mod.rs) | Atomic typed groups, dependency-order validation, consuming freeze | No automatic graph execution, route catalog or managed host lifecycle |
+| [Provider](../../src/rust/kernel/forge-core/src/provider/mod.rs) | Explicit factories, singleton/transient ownership and leases | No pools, request scopes, async construction or service locator |
+| [Task](../../src/rust/kernel/forge-core/src/task/mod.rs) and [IoClient](../../src/rust/kernel/forge-core/src/io_client/mod.rs) | Task prepares/computes/orchestrates; client executes typed prepared requests | `run`/`execute` may block; neither supplies a scheduler or cancellation |
 | [System disk module](../../src/rust/kernel/forge-clients/src/disk/mod.rs) | Native list/pwd/cd/permissions; config/factory/registrar | No sandbox, file mutation, bounded listing, remote codec or per-user session manager |
 
 Current executed checks, including the new local application/terminal tests, are recorded in the [Rust workspace guide](../../src/rust/README.md). The earlier research-only pass did not execute source tests.

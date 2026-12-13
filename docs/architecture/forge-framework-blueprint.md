@@ -1,12 +1,11 @@
 # Forge framework: small kernel, explicit starters, cohesive capabilities
 
-**Reviewed 26 November 2026:** this is the reusable framework reference.
-The [current system picture](../design/implementation-status.md) describes the
-concrete Agents/Workbench delivery application, observed runtime and integrated
-candidate. The framework remains the small typed assembly/admission foundation;
-Python/PostgreSQL orchestration, model execution, Git/Jenkins delivery and portal
-policy are application consumers, not mandatory framework dependencies.
-Original architecture reviews and target diagrams retain their historical scope.
+The reusable framework supplies typed assembly, provider lifetimes and request
+admission. Applications select their Work, persistence, verification and Portal
+adapters. See the [Rust workspace index](../../src/rust/README.md) for today's
+package structure and the [implementation overview](../design/implementation-status.md)
+for the delivery application. The original target diagrams retain their
+design scope.
 
 ## Current implementation
 
@@ -20,7 +19,7 @@ Original architecture reviews and target diagrams retain their historical scope.
 | Browser and reference pages | The [generated IDE](../../src/rust/applications/forge-portal-web/README.md) and [native host](../../src/rust/applications/forge-portal-web/HOST.md) implement Agents, Workbench, Home and focused Design readers from Rust/YAML declarations; Chat/Mail history contracts remain inactive in the portal | Main-thread presentation, worker/WASM application decisions and admitted native I/O retain distinct owners. Repository support does not prove a capability is enabled on a particular live host |
 
 The real store, configured HTTPS boundary and browser are optional concrete
-consumers, not mandatory additions to the six core packages. Use their linked
+consumers selected by their composition roots. Use their linked
 code and tests for exact exports. The broad contracts and C4 drawings below
 describe the original target where their captions say **proposed**; they do not
 replace this implementation inventory or the [delivery roadmap](../roadmap/forge-framework.md).

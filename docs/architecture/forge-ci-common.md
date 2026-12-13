@@ -1,5 +1,7 @@
 # Jenkins client and Forge CLI
 
+> Historical Jenkins adapter and delivery reference. The current CI common package owns native policy and evidence contracts. Use the CI guide for current executable and policy ownership. [Current reference](../../src/rust/ci/README.md)
+
 Follow the [persistent agent branch and cache rules](../../AGENTS.md) for every profile
 and configured alias: one permanent `feature/<agent>`, no agent-created per-task
 branches, rebase onto current main before authorized pushes, incremental pushes
@@ -215,7 +217,7 @@ RUSTUP_TOOLCHAIN=1.97.1 make run FEATURES=jenkins ARGS='--no-disk --jenkins-conf
 ```
 
 See the [terminal guide](../../src/rust/interfaces/forge-local/TERMINAL.md) for argument
-syntax and the [deployment guide](../../src/resources/deploy/mission-control/jenkins/README.md)
+syntax and the [deployment guide](https://github.com/roachmaster/homelab/blob/ba21590df8bed984a761240a35730f9391c856e3/src/resources/deploy/mission-control/jenkins/README.md)
 for native service and credential setup. Source/transport fixtures, the separate
 public consumer, CLI admission/private-file tests and live read-only acceptance
 are distinct evidence. Fake HTTP tests never submit a real Jenkins build.

@@ -1,5 +1,7 @@
 # forge-postgres module blueprint
 
+> Historical refactoring blueprint and reference for the completion records. Current PostgreSQL boundaries are documented with the runtime workspace. [Current reference](../../src/rust/runtime/README.md#forge-postgres-durable-adapters-and-composition)
+
 Organizational notes on the `forge-postgres` crate
 (`src/rust/runtime/forge-postgres`), reviewed at HEAD
 `8c0051303ee4e6332c1f3be9c781652d894f560d` (read from

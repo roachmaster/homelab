@@ -36,8 +36,6 @@ Repository-relative source locators in the reports identify reviewed evidence; t
 <!-- catalog:start -->
 ## Catalog
 
-Every file in this section:
-
 - [forge-agent-runtime.md](forge-agent-runtime.md)
 - [forge-bitwave-system.md](forge-bitwave-system.md)
 - [forge-codegen.md](forge-codegen.md)

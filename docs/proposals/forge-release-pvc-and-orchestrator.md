@@ -1,11 +1,6 @@
 # Release-optimized build, global PVC artifact publication (`bin` / `lib` / `abi` / `web`), service-owned PVC staging, and orchestrator-driven rollout
 
-**Status: proposal, drafted 2026-12-10 at Leonardo's request against baseline
-`ee58a1399edcca5fe5e2625ec973c2f9cab648a4`. Not implemented. This standalone
-proposal is queued separately from
-`forge-branch-guardian-and-defects.md` for pub/sub execution by the Forge agent
-pool (`FORGE_TASKS`). No runtime binaries, PVCs, or database tables are
-activated by this document.**
+> Historical proposal drafted 10 December 2026 against `ee58a139`. Artifact distribution, promotion and restart orchestration now have source implementations. The original plan below records the proposal baseline. [Current reference](../../src/rust/infrastructure/README.md#runtime-release-paths)
 
 Related references:
 

@@ -9,7 +9,7 @@ projects can also save and undo direct edits. The last qualified live `95651a5`
 
 ## Use the workbench
 
-[Build and start the host](README.md#run-from-repository-root), then use its configured
+[Build and start the host](README.md), then use its configured
 entry method. A local host can require its one-use pairing code; a trusted proxy
 host uses the proxy's existing sign-in. Agent mTLS keys never enter the page.
 

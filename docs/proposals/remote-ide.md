@@ -1,5 +1,7 @@
 # Proposal: Forge IDE across two machines
 
+> Historical proposal and review record. The IDE source guide owns the current typed transport and inspection contracts. [Current reference](../../src/rust/ide/README.md)
+
 **Current implementation — reviewed 18 November 2026.** The configured
 [agent](../../src/rust/authoring/forge-agent/README.md) now serves node information,
 project inspection, bounded digest-verified source reads and explicitly granted
@@ -51,12 +53,12 @@ runtime conversations, not Cargo imports. The current proof still uses loopback.
 
 | Existing code | Verified responsibility | Required next change |
 | --- | --- | --- |
-| [`forge-remote`](../../src/rust/forge-remote/src/lib.rs) | `NodeCall` wraps `Target`, `Envelope<NodeCommand>` and expiry; `RemoteNodeClient`, `ReadNodeTask`, node-only `Destination` and injected `Authorize` | Keep these public node contracts working; do not claim `Destination` already accepts IDE commands |
-| [`forge-remote-https`](../../src/rust/forge-remote-https/src/transport.rs) | `HttpsClient`, loopback `HttpsServer::serve_one`, private DTOs, mTLS mapping and one checked POST gateway | Opt-in agent serving lifecycle and IDE codec; non-loopback configuration is new, not an existing option |
-| [`forge_ide::assembly`](../../src/rust/forge-ide/src/assembly.rs) | `IdeConfig::Native`, `register_ide`, `InspectFactory`; root opening occurs at factory creation after freeze | Add a batch registrar for one typed collection of configured project factories |
-| [`forge_ide::task`](../../src/rust/forge-ide/src/task.rs) | `InspectTask<C>: Task<Input=InspectRequest, Output=ProjectReport, Error=InspectError>`; `InspectRequest::Project` inspects its configured root | Reuse the task unchanged behind an authorized alias binding; do not inject remote paths into it |
-| [`filesystem` / `syntax` / `model`](../../src/rust/forge-ide/src/lib.rs) | Injected native List/Read, actual Rust parsing, typed declaration hierarchy and report | Bound remote report serialization/decoding; preserve partial-report status and privacy caveats |
-| [`forge-bootstrap`](../../src/rust/forge-bootstrap/src/lib.rs), [`forge-provider`](../../src/rust/forge-provider/src/lib.rs), [`forge-bridge`](../../src/rust/forge-bridge/src/lib.rs) | Typed staged factory groups, explicit construction/acquisition, header-selected admitted dispatch | Reuse contracts; no universal container, global business enum or mandatory async conversion |
+| [`forge-remote`](../../src/rust/ide/forge-remote/src/lib.rs) | `NodeCall` wraps `Target`, `Envelope<NodeCommand>` and expiry; `RemoteNodeClient`, `ReadNodeTask`, node-only `Destination` and injected `Authorize` | Keep these public node contracts working; do not claim `Destination` already accepts IDE commands |
+| [`forge-remote-https`](../../src/rust/ide/forge-remote-https/src/transport.rs) | `HttpsClient`, loopback `HttpsServer::serve_one`, private DTOs, mTLS mapping and one checked POST gateway | Opt-in agent serving lifecycle and IDE codec; non-loopback configuration is new, not an existing option |
+| [`forge_ide::assembly`](https://github.com/roachmaster/homelab/blob/d03f6d479c6ac29e4e4d3c050e34c3389ef7a79b/src/rust/forge-ide/src/assembly.rs) | `IdeConfig::Native`, `register_ide`, `InspectFactory`; root opening occurs at factory creation after freeze | Add a batch registrar for one typed collection of configured project factories |
+| [`forge_ide::task`](https://github.com/roachmaster/homelab/blob/d03f6d479c6ac29e4e4d3c050e34c3389ef7a79b/src/rust/forge-ide/src/task.rs) | `InspectTask<C>: Task<Input=InspectRequest, Output=ProjectReport, Error=InspectError>`; `InspectRequest::Project` inspects its configured root | Reuse the task unchanged behind an authorized alias binding; do not inject remote paths into it |
+| [`filesystem` / `syntax` / `model`](../../src/rust/ide/forge-ide/src/lib.rs) | Injected native List/Read, actual Rust parsing, typed declaration hierarchy and report | Bound remote report serialization/decoding; preserve partial-report status and privacy caveats |
+| [`forge-bootstrap`](https://github.com/roachmaster/homelab/blob/6aa5a721e7a9c510fc16940d6916ba5b8c7c5c48/src/rust/forge-bootstrap/src/lib.rs), [`forge-provider`](https://github.com/roachmaster/homelab/blob/b95cbb046d1256e72546c691544b33336e38fb4f/src/rust/forge-provider/src/lib.rs), [`forge-bridge`](https://github.com/roachmaster/homelab/blob/5066e565ca52c3b15a81fdc69528be77e27b97ed/src/rust/forge-bridge/src/lib.rs) | Typed staged factory groups, explicit construction/acquisition, header-selected admitted dispatch | Reuse contracts; no universal container, global business enum or mandatory async conversion |
 
 The local IDE report is a **structural syntax summary**, not a full expression AST,
 type checker or macro evaluator. It includes declaration nesting, traits/impls,
@@ -146,7 +148,7 @@ format version, target/incarnation, route and original request/correlation IDs.
    expected logical target/incarnation. No network address is chosen by task data.
 2. Use **POST `/forge/v1/dispatch`** for both current `node.info` and proposed
    `ide.inspect`; `Forge-Destination` selects the registered operation. Reuse the
-   [actual header projection](../../src/rust/forge-remote-https/README.md#http-header-projection),
+   [actual header projection](../../src/rust/ide/forge-remote-https/README.md),
    including version, target, expiry and request/correlation fields. The body carries
    typed arguments only. Do not add `/ide`, `/files` or a controller per task.
 3. mTLS verifies the peer; explicit verified-leaf mapping produces the subject.

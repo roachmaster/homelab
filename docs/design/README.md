@@ -1,11 +1,13 @@
 # Design
 
-Current implementation status, Forge IDE component and wireframe contracts, and the provenance of adapted design skills.
+The [implementation overview](implementation-status.md) maps the current
+Portal and runtime to their owning Rust guides. For active Portal behavior
+use the [applications guide](../../src/rust/applications/README.md).
+The component references and wireframes retain the scope of their
+original design and recorded captures.
 
 <!-- catalog:start -->
 ## Catalog
-
-Every file in this section:
 
 - [design-forge.md](design-forge.md)
 - [forge-ide-components/README.md](forge-ide-components/README.md)

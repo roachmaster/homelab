@@ -1,11 +1,13 @@
 # Coding-agent dispatch: implementation and sequence design
 
+> Historical ABI6 dispatch and deployment record. Use the coding workflow guide for current ownership and admission. [Current reference](../architecture/coding-admission.md)
+
 **Status: implemented and deployed on 19 November 2026 (code `619ac0a`, ABI6).**
 **Updated: 19 November 2026.** This supersedes the admission-only checkpoint and
 the original design-only status at `2e1300a00da92e9f97bdb1a656c2b182d4219a6c`.
 Work remains optional/default-off until explicitly configured. The live Homelab
 portal now enables the two verified profiles; see the
-[deployment checkpoint](../design/implementation-status.md#observed-deployment-checkpoint).
+[deployment checkpoint](https://github.com/roachmaster/homelab/blob/99fd186029ed289398edde831702bd6a24d38a31/docs/design/implementation-status.md#historical-deployment-checkpoint--19-november-2026).
 
 The authoritative current contract is [Coding-agent workflow](../architecture/coding-admission.md).
 It covers exact destinations, bounded DTOs, role grants, execution policy,

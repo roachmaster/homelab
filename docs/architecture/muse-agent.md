@@ -125,6 +125,9 @@ email, account or paid API request is needed to verify this transport.
 
 ## Automatic external SDLC (M22)
 
+This section records the M22 Jenkins-era workflow. Current verification and
+branch progression follow the [stage policy](../../AGENTS.md#2-four-stage-sdlc).
+
 Configured projects now use `forge-external-db-v2` for new Muse Plan and
 Implement assignments. The original v1 intent and recipe remain frozen. An
 existing submitted v1 Plan is adopted by its real task/assignment/artifact

@@ -1,5 +1,7 @@
 # Ten peer Cargo workspaces
 
+> Completed migration record. Use the Rust index for current workspace membership and build entry points. [Current reference](../../src/rust/README.md)
+
 **Status.** PR #116 activated the ten independently locked workspaces on main. The Studio worker and twelve executable scenario bindings are the Phase 5 implementation. The integrated browser, platform and protected operator runs qualify the candidate in their respective environments. [Cargo cutover](https://github.com/roachmaster/homelab/pull/116) · [Current inventory](sub-compartments.md)
 
 ## Target and ownership
