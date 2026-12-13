@@ -126,7 +126,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=90 AND name='sdlc_febok_kernel'), \
                     bool_or(version=91 AND name='work_queue_claiming'), \
                     bool_or(version=92 AND name='stage1_evidence_authority'), \
-                    bool_or(version=94 AND name='claim_workspace_order_binding') \
+                    bool_or(version=94 AND name='claim_workspace_order_binding'), \
+                    bool_or(version=96 AND name='stage_scoped_policy_binding') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -134,7 +135,7 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .unwrap();
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert!(row.get::<_, i32>(3) >= 94);
+        assert_eq!(row.get::<_, i32>(3), 96);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -178,6 +179,10 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
         assert!(
             row.get::<_, bool>(14),
             "migration 0094 (claim_workspace_order_binding) must be recorded"
+        );
+        assert!(
+            row.get::<_, bool>(15),
+            "migration 0096 (stage_scoped_policy_binding) must be recorded"
         );
         let policies = peer
             .query(

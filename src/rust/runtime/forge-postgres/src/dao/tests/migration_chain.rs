@@ -1,5 +1,5 @@
 //! Offline cryptographic checks for the historical SQL migration chain
-//! (`0028`, `0029`, `0031`, `0056`, `0059`, `0070`, `0093`, `0095`) and their
+//! (`0028`, `0029`, `0031`, `0056`, `0059`, `0070`, `0093`, `0095`, `0096`) and their
 //! management verifiers.
 //!
 //! Applied migrations are immutable once executed on the live `forge_agent`
@@ -430,4 +430,38 @@ fn m70_to_m95_external_observation_checkpoint_chain_and_disambiguation_are_intac
         reconstructed, m70_body,
         "reversing v_* local renames in M95 must reproduce M70 byte-for-byte"
     );
+}
+
+#[test]
+fn m96_pins_the_stage_policy_binding_and_replaced_evidence_authority() {
+    let dir = sql_dir();
+    let apply = std::fs::read_to_string(dir.join("apply.sql")).unwrap();
+    let verify = std::fs::read_to_string(dir.join("management/verify.sql")).unwrap();
+    let migration =
+        std::fs::read_to_string(dir.join("migrations/0096_stage_scoped_policy_binding.sql")).unwrap();
+    let pin =
+        std::fs::read_to_string(dir.join("management/verify-stage-scoped-policy-binding.sql")).unwrap();
+
+    assert!(apply.find("migrations/0096_stage_scoped_policy_binding.sql").unwrap()
+        > apply.find("migrations/0095_external_observation_checkpoint_disambiguation.sql").unwrap());
+    assert!(apply.contains("VALUES(96,'stage_scoped_policy_binding')"));
+    assert!(verify.contains("\\ir verify-stage-scoped-policy-binding.sql"));
+    assert!(migration.contains("PRIMARY KEY (correlation_id, policy_scope)"));
+    assert!(pin.contains("PRIMARY KEY (correlation_id, policy_scope)"));
+
+    let pins = parse_verify_sha_table(&pin);
+    for signature in [
+        "forge_kernel.append_stage1_evidence(uuid,bigint,bigint,uuid,text,text,text,uuid[],text,text,text,text,text,text,text,text,text,bytea,timestamptz)",
+        "forge_kernel.resolve_stage1_evidence(text,text,uuid,text,text,text,text)",
+        "forge_kernel.resolve_stage1_evidence_for_orchestration(text,text,uuid,text,text,text)",
+    ] {
+        let (name, _) = signature.split_once('(').unwrap();
+        let body = extract_dollar_quoted_body(
+            &migration,
+            &format!("CREATE OR REPLACE FUNCTION {name}("),
+            "fn",
+        );
+        assert!(body.contains("forge_kernel.orchestration_stage_policy_bindings"));
+        assert_eq!(pins.get(signature), Some(&sha256_hex(&body)));
+    }
 }

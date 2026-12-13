@@ -16,7 +16,7 @@ use forge_work::event_delivery::{StageOneArtifactRef, WorkspacePrReady, Workspac
 use forge_work::kernel::{
     frozen_feature_merge_policy_json, ArtifactBlob, KernelError, KernelStoreRequest, LifecycleKind,
     Stage1EvidenceAppendInput, Stage1EvidenceRule, StartOrchestrationCommand, VisibilityBoundary,
-    EXCLUDED_SHARED_VERIFIER_DB_ROLES, STAGE1_FEATURE_MERGE_POLICY_KIND, STAGE1_VERIFY_CAPABILITY,
+    EXCLUDED_SHARED_VERIFIER_DB_ROLES, STAGE1_VERIFY_CAPABILITY,
 };
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -72,7 +72,8 @@ fn pg16_authenticated_stage1_evidence_authority_enforces_bindings_and_rejects_fo
         .unwrap();
 
     let policy = test_policy();
-    let (policy_digest, policy_spec) = frozen_feature_merge_policy_json(&policy).unwrap();
+    let (policy_digest, _) = frozen_feature_merge_policy_json(&policy).unwrap();
+    let workflow_digest = "a".repeat(64);
     let head_oid = "1".repeat(40);
     let tree_sha = "2".repeat(40);
     let corr_id = Uuid::new_v4();
@@ -87,18 +88,17 @@ fn pg16_authenticated_stage1_evidence_authority_enforces_bindings_and_rejects_fo
         let admin = cluster.connect("postgres").await.unwrap();
         admin
             .batch_execute(
-                "CREATE ROLE forge_ci_verifier LOGIN NOINHERIT;
-                 CREATE ROLE forge_other_verifier LOGIN NOINHERIT;
-                 GRANT CONNECT ON DATABASE forge_agent TO forge_ci_verifier, forge_other_verifier;
-                 GRANT USAGE ON SCHEMA forge_kernel TO forge_ci_verifier, forge_other_verifier;
+                "CREATE ROLE forge_other_verifier LOGIN NOINHERIT;
+                 GRANT CONNECT ON DATABASE forge_agent TO forge_other_verifier;
+                 GRANT USAGE ON SCHEMA forge_kernel TO forge_other_verifier;
                  GRANT EXECUTE ON FUNCTION forge_kernel.append_stage1_evidence(
                      uuid, bigint, bigint, uuid, text, text, text, uuid[], text, text, text, text, text, text, text, text, text, bytea, timestamptz
-                 ) TO forge_ci_verifier, forge_other_verifier;",
+                 ) TO forge_other_verifier;",
             )
             .await
             .unwrap();
 
-        // Enroll secondary principal + grant + frozen policy + exclusive 1:1 session bindings.
+        // Enroll the secondary principal and grant for the negative cases.
         admin
             .execute(
                 "INSERT INTO forge_kernel.principals (principal_id, principal_kind, owner_id, visibility_boundary, active)
@@ -121,8 +121,8 @@ fn pg16_authenticated_stage1_evidence_authority_enforces_bindings_and_rejects_fo
         admin
             .execute(
                 "INSERT INTO forge_kernel.frozen_policies (policy_digest, policy_kind, spec)
-                 VALUES ($1, $2, $3) ON CONFLICT (policy_digest) DO NOTHING",
-                &[&policy_digest, &STAGE1_FEATURE_MERGE_POLICY_KIND, &policy_spec],
+                 VALUES ($1, 'workflow_snapshot', '{}'::jsonb)",
+                &[&workflow_digest],
             )
             .await
             .unwrap();
@@ -140,7 +140,6 @@ fn pg16_authenticated_stage1_evidence_authority_enforces_bindings_and_rejects_fo
         tx.execute(
             "INSERT INTO forge_kernel.principal_session_bindings (db_role, principal_id, owner_id, visibility_boundary, active)
              VALUES
-               ('forge_ci_verifier', 'forge-ci-verifier', 'mission-control', 'internal', true),
                ('forge_other_verifier', 'other-ci-verifier', 'mission-control', 'internal', true)",
             &[],
         )
@@ -191,11 +190,11 @@ fn pg16_authenticated_stage1_evidence_authority_enforces_bindings_and_rejects_fo
                 sub_event_id: Uuid::new_v4(),
                 owner_id: "mission-control".into(),
                 project_alias: "homelab".into(),
-                lifecycle_kind: LifecycleKind::CiGate,
+                lifecycle_kind: LifecycleKind::CodingTask,
                 visibility_boundary: VisibilityBoundary::Internal,
                 initial_stage: "stage1_verify".into(),
                 initial_queue: Some("ci.stage1".into()),
-                policy_digest: Some(policy_digest.clone()),
+                policy_digest: Some(workflow_digest.clone()),
                 overview: json!({"candidate_tree_sha": tree_sha}),
                 node_name: "stage1.started".into(),
                 actor_id: "forge_coding_worker:codex".into(),
@@ -219,7 +218,7 @@ fn pg16_authenticated_stage1_evidence_authority_enforces_bindings_and_rejects_fo
                  owner_agent, candidate_commit_oid, candidate_tree_sha, policy_digest
              ) VALUES (
                  '{work_item_id}', 'mission-control', 'homelab', '{corr_id}', 'Stage 1 auth item',
-                 'stage1_verify', 'codex', '{head_oid}', '{tree_sha}', '{policy_digest}'
+                 'stage1_verify', 'codex', '{head_oid}', '{tree_sha}', '{workflow_digest}'
              )"
         )],
         false,
