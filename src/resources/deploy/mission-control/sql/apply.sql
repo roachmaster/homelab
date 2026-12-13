@@ -671,6 +671,12 @@ SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=94) A
 \ir migrations/0094_claim_workspace_order_binding.sql
 INSERT INTO forge_agent.schema_migrations(version,name) VALUES(94,'claim_workspace_order_binding');
 \endif
+SELECT NOT EXISTS (SELECT FROM forge_agent.schema_migrations WHERE version=95) AS apply_0095
+\gset
+\if :apply_0095
+\ir migrations/0095_external_observation_checkpoint_disambiguation.sql
+INSERT INTO forge_agent.schema_migrations(version,name) VALUES(95,'external_observation_checkpoint_disambiguation');
+\endif
 \if :{?forge_schema_preflight}
 ROLLBACK;
 \else

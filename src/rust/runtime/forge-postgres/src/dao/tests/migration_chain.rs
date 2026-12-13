@@ -1,5 +1,6 @@
 //! Offline cryptographic checks for the historical SQL migration chain
-//! (`0028`, `0029`, `0031`, `0056`, `0059`, `0093`) and their management verifiers.
+//! (`0028`, `0029`, `0031`, `0056`, `0059`, `0070`, `0093`, `0095`) and their
+//! management verifiers.
 //!
 //! Applied migrations are immutable once executed on the live `forge_agent`
 //! database. Repo-wide refactors must never rewrite historical SQL bodies
@@ -260,5 +261,173 @@ fn m31_to_m56_to_m59_to_m93_prosrc_hash_chain_is_intact_from_empty() {
         &sha256_hex(&post_m93_body),
         m93_pins.get(v4_sig).expect("m93 pin"),
         "post-M93 prosrc drifted from verify-native-ci-v4-system-node-package.sql"
+    );
+}
+
+fn replace_ident_token(source: &str, from: &str, to: &str) -> String {
+    let bytes = source.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if source[i..].starts_with(from) {
+            let prev_ok = i == 0 || !is_ident(bytes[i - 1]);
+            let next_i = i + from.len();
+            let next_ok = next_i == bytes.len() || !is_ident(bytes[next_i]);
+            if prev_ok && next_ok {
+                out.push_str(to);
+                i = next_i;
+                continue;
+            }
+        }
+        let ch = source[i..].chars().next().expect("valid utf-8");
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+#[test]
+fn m70_to_m95_external_observation_checkpoint_chain_and_disambiguation_are_intact() {
+    let dir = sql_dir();
+    let sig =
+        "forge_coding_reconciler_api.external_observation_checkpoint(uuid,integer,uuid,jsonb)";
+    let apply = std::fs::read_to_string(dir.join("apply.sql")).expect("read apply.sql");
+    let m70 = std::fs::read_to_string(dir.join("migrations/0070_expired_merge_observation.sql"))
+        .expect("read 0070");
+    let m95 = std::fs::read_to_string(
+        dir.join("migrations/0095_external_observation_checkpoint_disambiguation.sql"),
+    )
+    .expect("read 0095");
+    let verify_m70 =
+        std::fs::read_to_string(dir.join("management/verify-expired-merge-observation.sql"))
+            .expect("read verify-expired-merge-observation");
+    let verify_m95 = std::fs::read_to_string(
+        dir.join("management/verify-external-observation-checkpoint-disambiguation.sql"),
+    )
+    .expect("read verify-external-observation-checkpoint-disambiguation");
+
+    // 1. apply.sql wires 0095 after 0094 with its exact ledger name.
+    let pos_94 = apply
+        .find("\\ir migrations/0094_claim_workspace_order_binding.sql")
+        .expect("0094 in apply.sql");
+    let pos_95 = apply
+        .find("\\ir migrations/0095_external_observation_checkpoint_disambiguation.sql")
+        .expect("0095 in apply.sql");
+    assert!(pos_95 > pos_94, "0095 must appear after 0094 in apply.sql");
+    assert!(
+        apply.contains("VALUES(95,'external_observation_checkpoint_disambiguation')"),
+        "apply.sql must record version 95 external_observation_checkpoint_disambiguation"
+    );
+
+    // 2. M70 stays byte-immutable and matches both verify-expired-merge-observation.sql
+    //    and M95's predecessor SHA-256 guard.
+    let m70_body = extract_dollar_quoted_body(
+        &m70,
+        "CREATE FUNCTION forge_coding_reconciler_api.external_observation_checkpoint(",
+        "fn",
+    );
+    let m70_sha = sha256_hex(&m70_body);
+    let m70_pins = parse_verify_sha_table(&verify_m70);
+    assert_eq!(
+        &m70_sha,
+        m70_pins.get(sig).expect("m70 verify pin"),
+        "M70 external_observation_checkpoint prosrc drifted from verify-expired-merge-observation.sql"
+    );
+    assert!(
+        m95.contains(&format!("IS DISTINCT FROM '{m70_sha}'")),
+        "M95 must pin M70 predecessor prosrc SHA-256 before CREATE OR REPLACE"
+    );
+    assert!(
+        verify_m70.contains("\\ir verify-external-observation-checkpoint-disambiguation.sql")
+            && verify_m70.contains("WHERE version=95"),
+        "verify-expired-merge-observation.sql must delegate M95 verification"
+    );
+
+    // 3. M95 preserves role/security/grant attributes and matches verify pin.
+    assert!(m95.contains("SET LOCAL ROLE forge_agent_owner;"));
+    assert!(m95.contains(
+        "CREATE OR REPLACE FUNCTION forge_coding_reconciler_api.external_observation_checkpoint(p_id uuid,p_gen integer,p_token uuid,p_result jsonb)\nRETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$"
+    ));
+    assert!(m95.contains(
+        "REVOKE ALL ON FUNCTION forge_coding_reconciler_api.external_observation_checkpoint(uuid,integer,uuid,jsonb) FROM PUBLIC;"
+    ));
+    assert!(m95.contains(
+        "GRANT EXECUTE ON FUNCTION forge_coding_reconciler_api.external_observation_checkpoint(uuid,integer,uuid,jsonb) TO forge_coding_reconciler;"
+    ));
+    assert!(
+        verify_m95.contains("version=95 AND name='external_observation_checkpoint_disambiguation'")
+    );
+
+    let m95_body = extract_dollar_quoted_body(
+        &m95,
+        "CREATE OR REPLACE FUNCTION forge_coding_reconciler_api.external_observation_checkpoint(",
+        "fn",
+    );
+    let m95_sha = sha256_hex(&m95_body);
+    let m95_pins = parse_verify_sha_table(&verify_m95);
+    assert_eq!(
+        &m95_sha,
+        m95_pins.get(sig).expect("m95 verify pin"),
+        "M95 external_observation_checkpoint prosrc drifted from verify-external-observation-checkpoint-disambiguation.sql"
+    );
+
+    // 4. Hardening invariant: every declared local variable uses the v_* prefix,
+    //    no table alias collides with any local variable or parameter, and
+    //    reversing the local rename reproduces M70 byte-for-byte.
+    let declare_block = m95_body
+        .split_once("DECLARE")
+        .expect("DECLARE block")
+        .1
+        .split_once("BEGIN")
+        .expect("BEGIN boundary")
+        .0;
+    let declared_locals: Vec<&str> = declare_block
+        .split(';')
+        .filter_map(|stmt| stmt.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        declared_locals,
+        vec![
+            "v_action",
+            "v_workflow",
+            "v_observation",
+            "v_receipt",
+            "v_observed_status",
+            "v_outcome",
+            "v_done",
+            "v_root_correlation",
+        ]
+    );
+    assert!(
+        declared_locals.iter().all(|name| name.starts_with("v_")),
+        "every local variable must carry the v_* prefix: {declared_locals:?}"
+    );
+    let params = ["p_id", "p_gen", "p_token", "p_result"];
+    let table_aliases = ["g", "w", "s", "h", "v"];
+    for alias in table_aliases {
+        assert!(
+            !declared_locals.contains(&alias) && !params.contains(&alias),
+            "table alias `{alias}` collides with a local variable or parameter"
+        );
+    }
+
+    let inverse_renames = [
+        ("v_observed_status", "observed_status"),
+        ("v_root_correlation", "root_correlation"),
+        ("v_observation", "o"),
+        ("v_workflow", "w"),
+        ("v_outcome", "outcome"),
+        ("v_receipt", "r"),
+        ("v_action", "a"),
+        ("v_done", "done"),
+    ];
+    let mut reconstructed = m95_body.clone();
+    for (new_name, old_name) in inverse_renames {
+        reconstructed = replace_ident_token(&reconstructed, new_name, old_name);
+    }
+    assert_eq!(
+        reconstructed, m70_body,
+        "reversing v_* local renames in M95 must reproduce M70 byte-for-byte"
     );
 }
