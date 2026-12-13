@@ -23,6 +23,46 @@ use forge_work::worker::usage_composition::usage_collector_factory;
 use forge_work::worker::worker::CodingWorkerFactory;
 
 const CONFIG_ENV: &str = "FORGE_CODING_WORKER_CONFIG";
+const DISPATCH_BASE_URL_ENV: &str = "FORGE_DISPATCH_BASE_URL";
+const WORK_SUBMIT_TOKEN_FILE_ENV: &str = "FORGE_WORK_SUBMIT_TOKEN_FILE";
+const WORK_POLICY_DIGEST_ENV: &str = "FORGE_WORK_POLICY_DIGEST";
+
+fn load_defect_submit_config() -> Result<Option<coding_defects::DefectSubmitConfig>, String> {
+    let dispatch_url = std::env::var(DISPATCH_BASE_URL_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let explicit_token_file = std::env::var_os(WORK_SUBMIT_TOKEN_FILE_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let workflow_policy_digest = std::env::var(WORK_POLICY_DIGEST_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+
+    match (dispatch_url, explicit_token_file) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(format!(
+            "{DISPATCH_BASE_URL_ENV} is required when {WORK_SUBMIT_TOKEN_FILE_ENV} is set"
+        )),
+        (Some(dispatch_url), token_file) => {
+            let token_file = match token_file {
+                Some(path) => path,
+                None => std::env::var_os("CREDENTIALS_DIRECTORY")
+                    .filter(|value| !value.is_empty())
+                    .map(|dir| PathBuf::from(dir).join("runner.token"))
+                    .ok_or_else(|| {
+                        format!(
+                            "{WORK_SUBMIT_TOKEN_FILE_ENV} (or CREDENTIALS_DIRECTORY/runner.token) is required when {DISPATCH_BASE_URL_ENV} is set"
+                        )
+                    })?,
+            };
+            Ok(Some(coding_defects::DefectSubmitConfig {
+                dispatch_url,
+                token_file,
+                workflow_policy_digest,
+            }))
+        }
+    }
+}
 
 fn run() -> Result<(), String> {
     let path = std::env::var(CONFIG_ENV).map_err(|_| format!("{CONFIG_ENV} is not set"))?;
@@ -74,7 +114,8 @@ fn run() -> Result<(), String> {
     }
 
     let mut worker = factory.create().map_err(|error| error.to_string())?;
-    let defects = coding_defects::DefectLoop::prepare(&factory.config)?;
+    let defect_submit = load_defect_submit_config()?;
+    let defects = coding_defects::DefectLoop::prepare(&factory.config, defect_submit)?;
     let background = defects.map(|defects| defects.spawn(stop.clone()));
     worker.run_forever();
     stop.set();

@@ -3,6 +3,7 @@
 //! landed `kernel::KernelOutboxAdapter`.
 
 mod api;
+mod reaper;
 mod service;
 mod settlement_codec;
 mod settlement_service;
@@ -10,12 +11,17 @@ mod settlement_types;
 mod types;
 
 #[cfg(test)]
+mod reaper_tests;
+#[cfg(test)]
 mod slice_b_tests;
 #[cfg(test)]
 mod tests;
 
 pub use crate::kernel::KernelOutboxAdapter;
 pub use api::{accepted_response, decode, destination, dispatch_response, failed, handles};
+pub use reaper::{
+    DrivePacketReapDisposition, DrivePacketReapReport, DEFAULT_REAP_LIMIT, MAX_REAP_LIMIT,
+};
 pub use service::{DrivePacketDispatchPort, DrivePacketService};
 pub use settlement_codec::{
     decode_claim_response, decode_settled_response, encode_claim_request, encode_settle_request,
