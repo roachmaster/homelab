@@ -16,9 +16,9 @@ with the same care.
 For each saga, enumerate the failure events it can meet and the planned
 continuation for each, before the failure ever happens:
 
-- The triggering event and its cause (for example a Jenkins stage failure
-  whose cause is `reconciliation_needed`, a lease expiry, a quota block, a
-  merge/tree mismatch).
+- The triggering event and its cause (for example a `forge-ci` Stage-2
+  verification failure, a lease expiry, a quota block, or a merge/tree
+  mismatch).
 - The reconciliation branch it enters: what state is inspected, what is
   preserved, what is retried, refreshed, or superseded.
 - The budget that bounds the branch (attempts, episodes, one refresh per
@@ -49,13 +49,17 @@ then handle the instance.
 
 ## Replicate the failure before you trust the branch
 
-Because the IoClient doubles are scriptable, issues and errors replicate
-with ease: script the Jenkins double to fail the stage with the
-reconciliation cause, script the supervisor double to report a live PID and
-then a valid stop proof, script the store double to reject a stale revision.
+Script the IoClient double at the failing boundary. A `forge-ci` double can
+return a failed Stage-2 report, a `branch-guardian` double can return an RC
+reset CAS mismatch, and a `release-orchestrator` double can report failed
+post-deploy smoke and then acknowledge rollback. A supervisor double can
+report a live PID and then a valid stop proof. A store double can reject a
+stale revision.
 The end-to-end in-memory scenario asserts the ordered event stream takes the
 reconciliation branch and returns — or escalates with cause when the budget
-is spent. See [Replicate Incidents as Sagas](../replicate-incidents-as-sagas/SKILL.md).
+is spent. Verify actual embedded service behavior at Stage 2 with disposable
+PostgreSQL 16 and embedded NATS. See
+[Replicate Incidents as Sagas](../replicate-incidents-as-sagas/SKILL.md).
 
 ## Verify
 

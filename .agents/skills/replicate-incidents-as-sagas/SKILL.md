@@ -20,10 +20,11 @@ can happen in production, a double can be scripted to produce it on demand.
    six tasks that hit needs_reconcile inside a minute, the terminal task
    whose projections never settled.
 2. **Identify the stimulus and the doubles.** Which boundary produced the
-   failure — Jenkins, process exec, the store, the supervisor, the clock —
-   and how its double is scripted to reproduce it (failing stage with a
-   cause, identical candidate digest on retry, live PID then stop proof,
-   stale expected revision).
+   failure and how its double reproduces it. Script `forge-ci` to return a
+   failed main report for the candidate, `branch-guardian` to reject a stale
+   RC update, or `release-orchestrator` to report failed live smoke and
+   acknowledge rollback. Other stimuli include identical candidate digests on
+   retry, a live PID followed by stop proof, and a stale store revision.
 3. **Assert the saga, not the error.** The scenario drives the real
    services through the expressed context and asserts the ordered
    `coding_events` stream, correlation continuity, revision progression,
@@ -44,6 +45,9 @@ can happen in production, a double can be scripted to produce it on demand.
 - A failure mode with no planned continuation gets a scenario that asserts
   the current behavior and a defect filed for the missing branch — the test
   documents the gap instead of hiding it.
+- Reproduce embedded integration behavior in Stage 2 with disposable
+  PostgreSQL 16 and embedded NATS. Reproduce external service and installed
+  unit failures in Stage 3 against the prescribed RC environment.
 
 ## The harness
 

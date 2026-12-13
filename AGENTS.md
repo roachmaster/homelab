@@ -9,16 +9,18 @@ Read [Forge Way](.agents/skills/forge-way/SKILL.md) before Forge engineering wor
 
 | Agent | Persistent branch |
 | --- | --- |
-| Codex (primary orchestrator and delegated helpers) | feature/codex |
+| Codex | feature/codex |
 | Gemini / Antigravity | feature/agy |
 | Dot | feature/dot |
 | Grok | feature/grok |
 | Muse | feature/muse |
 
-Configured aliases inherit their assigned branch. An unassigned agent must
-obtain an assignment before editing or publishing; a delegated helper uses
-its orchestrator's assignment. Native workers rely on the publisher for
-commits and pushes. Preserve machinery-owned refs and receipt-bound identities.
+Configured aliases inherit their assigned branch. These branches establish Git
+ownership. Any eligible idle worker can claim the next ready node from the
+`forge_kernel` queue according to its declared dependencies, required stage
+facts and `touched_files` fence. The claim binds scope and ownership before
+editing or publishing. Native workers rely on the publisher for commits and
+pushes. Preserve machinery-owned refs and receipt-bound identities.
 
 Before editing, verify git status --short --branch and git branch --show-current.
 Preserve unrelated changes, use isolated worktrees, and keep one writer per
@@ -27,20 +29,46 @@ origin/main before authorized publication; resolve conflicts on the owning
 branch, then rerun required checks. Push explicitly to the assigned branch
 after green checks. No replacement task branches, force pushes, branch
 deletion/rename or direct main pushes without new explicit user instruction.
-Main integration uses reviewed, CI-verified merge. If a receipt-bound job
-names a different branch, stop before editing/publishing and report to Codex;
-preserve the frozen worktree and receipts.
+If a receipt-bound job names a different branch, stop before editing or
+publishing and record the mismatch against the claim. Preserve the frozen
+worktree and receipts.
 
-## 2. Required SDLC gates
+## 2. Four-stage SDLC
 
-Use the relevant skills in .agents/skills; they own detailed procedures.
+The **Two-Evidence Merge Law** governs Stage 1. A feature merges on exactly
+two green artifacts bound to its `candidate_tree_sha`: the unit test run and
+the component test report. Static guards belong in the prescribed Stage-1
+suites. Each stage evaluates its versioned `StageTransitionContract` using
+schema-valid evidence for the exact candidate, prescribed suite and execution
+profile, and trusted verifier under the active `policy_version`.
 
-| Stage | Required work and exit evidence |
+| Stage and transition | Verification ownership and evidence | Recorded facts | Failure continuation |
+| --- | --- | --- | --- |
+| 1. `feature` → `main` | Feature worker and `forge-ci`: unit tests, static repo/IaC guards, and production `PreparedGroup` / `Bridge` component tests over in-memory doubles. Zero DB and zero NATS. | `merged` | Reject the merge and fix the feature branch. |
+| 2. `main` → `main_verified` | `forge-ci` and branch guardian: cross-crate `forge-scene` sagas with embedded NATS and disposable PostgreSQL 16 seeded via production registrars. Set `FORGE_REQUIRE_DISPOSABLE_POSTGRES=1`. Bind the report to the main commit and tree. | `main_embedded_passed` | Apply `TreeExactRevertCommit` and record an Order-2 defect in `FORGE_DEFECTS`. |
+| 3. `main_verified` → `rc` | Branch guardian and `forge-rc-smoke`: test the candidate with external PostgreSQL 16, NATS JetStream, K3s network and admission policies, and installed systemd/Helm credentials and mounts. | `rc_passed` | CAS-reset `rc`, emit `forge.guardian.main.excise`, and record an Order-3 defect. |
+| 4. `rc` → `/owned/latest` → `qa_verified` | Protected release publisher and orchestrator: record activation, then run live canary/smoke and all 28 ordered `make ui-qa` browser groups. | `deployed` on the rollout receipt, then `qa_passed` on green live QA | Roll back to `/owned/previous` and record an Order-4 defect. |
+
+Stage facts and their evidence pointers are append-only. Each downstream
+promotion requires its own mechanical evidence. New findings go to
+`FORGE_DEFECTS` with the affected tree and discovery source. Link corrective
+work to the original receipt and keep completed DAG edges satisfied.
+
+A transition can block only on a persisted `TransitionBlockDecision` with
+`transition`, `rule_id`, `policy_version`, `evidence_ref`, and the exact
+`resolution`. Evaluate declared dependencies and file overlaps against
+their required stage facts. Unrelated ready nodes keep moving. Undefined
+rules emit `policy_configuration_gap` and queue execution continues.
+Conversational holds carry no authority (GOV-02).
+
+Use the relevant skills in `.agents/skills` for engineering procedures.
+
+| Activity | Required work and evidence |
 | --- | --- |
 | Requirements | Identify actor, capability, preconditions, inputs, outputs, invariants, limits, failure/recovery behavior and observable acceptance criteria. Trace existing requirements and source; record gaps and ambiguities instead of inventing behavior. |
 | Design | Identify owning workspace, typed ports, state transitions, authority, data ownership and failure continuations. Review dependency direction and affected consumers. Use [Wire Forge Providers](.agents/skills/wire-forge-providers/SKILL.md) and [Design Package Boundaries](.agents/skills/design-package-boundaries/SKILL.md). |
-| Implementation | Work in bounded slices. Preserve approved contracts; implement the real capability and explicit adapters. Review actual diff and all affected call sites. |
-| Verification | Unit tests for pure logic; component tests for registration, factory and port behavior; in-memory end-to-end sagas for ordered transitions; real integration checks for external adapters. Use [Write Forge BDD Tests](.agents/skills/write-forge-bdd-tests/SKILL.md) and [Improve Forge Coverage](.agents/skills/improve-forge-coverage/SKILL.md). |
+| Implementation | Work in bounded slices. Preserve approved contracts and implement the real capability and explicit adapters. Check the diff and affected call sites for contract conformance. |
+| Verification | Unit tests for pure logic; component tests for registration, factory and port behavior; in-memory sagas for ordered transitions and integration checks in the stage that owns the environment. Use [Write Forge BDD Tests](.agents/skills/write-forge-bdd-tests/SKILL.md) and [Improve Forge Coverage](.agents/skills/improve-forge-coverage/SKILL.md). |
 | Delivery | Run applicable required gates on exact candidate; inspect evidence and remote revision. Use [Verification Before Completion](.agents/skills/verification-before-completion/SKILL.md). Merge, release and deployment are separate authorized actions. |
 
 Do not silently weaken acceptance criteria, bypass gates, fabricate receipts
@@ -86,10 +114,10 @@ There is no root Cargo workspace at src/rust. Select the owning manifest
 or Make SET/PACKAGE; inspect actual feature and gate requirements.
 Use the provisioned task-specific build cache outside source; on Mission
 Control use /mnt/data/homelab-build. Preserve other agents' caches.
-Check the installed toolchain. Use disposable socket-only PostgreSQL for
-runner SQL tests, never production setup. Run focused checks and required
-full gates; UI acceptance includes actual WASM and browser checks where
-applicable. Do not hard-code historical test counts or toolchain versions.
+Check the installed toolchain. Run focused checks within their SDLC stage.
+Use disposable socket-only PostgreSQL for Stage-2 runner SQL tests. UI
+acceptance includes actual WASM and browser checks where applicable. Do not
+hard-code historical test counts or toolchain versions.
 
 Report exact revision, commands, results, failures, skips and unrun checks.
 Reuse evidence only for verified identical artifacts. Documentation-only
@@ -97,24 +125,20 @@ changes need link/configuration/discovery and scope checks, not invented
 runtime passes. Source support, tested behavior, protected receipts and
 live deployment are distinct evidence.
 
-## 5. Coordination and safety
+## 5. Queue execution and safety
 
-Read the active portion of [AGENT_WORK.md](AGENT_WORK.md) at task start;
-consult [history](AGENT_WORK_HISTORY.md) and incident records only as needed.
-Do not treat historical checkpoints as current truth. For connected agents,
-use MCP get_task for the brief, assignment/metadata sections on demand;
-handoff task UUID, next action/blocker and concise outcome. Sandboxed
-workers use admitted artifacts. Keep logs/receipts out of routine messages.
+Use the claimed queue record for the brief, authorized scope, and identity.
+For connected agents, use MCP get_task to read the brief and consult
+assignment/metadata sections on demand. Record the task UUID, next action or
+blocker, and concise outcome. Sandboxed workers use admitted artifacts.
+Keep logs and receipts out of routine messages.
 
-Antigravity is the preferred implementation worker while included quota is
-available; Codex coordinates, reviews actual diffs and verifies delivery.
-Delegate bounded work when useful. Checkpoint before expensive checks and
-after coherent changes. On genuine quota stop, preserve stopped-source
-evidence and hand off; only explicitly configured AGY backup models may
-be selected by the coordinator after reconciliation. No paid fallback,
-account polling or retry loops. Frozen workflow authority remains intact.
+Checkpoint before expensive checks and after coherent changes. On genuine
+quota stop, preserve stopped-source evidence and the frozen workflow authority.
+Only explicitly configured AGY backup models may be selected after
+reconciliation. No paid fallback, account polling or retry loops.
 Before claiming all work published, inspect accepted task workspaces and
-relevant branches; preserve receipt-bound snapshots in separate worktrees.
+relevant branches. Preserve receipt-bound snapshots in separate worktrees.
 
 Keep credentials, OAuth files, keys, private messages, model weights,
 production databases and unrelated/retired repositories out of context
