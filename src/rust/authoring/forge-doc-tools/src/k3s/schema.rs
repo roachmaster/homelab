@@ -25,7 +25,7 @@ pub(super) fn diagram_schema() -> Schema {
     ])
 }
 
-fn object<const N: usize>(fields: [(&str, Schema); N]) -> Schema {
+pub(super) fn object<const N: usize>(fields: [(&str, Schema); N]) -> Schema {
     Schema::Object {
         fields: fields
             .into_iter()

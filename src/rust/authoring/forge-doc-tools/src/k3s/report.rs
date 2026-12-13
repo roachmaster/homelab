@@ -17,6 +17,12 @@ pub(super) struct ResourceReport {
 pub(super) struct Namespace {
     pub name: String,
     pub deployments: Vec<Deployment>,
+    #[serde(default)]
+    pub statefulsets: Vec<Deployment>,
+    #[serde(default)]
+    pub claims: Vec<Claim>,
+    #[serde(default)]
+    pub cronjobs: Vec<String>,
     pub pods: Vec<Pod>,
 }
 
@@ -26,6 +32,21 @@ pub(super) struct Deployment {
     pub name: String,
     pub desired: u32,
     pub ready: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Claim {
+    pub name: String,
+    pub phase: ClaimPhase,
+}
+
+#[derive(Deserialize, Eq, PartialEq)]
+pub(super) enum ClaimPhase {
+    Bound,
+    Pending,
+    Lost,
+    Unknown,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +90,9 @@ impl ResourceReport {
         for ns in &mut report.namespaces {
             validate_names(ns.deployments.iter().map(|item| item.name.as_str()))?;
             validate_names(ns.pods.iter().map(|item| item.name.as_str()))?;
+            validate_names(ns.statefulsets.iter().map(|item| item.name.as_str()))?;
+            validate_names(ns.claims.iter().map(|item| item.name.as_str()))?;
+            validate_names(ns.cronjobs.iter().map(String::as_str))?;
             ns.deployments
                 .sort_by(|left, right| left.name.cmp(&right.name));
             ns.pods.sort_by(|left, right| left.name.cmp(&right.name));

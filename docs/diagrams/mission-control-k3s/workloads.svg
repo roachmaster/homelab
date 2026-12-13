@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1192" height="941" viewBox="0 0 1192 941" role="img" aria-labelledby="title description">
   <title id="title">Mission Control | K3s workloads</title>
-  <desc id="description">8 namespaces   /   19 of 19 deployments meet ready target   /   30 pods. Kubernetes workload list snapshot at 2026-12-13T13:14:59Z UTC. Each card lists deployment replica readiness, named stateful or standalone pods, and pod exceptions.</desc>
+  <desc id="description">8 namespaces   /   19 of 19 deployments meet ready target   /   32 pods. Kubernetes workload list snapshot at 2026-12-13T13:22:40Z UTC. Each card lists deployment replica readiness, named stateful or standalone pods, and pod exceptions.</desc>
   <style>
     text { font-family: system-ui, sans-serif; }
     .title { font-size: 32px; font-weight: 700; fill: #f0f5fc; }
@@ -20,14 +20,14 @@
   </style>
   <rect width="1192" height="941" rx="18" fill="#0f1d2e"/>
   <text x="32" y="55" class="title">Mission Control · K3s workloads</text>
-  <text x="33" y="83" class="date">Captured 2026-12-13T13:14:59Z</text>
+  <text x="33" y="83" class="date">Captured 2026-12-13T13:22:40Z</text>
   <rect x="32" y="104" width="1128" height="33" rx="7" fill="#1d3650"/>
-  <text x="46" y="126" class="summary">8 namespaces   /   19 of 19 deployments meet ready target   /   30 pods</text>
+  <text x="46" y="126" class="summary">8 namespaces   /   19 of 19 deployments meet ready target   /   32 pods</text>
 
   <g transform="translate(32 152)">
     <rect width="556" height="402" rx="10" fill="#f3f7fc"/>
     <text x="15" y="27" class="namespace">cicd</text>
-    <text x="15" y="50" class="counts">Pods   12 running   7 succeeded   1 failed   0 pending   0 unknown</text>
+    <text x="15" y="50" class="counts">Pods   12 running   9 succeeded   1 failed   0 pending   0 unknown</text>
 
     <g transform="translate(0 69)">
       <title>forge-agy-proxy-smoke · DEPLOY  1/1</title>

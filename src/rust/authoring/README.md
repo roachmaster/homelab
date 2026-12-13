@@ -75,9 +75,8 @@ scope. Registration is effect-free; rendering and export are explicit
 operations. The renderer and filesystem must be available to the selected
 implementation.
 
-The `forge-doc-tools k3s-diagram REPORT.json OUTPUT.svg` command validates and
-renders an allowlisted K3s workload report through a Forge schema and SVG
-template. [Saved report and regeneration commands](../../../docs/diagrams/mission-control-k3s/README.md)
+The `forge-doc-tools k3s-diagram` and `k3s-components` commands render an allowlisted
+K3s report through Forge schemas and SVG templates. [Saved report and regeneration commands](../../../docs/diagrams/mission-control-k3s/README.md)
 
 ### Design Forge prototype
 

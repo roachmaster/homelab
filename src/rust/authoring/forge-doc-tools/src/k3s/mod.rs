@@ -1,5 +1,6 @@
 //! Pure rendering of an allowlisted, point-in-time K3s workload report.
 
+mod components;
 mod report;
 mod schema;
 
@@ -16,6 +17,10 @@ pub(crate) fn render(bytes: &[u8]) -> Result<String, DocError> {
     template
         .render(&context(&report), &diagram_schema())
         .map_err(template_error)
+}
+
+pub(crate) fn render_components(bytes: &[u8]) -> Result<String, DocError> {
+    components::render(&ResourceReport::parse(bytes)?)
 }
 
 fn template_error(error: forge_template::TemplateError) -> DocError {

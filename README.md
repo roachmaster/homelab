@@ -9,6 +9,14 @@ maps the Portal, workers, CI and delivery services to their Rust workspaces.
 Portal navigation exposes Agents, Workbench, Home and Design. The design references
 retain historical Chat and Mail documentation.
 
+## Mission Control K3s components
+
+[![Mission Control component diagram showing application, data and CI/CD boundaries](docs/diagrams/mission-control-k3s/components.svg)](docs/diagrams/mission-control-k3s/components.svg)
+
+This view shows the Portal and MCP entry points, PostgreSQL, JetStream, and the
+delivery components. Arrows show architectural paths. Replica and storage status
+comes from the dated [cluster report](docs/diagrams/mission-control-k3s/report.json).
+
 ## Mission Control K3s workload snapshot
 
 [![Mission Control K3s workload diagram by namespace](docs/diagrams/mission-control-k3s/workloads.svg)](docs/diagrams/mission-control-k3s/workloads.svg)

@@ -12,7 +12,7 @@ artifacts. Current layouts and interaction entry points live with
 
 ## Mission Control K3s snapshot
 
-See the [workload diagram and refresh instructions](mission-control-k3s/README.md).
+See the [component and workload diagrams and refresh instructions](mission-control-k3s/README.md).
 
 <!-- catalog:start -->
 ## Catalog
@@ -135,6 +135,7 @@ See the [workload diagram and refresh instructions](mission-control-k3s/README.m
 - [mermaid/render-manifest.json](mermaid/render-manifest.json)
 - [mermaid/validate.mjs](mermaid/validate.mjs)
 - [mission-control-k3s/README.md](mission-control-k3s/README.md)
+- [mission-control-k3s/components.svg](mission-control-k3s/components.svg)
 - [mission-control-k3s/report.json](mission-control-k3s/report.json)
 - [mission-control-k3s/workloads.svg](mission-control-k3s/workloads.svg)
 - [mission-control-sagas/01-mission-control.mmd](mission-control-sagas/01-mission-control.mmd)

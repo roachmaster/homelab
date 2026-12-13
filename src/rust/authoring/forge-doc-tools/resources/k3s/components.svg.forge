@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="770" viewBox="0 0 1280 770" role="img" aria-labelledby="title description">
+  <title id="title">Mission Control · Forge K3s components</title>
+  <desc id="description">High-level application, data and delivery components on Mission Control. Readiness and storage counts reflect the snapshot at {{captured}}. Arrows show architecture paths.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #15283d; }
+    .heading { font-size: 30px; font-weight: 700; }
+    .sub { font-size: 14px; fill: #47617a; }
+    .section { font-size: 16px; font-weight: 700; }
+    .context { font-size: 12px; fill: #445c74; }
+    .name { font-size: 15px; font-weight: 700; }
+    .meta { font-size: 12px; fill: #445c74; }
+    .ready { fill: #166048; }
+    .attention { fill: #9b411a; }
+    .absent { fill: #5b6576; }
+    .card { fill: #fff; stroke: #bed1e4; }
+    .datacard { fill: #fff; stroke: #acd2bf; }
+    .storage { fill: #e6edf6; }
+    .route { fill: none; stroke: #42617d; stroke-width: 1.6; }
+    .heads { fill: #42617d; }
+    .async { stroke-dasharray: 5 4; }
+    .caption { font-size: 11px; fill: #3d5974; font-weight: 600; }
+  </style>
+  <rect width="1280" height="770" rx="16" fill="#f8fafc"/>
+  <text x="32" y="51" class="heading">Mission Control · Forge K3s components</text>
+  <text x="33" y="78" class="sub">Application entry points, durable state and delivery control</text>
+  <text x="1248" y="51" text-anchor="end" class="sub">Captured {{captured}}</text>
+
+  <rect x="206" y="106" width="540" height="251" rx="13" fill="#eaf2fb" stroke="#bfd2e6"/>
+  <text x="224" y="133" class="section">mission-control</text>
+  <text x="724" y="133" text-anchor="end" class="context">Application boundary</text>
+
+  <rect x="778" y="106" width="470" height="251" rx="13" fill="#eaf6ef" stroke="#b8d8c7"/>
+  <text x="796" y="133" class="section">database</text>
+  <text x="1227" y="133" text-anchor="end" class="context">Durable data</text>
+
+  <rect x="32" y="420" width="1216" height="245" rx="13" fill="#ebf2fa" stroke="#bfd2e6"/>
+  <text x="50" y="447" class="section">cicd</text>
+  <text x="1228" y="447" text-anchor="end" class="context">Agent workspaces, events, verification and rollout</text>
+
+  <path class="route" d="M171 179H225"/>
+  <path class="route" d="M171 254H225"/>
+  <path class="route" d="M420 179H526"/>
+  <text x="473" y="169" text-anchor="middle" class="caption">IDE requests</text>
+  <path class="route" d="M420 254H449V311H761V251H796"/>
+  <text x="599" y="302" text-anchor="middle" class="caption">Database access</text>
+  <path class="route" d="M988 251H1009V179H1033"/>
+  <path class="route async" d="M1125 228V274H1237V387H351V470"/>
+  <text x="740" y="379" text-anchor="middle" class="caption">PostgreSQL outbox → event relay</text>
+
+  <path class="route async" d="M447 502H496"/>
+  <path class="route async" d="M675 502H733"/>
+  <path class="route async" d="M584 541V566H1112V541"/>
+  <path class="heads" d="M225 179l-8 -4v8Z M225 254l-8 -4v8Z M526 179l-8 -4v8Z M796 251l-8 -4v8Z M1033 179l-8 -4v8Z M351 470l-4 -8h8Z M496 502l-8 -4v8Z M733 502l-8 -4v8Z M1112 541l-4 8h8Z"/>
+  <text x="1045" y="580" text-anchor="middle" class="caption">Restart requests</text>
+
+  <rect x="32" y="151" width="139" height="56" rx="7" class="card"/>
+  <text x="46" y="176" class="name">Browsers</text>
+  <text x="46" y="194" class="meta">Portal operators</text>
+  <rect x="32" y="226" width="139" height="56" rx="7" class="card"/>
+  <text x="46" y="251" class="name">MCP clients</text>
+  <text x="46" y="269" class="meta">External tools</text>
+
+  <g transform="translate(225 151)">
+    <rect width="195" height="56" rx="8" class="card"/>
+    <text x="14" y="24" class="name">Forge Portal</text>
+    <text x="14" y="43" class="meta {{roles.portal.tone}}">{{roles.portal.label}}</text>
+  </g>
+  <g transform="translate(526 151)">
+    <rect width="200" height="56" rx="8" class="card"/>
+    <text x="14" y="24" class="name">Source agent</text>
+    <text x="14" y="43" class="meta {{roles.source_agent.tone}}">{{roles.source_agent.label}}</text>
+  </g>
+  <g transform="translate(225 226)">
+    <rect width="195" height="56" rx="8" class="card"/>
+    <text x="14" y="24" class="name">Forge MCP gateway</text>
+    <text x="14" y="43" class="meta {{roles.mcp.tone}}">{{roles.mcp.label}}</text>
+  </g>
+  <g transform="translate(526 226)">
+    <rect width="200" height="56" rx="8" class="card"/>
+    <text x="14" y="24" class="name">Host firewall</text>
+    <text x="14" y="43" class="meta {{roles.firewall.tone}}">{{roles.firewall.label}}</text>
+  </g>
+  <rect x="225" y="324" width="501" height="22" rx="5" class="storage"/>
+  <text x="235" y="339" class="meta">{{apps_storage}}</text>
+
+  <g transform="translate(796 151)">
+    <rect width="192" height="56" rx="8" class="datacard"/>
+    <text x="14" y="24" class="name">PostgreSQL CRUD proxy</text>
+    <text x="14" y="43" class="meta {{roles.pg_proxy.tone}}">{{roles.pg_proxy.label}}</text>
+  </g>
+  <g transform="translate(796 226)">
+    <rect width="192" height="56" rx="8" class="datacard"/>
+    <text x="14" y="24" class="name">PostgreSQL manager</text>
+    <text x="14" y="43" class="meta {{roles.pg_manager.tone}}">{{roles.pg_manager.label}}</text>
+  </g>
+  <g transform="translate(1033 151)">
+    <rect width="195" height="77" rx="8" class="datacard"/>
+    <text x="14" y="24" class="name">PostgreSQL 16</text>
+    <text x="14" y="43" class="meta {{roles.postgres.tone}}">{{roles.postgres.label}}</text>
+    <text x="14" y="61" class="meta">{{postgres_claim}}</text>
+  </g>
+  <rect x="796" y="324" width="432" height="22" rx="5" fill="#dceee4"/>
+  <text x="806" y="339" class="meta">{{database_storage}}</text>
+
+  <g transform="translate(50 470)">
+    <rect width="190" height="102" rx="8" class="card"/>
+    <text x="14" y="26" class="name">Agent workspaces</text>
+    <text x="14" y="48" class="meta">{{agent_proxies}}</text>
+    <text x="14" y="69" class="meta">{{workbenches}}</text>
+  </g>
+  <g transform="translate(261 470)">
+    <rect width="186" height="71" rx="8" class="card"/>
+    <text x="14" y="26" class="name">Event relay</text>
+    <text x="14" y="48" class="meta {{roles.relay.tone}}">{{roles.relay.label}}</text>
+  </g>
+  <g transform="translate(496 470)">
+    <rect width="179" height="71" rx="8" class="datacard"/>
+    <text x="14" y="24" class="name">NATS JetStream</text>
+    <text x="14" y="43" class="meta {{roles.jetstream.tone}}">{{roles.jetstream.label}}</text>
+    <text x="14" y="59" class="meta">{{jetstream_claim}}</text>
+  </g>
+  <g transform="translate(733 470)">
+    <rect width="199" height="71" rx="8" class="card"/>
+    <text x="14" y="26" class="name">Branch guardian</text>
+    <text x="14" y="48" class="meta {{roles.guardian.tone}}">{{roles.guardian.label}}</text>
+  </g>
+  <g transform="translate(979 470)">
+    <rect width="249" height="71" rx="8" class="card"/>
+    <text x="14" y="26" class="name">Release orchestrator</text>
+    <text x="14" y="48" class="meta {{roles.orchestrator.tone}}">{{roles.orchestrator.label}}</text>
+  </g>
+  <rect x="50" y="608" width="375" height="40" rx="7" class="storage"/>
+  <text x="63" y="633" class="meta">{{ci_storage}}</text>
+  <rect x="443" y="608" width="260" height="40" rx="7" class="storage"/>
+  <text x="456" y="633" class="meta">{{cronjobs}}</text>
+  <rect x="721" y="608" width="507" height="40" rx="7" class="card"/>
+  <text x="734" y="633" class="name">CI planner</text>
+  <text x="835" y="633" class="meta {{roles.planner.tone}}">{{roles.planner.label}}</text>
+
+  <rect x="32" y="679" width="1216" height="44" rx="8" fill="#e8f0f7" stroke="#cbd9e6"/>
+  <text x="49" y="707" class="section">kube-system</text>
+  <text x="242" y="706" class="meta {{roles.dns.tone}}">CoreDNS · {{roles.dns.label}}</text>
+  <text x="535" y="706" class="meta {{roles.provisioner.tone}}">Local-path provisioner · {{roles.provisioner.label}}</text>
+  <text x="955" y="706" class="meta {{roles.metrics.tone}}">Metrics Server · {{roles.metrics.label}}</text>
+
+  <text x="32" y="750" class="sub">Solid arrows: request paths. Dashed arrows: event paths. Replica readiness and PVC counts come from the saved snapshot.</text>
+</svg>

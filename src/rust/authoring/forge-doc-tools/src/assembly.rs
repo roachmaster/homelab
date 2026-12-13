@@ -73,8 +73,22 @@ where
         export_captures(&self.fs, run_dir, &self.config.repo_root, reviewed_on)
     }
 
-    /// Render a consolidated report without contacting the cluster.
+    /// Render the workload inventory without contacting the cluster.
     pub fn render_k3s_diagram(&self, report: &Path, output: &Path) -> Result<(), DocError> {
+        self.render_k3s_report(report, output, crate::k3s::render)
+    }
+
+    /// Render Mission Control's component roles with captured readiness and storage.
+    pub fn render_k3s_components(&self, report: &Path, output: &Path) -> Result<(), DocError> {
+        self.render_k3s_report(report, output, crate::k3s::render_components)
+    }
+
+    fn render_k3s_report(
+        &self,
+        report: &Path,
+        output: &Path,
+        render: fn(&[u8]) -> Result<String, DocError>,
+    ) -> Result<(), DocError> {
         if report == output {
             return Err(DocError::Config(
                 "K3s report and SVG must have different paths".into(),
@@ -87,7 +101,7 @@ where
                 "K3s report read returned an unexpected response".into(),
             ));
         };
-        let svg = crate::k3s::render(&bytes)?;
+        let svg = render(&bytes)?;
         let result = self.fs.execute(DocFsRequest::WriteBytes {
             path: output.into(),
             bytes: svg.into_bytes(),

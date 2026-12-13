@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "captured_at_utc": "2026-12-13T13:14:59Z",
+  "captured_at_utc": "2026-12-13T13:22:40Z",
   "namespaces": [
     {
       "name": "cicd",
@@ -56,6 +56,13 @@
           "ready": 1
         }
       ],
+      "statefulsets": [
+        {
+          "name": "forge-jetstream",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
       "pods": [
         {
           "name": "forge-agy-proxy-smoke-5d84f7cc6c-6z2pc",
@@ -77,8 +84,8 @@
         },
         {
           "name": "forge-agy-q15-workstate-queue-04-22dtn",
-          "phase": "Running",
-          "ready": true,
+          "phase": "Succeeded",
+          "ready": false,
           "controller_kind": "Job"
         },
         {
@@ -95,6 +102,12 @@
         },
         {
           "name": "forge-cargo-target-gc-29952735-rvrjn",
+          "phase": "Succeeded",
+          "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-cargo-target-gc-29952795-54hn9",
           "phase": "Succeeded",
           "ready": false,
           "controller_kind": "Job"
@@ -121,6 +134,12 @@
           "name": "forge-codex-q13-event-publish-04-zb5bd",
           "phase": "Succeeded",
           "ready": false,
+          "controller_kind": "Job"
+        },
+        {
+          "name": "forge-codex-q13b-publish-completion-01-td6xx",
+          "phase": "Running",
+          "ready": true,
           "controller_kind": "Job"
         },
         {
@@ -177,6 +196,81 @@
           "ready": false,
           "controller_kind": "Job"
         }
+      ],
+      "claims": [
+        {
+          "name": "data-forge-jetstream-0",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-agy-proxy-smoke-workspace",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-branch-guardian-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-ci-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-codex-proxy-smoke-workspace",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-event-relay-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-github-observer-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-grok-proxy-smoke-workspace",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-main-binaries",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-mcp-owned-projection",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-muse-proxy-smoke-workspace",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-pg-proxy-owned-projection",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-portal-owned-projection",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-release-binaries",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-release-candidate-binaries",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-release-web",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-source-agent-owned-projection",
+          "phase": "Bound"
+        }
+      ],
+      "cronjobs": [
+        "forge-cargo-target-gc",
+        "forge-image-gc",
+        "forge-pod-gc"
       ]
     },
     {
@@ -189,6 +283,13 @@
         },
         {
           "name": "postgres-manager",
+          "desired": 1,
+          "ready": 1
+        }
+      ],
+      "statefulsets": [
+        {
+          "name": "postgres16",
           "desired": 1,
           "ready": 1
         }
@@ -212,22 +313,58 @@
           "ready": true,
           "controller_kind": "StatefulSet"
         }
-      ]
+      ],
+      "claims": [
+        {
+          "name": "data-postgres16-0",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-main-binaries",
+          "phase": "Pending"
+        },
+        {
+          "name": "forge-pg-proxy-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-release-binaries",
+          "phase": "Pending"
+        },
+        {
+          "name": "forge-release-binaries-ro",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-release-candidate-binaries",
+          "phase": "Pending"
+        }
+      ],
+      "cronjobs": []
     },
     {
       "name": "default",
       "deployments": [],
-      "pods": []
+      "statefulsets": [],
+      "pods": [],
+      "claims": [],
+      "cronjobs": []
     },
     {
       "name": "kube-node-lease",
       "deployments": [],
-      "pods": []
+      "statefulsets": [],
+      "pods": [],
+      "claims": [],
+      "cronjobs": []
     },
     {
       "name": "kube-public",
       "deployments": [],
-      "pods": []
+      "statefulsets": [],
+      "pods": [],
+      "claims": [],
+      "cronjobs": []
     },
     {
       "name": "kube-system",
@@ -248,6 +385,7 @@
           "ready": 1
         }
       ],
+      "statefulsets": [],
       "pods": [
         {
           "name": "coredns-577d995dff-42pdt",
@@ -267,12 +405,17 @@
           "ready": true,
           "controller_kind": "ReplicaSet"
         }
-      ]
+      ],
+      "claims": [],
+      "cronjobs": []
     },
     {
       "name": "mac-egress",
       "deployments": [],
-      "pods": []
+      "statefulsets": [],
+      "pods": [],
+      "claims": [],
+      "cronjobs": []
     },
     {
       "name": "mission-control",
@@ -298,6 +441,7 @@
           "ready": 1
         }
       ],
+      "statefulsets": [],
       "pods": [
         {
           "name": "forge-host-firewall-5c5f96cfbf-rt7l2",
@@ -323,7 +467,34 @@
           "ready": true,
           "controller_kind": "ReplicaSet"
         }
-      ]
+      ],
+      "claims": [
+        {
+          "name": "forge-main-binaries",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-mcp-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-portal-owned",
+          "phase": "Bound"
+        },
+        {
+          "name": "forge-release-binaries",
+          "phase": "Pending"
+        },
+        {
+          "name": "forge-release-candidate-binaries",
+          "phase": "Pending"
+        },
+        {
+          "name": "forge-source-agent-owned",
+          "phase": "Bound"
+        }
+      ],
+      "cronjobs": []
     }
   ]
 }
