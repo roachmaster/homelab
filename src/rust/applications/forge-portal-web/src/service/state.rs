@@ -26,7 +26,7 @@ pub(super) struct AcceptedSources {
     pub(super) entries: Vec<Option<SourceSelection>>,
 }
 
-fn source_selections(
+pub(super) fn source_selections(
     report: &forge_ide::model::ProjectReport,
     project: &str,
 ) -> Result<Vec<Option<SourceSelection>>, HostError> {

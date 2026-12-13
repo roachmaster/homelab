@@ -2101,7 +2101,7 @@ async function implementationDesignJourney(page, designUrl) {
   await check(stageTable).toHaveCount(1);
   await check(stageTable.getByRole('row')).toHaveCount(5);
   await check(stageTable.getByRole('row', { name: /Feature to main/ }))
-    .toContainText('Unit and component reports for the exact candidate tree');
+    .toContainText('unit test run and in-memory component test report');
   await check(stageTable.getByRole('row', { name: /RC to live QA/ }))
     .toContainText('Protected activation followed by live canary and browser QA');
   await check(report.getByRole('link', { name: 'November deployment and source checkpoints' })).toBeVisible();

@@ -1,12 +1,8 @@
 //! Synchronous single-owner IDE web host runtime and dispatch entry points.
 
-use super::dispatch::{
-    admit, AppBridge, BridgeBuilder, Command, Context, Kind, Rejection, Reply,
-    SESSION_OPEN_DESTINATION, SESSION_RESUME_DESTINATION,
-};
-use super::edit_write::Writes;
+use super::controller::Controller;
+use super::dispatch::{admit, Command, Context, Rejection, Reply};
 use super::inspection::InspectionPort;
-use super::state::State;
 use crate::assets::Assets;
 use crate::protocol::UsageFailure;
 use crate::relays::chat::ChatRelay;
@@ -15,13 +11,11 @@ use crate::relays::studio::StudioRelay;
 use crate::relays::usage::UsageRelay;
 use crate::relays::work::WorkRelay;
 use crate::session::workspace::{WorkspaceReply, WorkspaceRequest};
-use crate::{http, session::Session, HostConfig, HostError, SessionAuth};
+use crate::{http, HostConfig, HostError, SessionAuth};
 use forge_core::ingress::Header;
 use forge_core::provider::{InstanceProvider, Singleton};
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener};
-use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
@@ -33,12 +27,11 @@ pub struct Host {
     pub(crate) config: HostConfig,
     pub(crate) authority: String,
     pub(crate) origin: String,
-    state: Rc<State>,
+    controller: Controller,
     #[cfg(feature = "studio-mount")]
     studio: Option<Singleton<StudioRelay>>,
     work: Option<Singleton<WorkRelay>>,
     usage: Option<Singleton<UsageRelay>>,
-    bridge: AppBridge,
 }
 
 impl Host {
@@ -51,33 +44,7 @@ impl Host {
         work: Option<Singleton<WorkRelay>>,
         usage: Option<Singleton<UsageRelay>>,
     ) -> Result<Self, HostError> {
-        let session = Session::new(&config)?;
-        let state = Rc::new(State {
-            chat,
-            session: RefCell::new(session),
-            accepted_sources: RefCell::new(None),
-            writes: RefCell::new(Writes::default()),
-            config: config.clone(),
-            ports,
-        });
-        let mut builder = BridgeBuilder::new();
-        for (name, kind) in [
-            (SESSION_OPEN_DESTINATION, Kind::Pair),
-            (SESSION_RESUME_DESTINATION, Kind::Resume),
-            ("ide.inspect", Kind::Inspect),
-            ("ide.source", Kind::Source),
-            ("ide.edit_write", Kind::EditWrite),
-        ] {
-            let s = Rc::clone(&state);
-            builder.register_route(name, kind, move |p, c| match name {
-                SESSION_OPEN_DESTINATION => s.pair(p, c),
-                SESSION_RESUME_DESTINATION => s.resume(p, c),
-                "ide.source" => s.source(p, c),
-                "ide.edit_write" => s.edit_write(p, c),
-                _ => s.inspect(p, c),
-            })?;
-        }
-        let bridge = builder.build(admit);
+        let controller = Controller::new(config.clone(), ports, chat)?;
         let listener = TcpListener::bind(config.bind)?;
         listener.set_nonblocking(true)?;
         let (authority, origin) = match &config.public_origin {
@@ -97,12 +64,11 @@ impl Host {
             config,
             authority,
             origin,
-            state,
+            controller,
             #[cfg(feature = "studio-mount")]
             studio,
             work,
             usage,
-            bridge,
         })
     }
 
@@ -117,7 +83,8 @@ impl Host {
     /// Sensitive one-use pairing secret, intentionally delivered once by the CLI
     /// to its operator. Never put it in URLs, assets, diagnostics or reports.
     pub fn pairing_code(&self) -> Option<String> {
-        self.state
+        self.controller
+            .state
             .session
             .borrow()
             .pairing_code()
@@ -135,7 +102,7 @@ impl Host {
     }
 
     pub(crate) fn workspace_authorized(&self, cookie: Option<&str>, csrf: Option<&str>) -> bool {
-        let session = self.state.session.borrow();
+        let session = self.controller.state.session.borrow();
         session.authenticated(cookie) && session.csrf_matches(csrf)
     }
 
@@ -145,13 +112,15 @@ impl Host {
         deadline: Instant,
     ) -> Result<WorkspaceReply, Rejection> {
         if let Some(relay) = self
+            .controller
             .state
             .chat_relay()
             .filter(|relay| relay.workspace_persistence)
         {
             return relay.workspace(request, deadline);
         }
-        self.state
+        self.controller
+            .state
             .session
             .borrow_mut()
             .workspaces_mut()
@@ -167,7 +136,7 @@ impl Host {
         expiry: Option<u64>,
         deadline: Instant,
     ) -> Context {
-        let s = self.state.session.borrow();
+        let s = self.controller.state.session.borrow();
         Context {
             authenticated: s.authenticated(cookie),
             trusted_proxy: self.config.session_auth == SessionAuth::TrustedProxy,
@@ -185,7 +154,7 @@ impl Host {
         payload: Command,
         context: &Context,
     ) -> Result<Reply, Rejection> {
-        self.bridge.dispatch(header, payload, context)
+        self.controller.dispatch(header, payload, context)
     }
 
     #[cfg(feature = "studio-mount")]

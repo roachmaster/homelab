@@ -95,6 +95,23 @@ Example scenarios for the source-read boundary:
 | The agent can read a project file whose bytes have changed since inspection. | The driver requests it with the earlier digest. | The agent returns a typed error and withholds the source document. |
 | The agent can enforce the caller’s project grant. | The driver requests a file from a project outside that grant. | The agent denies the request and the harness records zero disk operations. |
 
+### Executable component features
+
+- [Portal inspection and source reads](src/rust/authoring/forge-scene/features/forge_portal_source_component.feature) drives the production typed controller in process. It covers project and session admission, report projection, report-bound file selection, digest verification, and unavailable source.
+- [Source agent over a virtual disk](src/rust/authoring/forge-scene/features/forge_source_agent_component.feature) drives the production dispatcher and project tasks with an injected filesystem `IoClient`. It covers project grants, inspection, matching and changed source, invalid selections, expiry, missing files, read bounds, and binary content.
+
+Run the component tests from the repository root:
+
+```sh
+cargo test --manifest-path src/rust/applications/Cargo.toml --offline --locked \
+  -p forge-portal-web --features host --lib portal_inspection_and_source_component_scenarios
+cargo test --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
+  -p forge-agent --lib source_agent_component_scenarios_over_virtual_disk
+```
+
+The [Portal-to-agent mTLS feature](src/rust/authoring/forge-scene/features/forge_edge_portal_source_inspection.feature)
+exercises the transport boundary in its integration fixture.
+
 ## Mission Control K3s workload snapshot
 
 [![Mission Control K3s workload diagram by namespace](docs/diagrams/mission-control-k3s/workloads.svg)](docs/diagrams/mission-control-k3s/workloads.svg)

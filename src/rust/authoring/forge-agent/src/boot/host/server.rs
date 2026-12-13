@@ -3,7 +3,7 @@
 use crate::{
     assembly,
     config::{self, ServerPlan},
-    dispatch::{Codec, Service},
+    dispatch::{Codec, Projects, Service, Sources},
     AppError,
 };
 use forge_clients::boot::{register, CoreMode, FacadeConfig, FacadeProvider};
@@ -11,7 +11,6 @@ use forge_clients::node::NodeConfig;
 use forge_core::bootstrap::Registry;
 use forge_core::io_client::IoClient;
 use forge_core::provider::{Factory, InstanceProvider, Singleton};
-use forge_core::task::Task;
 #[cfg(unix)]
 use forge_ide::{
     assembly::{register_managed_writers, ManagedWriterConfig},
@@ -20,10 +19,7 @@ use forge_ide::{
 };
 use forge_ide::{
     assembly::{register_projects, ProjectAlias},
-    filesystem::NativeFiles,
-    model::ProjectReport,
     remote::ReportLimits,
-    task::{InspectRequest, InspectTask},
 };
 use forge_remote::{NodeInfo, ReadNodeInfo, RemoteError};
 use forge_remote_https::gateway::{register_gateway_server, ServeOutcome};
@@ -46,47 +42,6 @@ impl IoClient for Observation {
             target_os: v.target_os.into(),
             target_arch: v.target_arch.into(),
         })
-    }
-}
-struct Sources(BTreeMap<ProjectAlias, Singleton<forge_ide::source::SourceTask<NativeFiles>>>);
-impl IoClient for Sources {
-    type Request = forge_ide::remote_source::SourceSelection;
-    type Response = forge_ide::source::SourceDocument;
-    type Error = RemoteError;
-    fn execute(&self, selection: Self::Request) -> Result<Self::Response, RemoteError> {
-        forge_ide::remote_source::validate_selection(&selection)?;
-        let task = self
-            .0
-            .get(&selection.project)
-            .ok_or(RemoteError::Forbidden)?
-            .acquire()
-            .unwrap_or_else(|n| match n {});
-        task.run(forge_ide::source::SourceRequest {
-            path: forge_ide::remote_source::native_path(&selection.path)?,
-            sha256: selection.sha256,
-        })
-        .map_err(|e| match e {
-            forge_ide::source::SourceError::InvalidPath => RemoteError::Forbidden,
-            forge_ide::source::SourceError::Limit => RemoteError::Limit,
-            forge_ide::source::SourceError::Changed => RemoteError::InvalidResponse,
-            _ => RemoteError::Unavailable,
-        })
-    }
-}
-struct Projects(BTreeMap<ProjectAlias, Singleton<InspectTask<NativeFiles>>>);
-impl IoClient for Projects {
-    type Request = ProjectAlias;
-    type Response = ProjectReport;
-    type Error = RemoteError;
-    fn execute(&self, alias: ProjectAlias) -> Result<ProjectReport, RemoteError> {
-        let task = self
-            .0
-            .get(&alias)
-            .ok_or(RemoteError::Forbidden)?
-            .acquire()
-            .unwrap_or_else(|n| match n {});
-        task.run(InspectRequest::Project)
-            .map_err(|_| RemoteError::Unavailable)
     }
 }
 pub(crate) fn serve<O, E>(

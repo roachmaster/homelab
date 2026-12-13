@@ -364,7 +364,7 @@ fn design_reference_serves_only_the_fixed_documents_and_images() {
     let implementation = request("GET", "/design/implementation");
     assert!(implementation.contains("Agents, Workbench, Home and Design"));
     assert!(implementation.contains("Managed edits require project authority and revision"));
-    assert!(implementation.contains("Unit and component reports for the exact candidate tree"));
+    assert!(implementation.contains("unit test run and in-memory component test report"));
     assert!(implementation.contains("November deployment and source checkpoints"));
     assert!(implementation.contains("<a href=\"/design/chat-history\">Chat history</a>"));
     assert!(!implementation.contains("target=\"_blank\""));
