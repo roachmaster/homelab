@@ -560,6 +560,8 @@ pub mod memory {
         stream_lookup_error: BTreeMap<String, JetStreamError>,
         consumer_lookup_error: BTreeMap<(String, String), JetStreamError>,
         update_consumer_error: Option<JetStreamError>,
+        update_consumer_stale_response: bool,
+        update_consumer_ignore_max_deliver: bool,
         raw_lookup_error: Option<JetStreamError>,
         publish_error: Option<JetStreamError>,
         update_stream_preserve_created: bool,
@@ -623,6 +625,64 @@ pub mod memory {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
                 .update_consumer_error = err;
+        }
+
+        pub fn set_update_consumer_stale_response(&self, stale: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .update_consumer_stale_response = stale;
+        }
+
+        pub fn set_update_consumer_ignore_max_deliver(&self, ignore: bool) {
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .update_consumer_ignore_max_deliver = ignore;
+        }
+
+        /// Seed a live-shaped NATS 2.10+/2.15 consumer fixture including
+        /// server-populated fields (`name`, `ack_wait`, `max_waiting`, and
+        /// optional `filter_subjects` list representation).
+        pub fn seed_live_consumer(
+            &self,
+            stream: &str,
+            name: &str,
+            subject: &str,
+            use_filter_subjects_list: bool,
+            max_deliver: i64,
+            num_pending: u64,
+        ) {
+            let (filter_subject, filter_subjects) = if use_filter_subjects_list {
+                (String::new(), vec![subject.to_string()])
+            } else {
+                (subject.to_string(), Vec::new())
+            };
+            self.state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .consumers
+                .insert(
+                    (stream.to_string(), name.to_string()),
+                    ConsumerState {
+                        config: consumer::Config {
+                            durable_name: Some(name.to_string()),
+                            name: Some(name.to_string()),
+                            filter_subject,
+                            filter_subjects,
+                            ack_policy: AckPolicy::Explicit,
+                            deliver_policy: DeliverPolicy::All,
+                            ack_wait: Duration::from_secs(30),
+                            max_deliver,
+                            max_ack_pending: 32,
+                            max_waiting: 512,
+                            ..Default::default()
+                        },
+                        num_pending,
+                        num_ack_pending: 0,
+                        num_waiting: 0,
+                    },
+                );
         }
 
         pub fn consumer_max_deliver(&self, stream: &str, name: &str) -> Option<i64> {
@@ -943,14 +1003,25 @@ pub mod memory {
             if let Some(err) = &state.update_consumer_error {
                 return Err(err.clone());
             }
+            let stale_response = state.update_consumer_stale_response;
+            let ignore_max_deliver = state.update_consumer_ignore_max_deliver;
             let name = cfg.durable_name.clone().unwrap_or_default();
             let key = (stream.to_string(), name);
             let entry = state
                 .consumers
                 .get_mut(&key)
                 .ok_or_else(|| failed("update task delivery limit"))?;
-            entry.config = cfg;
-            Ok(entry.clone())
+            let previous = entry.clone();
+            let mut next_cfg = cfg;
+            if ignore_max_deliver {
+                next_cfg.max_deliver = previous.config.max_deliver;
+            }
+            entry.config = next_cfg;
+            if stale_response {
+                Ok(previous)
+            } else {
+                Ok(entry.clone())
+            }
         }
 
         fn delete_consumer(&self, stream: &str, name: &str) -> Result<(), JetStreamError> {
