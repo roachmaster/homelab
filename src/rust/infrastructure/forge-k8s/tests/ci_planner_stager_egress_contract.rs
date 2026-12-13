@@ -525,3 +525,144 @@ fn mission_control_stagers_can_reach_jetstream_and_runner_dispatch() {
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
+
+#[test]
+fn cross_namespace_stagers_match_both_runtime_egress_and_broker_ingress() {
+    let env_dir = repo_root().join("src/resources/deploy/k8s/environments/mission-control");
+    let render = helm_render_task();
+
+    let js_docs = render_docs(
+        &render,
+        HelmTemplateInput {
+            release: JETSTREAM_RELEASE.into(),
+            namespace: CI_NAMESPACE.into(),
+            chart_dir: "forge-jetstream".into(),
+            values_files: vec![env_dir.join("forge-jetstream.yaml")],
+            set_values: BTreeMap::new(),
+            set_string_values: BTreeMap::new(),
+        },
+    );
+    let broker_policy = js_docs
+        .iter()
+        .find(|doc| {
+            doc["kind"] == "NetworkPolicy" && doc["metadata"]["name"] == "forge-jetstream-isolation"
+        })
+        .expect("missing forge-jetstream-isolation NetworkPolicy");
+    let broker_from = broker_policy["spec"]["ingress"][0]["from"]
+        .as_array()
+        .expect("missing broker ingress from rules");
+    assert_eq!(
+        broker_policy["spec"]["ingress"][0]["ports"],
+        json!([{"port": 4222, "protocol": "TCP"}])
+    );
+
+    let mut failures = Vec::new();
+    for (role, release, namespace) in [
+        ("portal", "forge-portal", "mission-control"),
+        ("mcp", "forge-mcp", "mission-control"),
+        ("source-agent", "forge-source-agent", "mission-control"),
+        ("pg-proxy", "forge-pg-proxy", "database"),
+    ] {
+        let overlay = format!("forge-{role}.yaml");
+        let docs = render_docs(
+            &render,
+            HelmTemplateInput {
+                release: release.into(),
+                namespace: namespace.into(),
+                chart_dir: "forge-runtime".into(),
+                values_files: vec![env_dir.join(&overlay)],
+                set_values: BTreeMap::from([("ownedRelease.stager.enabled".into(), "true".into())]),
+                set_string_values: BTreeMap::from([
+                    (
+                        "ownedRelease.stager.dispatchOrigin".into(),
+                        "http://192.168.4.162:18083".into(),
+                    ),
+                    (
+                        "ownedRelease.stager.dispatchSecret".into(),
+                        "forge-service-stager-dispatch".into(),
+                    ),
+                    (
+                        "ownedRelease.stager.natsSecret".into(),
+                        format!("forge-jetstream-release-{role}"),
+                    ),
+                ]),
+            },
+        );
+        let deploy = docs
+            .iter()
+            .find(|doc| doc["kind"] == "Deployment" && doc["metadata"]["name"] == release)
+            .expect("missing runtime Deployment");
+        let pod_labels = deploy["spec"]["template"]["metadata"]["labels"]
+            .as_object()
+            .expect("missing pod labels");
+        assert_eq!(
+            pod_labels.get("forge.thedevex.com/jetstream-client"),
+            Some(&json!("true")),
+            "{overlay} must label stager-enabled pod as jetstream-client"
+        );
+
+        // Verify broker ingress admits this cross-namespace runtime stager pod specifically.
+        let expected_broker_peer = json!({
+            "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": namespace}},
+            "podSelector": {
+                "matchLabels": {
+                    "app.kubernetes.io/name": release,
+                    "forge.thedevex.com/role": role,
+                    "forge.thedevex.com/jetstream-client": "true"
+                }
+            }
+        });
+        if !broker_from.contains(&expected_broker_peer) {
+            failures.push(format!(
+                "forge-jetstream-isolation missing cross-namespace runtime stager ingress peer for {namespace}/{release} (role={role})"
+            ));
+        }
+
+        // Verify the runtime NetworkPolicy has ONLY the 3 required egress rules (JetStream, DNS, runner-dispatch).
+        let policy_name = format!("{release}-runtime");
+        let policy = docs
+            .iter()
+            .find(|doc| doc["kind"] == "NetworkPolicy" && doc["metadata"]["name"] == policy_name)
+            .unwrap_or_else(|| panic!("missing {policy_name}"));
+        let egress = policy["spec"]["egress"]
+            .as_array()
+            .expect("missing egress array");
+        assert_eq!(
+            egress.len(),
+            3,
+            "{policy_name} must declare exactly 3 egress rules (JetStream, kube-dns, runner-dispatch), got: {egress:?}"
+        );
+        assert_eq!(
+            egress[0],
+            json!({
+                "to": [{
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cicd"}},
+                    "podSelector": {"matchLabels": {"app.kubernetes.io/name": "forge-jetstream"}}
+                }],
+                "ports": [{"protocol": "TCP", "port": 4222}]
+            })
+        );
+        assert_eq!(
+            egress[1],
+            json!({
+                "to": [{
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+                    "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}
+                }],
+                "ports": [
+                    {"protocol": "UDP", "port": 53},
+                    {"protocol": "TCP", "port": 53}
+                ]
+            })
+        );
+        assert_eq!(
+            egress[2],
+            json!({
+                "to": [{"ipBlock": {"cidr": "192.168.4.162/32"}}],
+                "ports": [{"protocol": "TCP", "port": 18083}]
+            })
+        );
+    }
+
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
