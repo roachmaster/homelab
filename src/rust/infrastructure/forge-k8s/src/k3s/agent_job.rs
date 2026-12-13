@@ -185,16 +185,29 @@ mod tests {
             Some("/workspace/coverage/cargo")
         );
         let script = container["args"][0].as_str().unwrap();
-        assert!(script.contains("git checkout feature/codex"));
+        assert!(script.contains("rm -f ./*_RESULTS.md\ngit checkout feature/codex"));
+        assert!(script.contains(concat!(
+            "git merge --ff-only origin/main || exit 15\n",
+            "rm -f /workspace/homelab/RESULTS.md\n",
+            "BASE_SHA=$(git rev-parse HEAD) || exit 16\n",
+            "echo \"$BASE_SHA\" >> $STATUS"
+        )));
         assert!(script.contains("exec --json"));
-        assert!(script.contains("/workspace/homelab/RESULTS.md"));
+        assert!(script.contains(concat!(
+            r#"if grep -qE "^Verdict:" /workspace/homelab/RESULTS.md 2>/dev/null "#,
+            r#"&& [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then echo MARKER_DONE >> $STATUS; break; fi"#
+        )));
         let brief: serde_yaml_ng::Value = serde_yaml_ng::from_str(&brief).unwrap();
         assert_eq!(
             brief["data"]["brief.md"].as_str().unwrap(),
             format!("Sample brief.\n{CLOSING_RULES}")
         );
         let agy = WriterJob::new("agy", "forge-agy-sample", "RESULTS.md", "main").unwrap();
-        assert!(agy.manifest().contains("git checkout --detach origin/main"));
+        assert!(agy.manifest().contains(concat!(
+            "rm -f ./*_RESULTS.md\n",
+            "              git checkout --detach origin/main || exit 12\n",
+            "              rm -f /workspace/homelab/RESULTS.md"
+        )));
     }
 
     #[test]

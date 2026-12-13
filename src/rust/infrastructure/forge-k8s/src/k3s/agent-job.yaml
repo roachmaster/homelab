@@ -43,8 +43,11 @@ spec:
               cd /workspace/homelab || exit 11
               if git fetch origin; then echo FETCH_OK >> $STATUS; else echo FETCH_FAILED >> $STATUS; exit 10; fi
               git fetch origin main:refs/remotes/origin/main || exit 14
+              rm -f ./*_RESULTS.md
               {checkout}
-              git rev-parse HEAD >> $STATUS
+              rm -f /workspace/homelab/{results}
+              BASE_SHA=$(git rev-parse HEAD) || exit 16
+              echo "$BASE_SHA" >> $STATUS
               cp /run/brief/brief.md /tmp/brief.md || exit 13
               export HOME=/workspace/home
               export CARGO_HOME={cargo_home}
@@ -55,7 +58,7 @@ spec:
                 echo "=== session $i $(date -u) ===" >> /workspace/{job}.log
                 timeout 1500 /workspace/bin/{agent} {argv} >> /workspace/{job}.log 2>&1
                 echo "session $i exit: $?" >> $STATUS
-                if grep -qE "^Verdict:" /workspace/homelab/{results} 2>/dev/null; then echo MARKER_DONE >> $STATUS; break; fi
+                if grep -qE "^Verdict:" /workspace/homelab/{results} 2>/dev/null && [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then echo MARKER_DONE >> $STATUS; break; fi
               done
               git log --format="%h %s" origin/main..HEAD >> $STATUS 2>&1
               git status --short >> $STATUS 2>&1
