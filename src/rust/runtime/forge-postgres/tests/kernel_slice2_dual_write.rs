@@ -29,10 +29,27 @@ use forge_work::work_api::{decode, WorkDestination};
 use forge_work::work_config::parse_work_config;
 use forge_work::worker::policy::{policy_digest, POLICY_ID};
 use forge_work::worker::review_ports::ReviewStorePort;
+use forge_work::WorkError;
 use serde_json::json;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 use uuid::Uuid;
+
+const WAIT_TIMEOUT: Duration = Duration::from_secs(20);
+
+// These operations block in synchronous APIs. A scoped thread or a Tokio
+// blocking task would make teardown wait for the same stuck operation.
+fn start_blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> T + Send + 'static,
+) -> mpsc::Receiver<T> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(operation());
+    });
+    receiver
+}
 
 #[derive(Clone, Default)]
 struct FakeBroker {
@@ -85,15 +102,21 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
     }))
     .unwrap();
 
-    runtime
-        .block_on(cluster.grant_worker(
-            owner,
-            "homelab",
-            "codex-author",
-            &["implement"],
-            "forge_coding_worker",
-        ))
+    runtime.block_on(async {
+        tokio::time::timeout(
+            WAIT_TIMEOUT,
+            cluster.grant_worker(
+                owner,
+                "homelab",
+                "codex-author",
+                &["implement"],
+                "forge_coding_worker",
+            ),
+        )
+        .await
+        .expect("timed out granting the worker database access")
         .unwrap();
+    });
 
     let agent_pg = PgConfig {
         host: host.clone(),
@@ -319,7 +342,148 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
     assert_eq!(children[0].lifecycle_kind, LifecycleKind::PeerReview);
     assert_eq!(children[0].status, OrchestrationStatus::Succeeded);
 
-    // 5. Cancel task via WorkApiService and verify kernel transitions atomically to Cancelled.
+    // 5. Standalone `awaiting_review` tasks reject admission `WorkDestination::Cancel`
+    //    (`forge_pg_proxy_api.coding_workflow_cancel` single-task branch only accepts
+    //    `queued` / `running`), leaving `forge_kernel` untouched. Reviewed `awaiting_review`
+    //    tasks cancel via `WorkDestination::ReviewDecide` (`decision = "cancel"`), which
+    //    dual-writes `OrchestrationStatus::Cancelled` atomically onto `task_id`.
+    let rejected_cancel_cmd = decode(
+        WorkDestination::Cancel,
+        "req-slice2-cancel-rejected",
+        &json!({
+            "kind": "work_cancel",
+            "request_id": "req-slice2-cancel-rejected",
+            "project_alias": "homelab",
+            "task_id": task_id.to_string(),
+            "expected_revision": pub_receipt.revision,
+            "idempotency_key": "slice2-cancel-rejected-1"
+        }),
+    )
+    .unwrap();
+    let cancel_err = runner
+        .service
+        .dispatch(
+            WorkDestination::Cancel,
+            "req-slice2-cancel-rejected",
+            rejected_cancel_cmd,
+            None,
+        )
+        .expect_err("standalone awaiting_review task must reject admission Cancel");
+    assert_eq!(cancel_err, WorkError::rejected(409, "not_cancellable"));
+
+    let KernelStoreResponse::Timeline {
+        head: unchanged_head,
+        events: unchanged_events,
+    } = kernel_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_id,
+            after_seq: 0,
+        })
+        .unwrap()
+    else {
+        panic!("expected unchanged Timeline after rejected Cancel");
+    };
+    assert_eq!(unchanged_head.status, OrchestrationStatus::Blocked);
+    assert_eq!(unchanged_events.len(), 4);
+
+    let review_cancel_cmd = decode(
+        WorkDestination::ReviewDecide,
+        "req-slice2-review-cancel",
+        &json!({
+            "kind": "work_review_decide",
+            "request_id": "req-slice2-review-cancel",
+            "project_alias": "homelab",
+            "task_id": task_id.to_string(),
+            "expected_revision": pub_receipt.revision,
+            "review_id": review_id.to_string(),
+            "decision": "cancel",
+            "agent_profile": "codex-author",
+            "note": "Cancel reviewed task via review decision",
+            "idempotency_key": "slice2-review-cancel-1"
+        }),
+    )
+    .unwrap();
+    // ReviewDecide reaches the native control channel before the standalone
+    // store. Start the receiver and bound both dispatch and worker shutdown.
+    let stop = Arc::new(AtomicBool::new(false));
+    let workflow = runner
+        .workflow_thread
+        .spawn(Arc::clone(&runner.service), Arc::clone(&stop));
+    let service = Arc::clone(&runner.service);
+    let reply = start_blocking(move || {
+        service.dispatch(
+            WorkDestination::ReviewDecide,
+            "req-slice2-review-cancel",
+            review_cancel_cmd,
+            None,
+        )
+    })
+    .recv_timeout(WAIT_TIMEOUT);
+    stop.store(true, Ordering::SeqCst);
+    let shutdown = start_blocking(move || workflow.join()).recv_timeout(WAIT_TIMEOUT);
+    reply
+        .expect("waiting for ReviewDecide dispatch")
+        .expect("review cancel must succeed");
+    shutdown
+        .expect("waiting for workflow thread shutdown")
+        .expect("workflow thread panicked");
+
+    let KernelStoreResponse::Timeline {
+        head: cancelled_head,
+        events: final_events,
+    } = kernel_reader
+        .execute(KernelStoreRequest::LoadTimeline {
+            correlation_id: task_id,
+            after_seq: 0,
+        })
+        .unwrap()
+    else {
+        panic!("expected cancelled Timeline");
+    };
+    assert_eq!(cancelled_head.status, OrchestrationStatus::Cancelled);
+    assert_eq!(final_events.len(), 5);
+    assert_eq!(final_events.last().unwrap().node_role, NodeRole::Terminal);
+    assert_eq!(
+        final_events.last().unwrap().node_name,
+        "coding.review_cancelled"
+    );
+
+    // 6. Exercise admission `WorkDestination::Cancel` (`work_cancel` -> `on_cancel`)
+    //    on a cancellable (`queued`) Slice-2 task and verify atomic kernel transition.
+    let queued_submit_cmd = decode(
+        WorkDestination::Submit,
+        "req-slice2-2",
+        &json!({
+            "kind": "work_submit",
+            "request_id": "req-slice2-2",
+            "project_alias": "homelab",
+            "base_revision": base_rev,
+            "mode": "implement",
+            "agent_profile": "codex-author",
+            "prompt": "Verify admission Cancel dual-write on a queued Slice 2 task",
+            "acceptance_criteria": "Admission cancel transitions legacy and kernel rows atomically",
+            "idempotency_key": "slice2-submit-2"
+        }),
+    )
+    .unwrap();
+    let (_, queued_submit_resp) = runner
+        .service
+        .dispatch(
+            WorkDestination::Submit,
+            "req-slice2-2",
+            queued_submit_cmd,
+            None,
+        )
+        .unwrap();
+    let queued_task_id: Uuid = queued_submit_resp["event"]["task_id"]
+        .as_str()
+        .or_else(|| queued_submit_resp["event"]["task"]["task_id"].as_str())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(kernel_relay.run_once(16).unwrap(), 1);
+    assert_eq!(kernel_relay.prune_confirmed(16).unwrap(), 1);
+
     let cancel_cmd = decode(
         WorkDestination::Cancel,
         "req-slice2-cancel",
@@ -327,8 +491,8 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
             "kind": "work_cancel",
             "request_id": "req-slice2-cancel",
             "project_alias": "homelab",
-            "task_id": task_id.to_string(),
-            "expected_revision": pub_receipt.revision,
+            "task_id": queued_task_id.to_string(),
+            "expected_revision": 1,
             "idempotency_key": "slice2-cancel-1"
         }),
     )
@@ -344,19 +508,27 @@ fn coding_worker_review_and_kernel_outbox_relay_dual_write_atomically_on_pg16() 
         .unwrap();
 
     let KernelStoreResponse::Timeline {
-        head: cancelled_head,
-        events: final_events,
+        head: queued_cancelled_head,
+        events: queued_final_events,
     } = kernel_reader
         .execute(KernelStoreRequest::LoadTimeline {
-            correlation_id: task_id,
+            correlation_id: queued_task_id,
             after_seq: 0,
         })
         .unwrap()
     else {
-        panic!("expected cancelled Timeline");
+        panic!("expected queued cancelled Timeline");
     };
-    assert_eq!(cancelled_head.status, OrchestrationStatus::Cancelled);
-    assert_eq!(final_events.last().unwrap().node_role, NodeRole::Terminal);
+    assert_eq!(queued_cancelled_head.status, OrchestrationStatus::Cancelled);
+    assert_eq!(queued_final_events.len(), 2);
+    assert_eq!(
+        queued_final_events.last().unwrap().node_role,
+        NodeRole::Terminal
+    );
+    assert_eq!(
+        queued_final_events.last().unwrap().node_name,
+        "coding.cancelled"
+    );
 }
 
 #[test]
@@ -437,7 +609,7 @@ fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_exte
     let task_cancel_id = Uuid::new_v4();
 
     // Seed pre-Slice-2 legacy rows directly into forge_agent.* with ZERO forge_kernel.orchestrations rows.
-    runtime.block_on(async {
+    let seed_legacy_rows = async {
         let admin = cluster.connect("postgres").await.unwrap();
         // 1. Pre-Slice-2 external task whose first kernel touch is native review_claim.
         admin
@@ -537,6 +709,11 @@ fn pre_slice2_external_task_review_claim_and_retired_profile_are_visible_to_exte
             )
             .await
             .unwrap();
+    };
+    runtime.block_on(async {
+        tokio::time::timeout(WAIT_TIMEOUT, seed_legacy_rows)
+            .await
+            .expect("timed out seeding legacy review and cancel rows");
     });
 
     // First touch via native review_claim -> parent and child must be visible to external reader!
