@@ -15,6 +15,11 @@ ownedRelease:
     dispatchSecret: forge-service-stager-dispatch
     natsSecret: forge-jetstream-release-ci
 ci:
+  listenPort: 8792
+  # Dedicated guardian caller Secret in namespace cicd (key `token`) holding the
+  # same bearer token as `forge-ci-planner-credentials` (`operator.token`),
+  # provisioned alongside the CI service credential.
+  guardianDispatchSecret: "forge-branch-guardian-ci-dispatch"
   logging:
     maxOutputBytes: 8388608
     maxRetainedLogBytes: 134217728
