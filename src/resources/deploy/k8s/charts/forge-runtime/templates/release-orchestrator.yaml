@@ -14,15 +14,40 @@
 {{- fail "orchestrator.natsUrl must use the nats scheme" }}
 {{- end }}
 {{- $claim := required "configure the release binary claim" (default $owned.globalBinariesClaim $orch.distributionClaim) }}
-{{- $hostRoot := default "/var/lib/forge-release/owned" $orch.ownedHostRoot }}
-{{- if or (not (hasPrefix "/" $hostRoot)) (contains ".." $hostRoot) (contains "/opt/homelab-forge/releases" $hostRoot) }}
-{{- fail "orchestrator.ownedHostRoot must be an absolute owned-slice directory outside the legacy release tree" }}
-{{- end }}
+{{- $roles := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
 {{- $namespaces := list }}
-{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+{{- $claims := dict }}
+{{- range $role := $roles }}
 {{- $svc := required (printf "ownedRelease.services.%s is required" $role) (get $services $role) }}
-{{- $namespaces = append $namespaces $svc.namespace }}
+{{- $namespace := required (printf "ownedRelease.services.%s.namespace is required" $role) $svc.namespace }}
+{{- $namespaces = append $namespaces $namespace }}
+{{- $pvcName := printf "forge-%s-owned" $role }}
+{{- if ne $namespace $.Release.Namespace }}
+{{- $pvcName = printf "%s-projection" $pvcName }}
+{{- $pvName := printf "%s-cicd" $pvcName }}
+{{ include "forge-runtime.ownedLocalPV" (dict "owned" $owned "role" $role "pvName" $pvName "pvcName" $pvcName "namespace" $.Release.Namespace) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $pvcName | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/owned-release-role: {{ $role | quote }}
+    forge.thedevex.com/release-topology: owned-pvc
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $owned.manualProjectionClass | quote }}
+  volumeName: {{ $pvName | quote }}
+  resources:
+    requests:
+      storage: {{ $owned.claimSize | quote }}
 {{- end }}
+{{- $_ := set $claims $role $pvcName }}
+{{- end }}
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -84,7 +109,7 @@ spec:
     spec:
       serviceAccountName: forge-release-orchestrator
       automountServiceAccountToken: true
-      nodeSelector: {kubernetes.io/hostname: mission-control}
+      nodeSelector: {kubernetes.io/hostname: {{ $owned.databaseProjection.nodeName | quote }}}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10082
@@ -111,7 +136,7 @@ spec:
           env:
             - {name: FORGE_ORCHESTRATOR_NATS_URL, value: {{ $orch.natsUrl | quote }}}
             - {name: FORGE_ORCHESTRATOR_NATS_CREDS_DIR, value: "/run/forge-orchestrator-nats"}
-            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+            {{- range $role := $roles }}
             - name: {{ printf "FORGE_OWNED_ROOT_%s" (upper (replace "-" "_" $role)) }}
               value: {{ printf "/owned/%s" $role | quote }}
             {{- end }}
@@ -125,7 +150,7 @@ spec:
           volumeMounts:
             - {name: orchestrator-bin, mountPath: /run/forge-orchestrator, readOnly: true}
             - {name: orchestrator-nats, mountPath: /run/forge-orchestrator-nats, readOnly: true}
-            {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+            {{- range $role := $roles }}
             - {name: {{ printf "owned-%s" $role }}, mountPath: {{ printf "/owned/%s" $role | quote }}}
             {{- end }}
       volumes:
@@ -142,10 +167,9 @@ spec:
             items:
               - {key: username, path: username}
               - {key: password, path: password}
-        {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+        {{- range $role := $roles }}
         - name: {{ printf "owned-%s" $role }}
-          hostPath:
-            path: {{ printf "%s/%s" $hostRoot $role | quote }}
-            type: Directory
+          persistentVolumeClaim:
+            claimName: {{ get $claims $role | quote }}
         {{- end }}
 {{- end }}

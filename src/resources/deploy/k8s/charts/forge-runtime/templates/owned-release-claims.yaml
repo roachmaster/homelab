@@ -1,3 +1,49 @@
+{{- define "forge-runtime.localProjectionSpec" -}}
+spec:
+  capacity:
+    storage: {{ .storageSize | quote }}
+  volumeMode: Filesystem
+  accessModes: [{{ .accessMode }}]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: {{ .storageClass | quote }}
+  local:
+    path: {{ .path | quote }}
+  claimRef:
+    apiVersion: v1
+    kind: PersistentVolumeClaim
+    namespace: {{ .namespace | quote }}
+    name: {{ .pvcName | quote }}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/hostname
+              operator: In
+              values:
+                - {{ .nodeName | quote }}
+{{- end -}}
+
+{{- define "forge-runtime.ownedLocalPV" -}}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ .pvName | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/owned-release-role: {{ .role | quote }}
+    forge.thedevex.com/release-topology: owned-pvc
+{{ include "forge-runtime.localProjectionSpec" (dict
+  "storageSize" .owned.claimSize
+  "accessMode" "ReadWriteOnce"
+  "storageClass" .owned.manualProjectionClass
+  "path" (printf "/var/lib/forge-release/owned/%s" .role)
+  "namespace" .namespace
+  "pvcName" .pvcName
+  "nodeName" .owned.databaseProjection.nodeName) }}
+{{- end -}}
+
 {{- $owned := .Values.ownedRelease | default dict -}}
 {{- if $owned.manageOwnedClaims }}
 {{- $services := $owned.services | default dict -}}
@@ -8,12 +54,19 @@
 {{- end }}
 {{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
 {{- $svc := get $services $role }}
+{{- $namespace := required (printf "ownedRelease.services.%s.namespace is required" $role) $svc.namespace }}
+{{- $pvcName := printf "forge-%s-owned" $role }}
+{{- $pvName := printf "%s-source" $pvcName }}
+{{- $local := ne $namespace "cicd" }}
+{{- if $local }}
+{{ include "forge-runtime.ownedLocalPV" (dict "owned" $owned "role" $role "pvName" $pvName "pvcName" $pvcName "namespace" $namespace) }}
+{{- end }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: forge-{{ $role }}-owned
-  namespace: {{ required (printf "ownedRelease.services.%s.namespace is required" $role) $svc.namespace | quote }}
+  name: {{ $pvcName | quote }}
+  namespace: {{ $namespace | quote }}
   annotations:
     helm.sh/resource-policy: keep
   labels:
@@ -21,7 +74,12 @@ metadata:
     forge.thedevex.com/release-topology: owned-pvc
 spec:
   accessModes: [ReadWriteOnce]
+  {{- if $local }}
+  storageClassName: {{ $owned.manualProjectionClass | quote }}
+  volumeName: {{ $pvName | quote }}
+  {{- else }}
   storageClassName: {{ $owned.storageClass | quote }}
+  {{- end }}
   resources:
     requests:
       storage: {{ $owned.claimSize | quote }}
@@ -45,28 +103,7 @@ metadata:
   labels:
     forge.thedevex.com/release-topology: database-ro-projection
     forge.thedevex.com/role: pg-proxy
-spec:
-  capacity:
-    storage: {{ $dbProj.storageSize | quote }}
-  volumeMode: Filesystem
-  accessModes: [ReadOnlyMany]
-  persistentVolumeReclaimPolicy: Retain
-  storageClassName: {{ $dbProj.storageClass | quote }}
-  local:
-    path: {{ $dbProj.hostPath | quote }}
-  claimRef:
-    apiVersion: v1
-    kind: PersistentVolumeClaim
-    namespace: {{ $dbProj.namespace | quote }}
-    name: {{ $dbProj.pvcName | quote }}
-  nodeAffinity:
-    required:
-      nodeSelectorTerms:
-        - matchExpressions:
-            - key: kubernetes.io/hostname
-              operator: In
-              values:
-                - {{ $dbProj.nodeName | quote }}
+{{ include "forge-runtime.localProjectionSpec" (merge (dict "accessMode" "ReadOnlyMany" "path" $dbProj.hostPath) $dbProj) }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

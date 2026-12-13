@@ -5,4 +5,3 @@ orchestrator:
   natsSecret: forge-jetstream-orchestrator
   distributionClaim: forge-release-binaries
   binarySubPath: latest/bin/forge-release-orchestrator
-  ownedHostRoot: /var/lib/forge-release/owned

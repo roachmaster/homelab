@@ -51,15 +51,6 @@ fn orchestrator_holds_the_only_deployment_restart_role() {
     assert!(orchestrator.contains("verbs: [\"get\", \"patch\", \"watch\"]"));
     assert!(!orchestrator.contains("resources: [\"pods\"]"));
     assert!(orchestrator.contains("automountServiceAccountToken: true"));
-    assert!(
-        orchestrator.contains("contains \"/opt/homelab-forge/releases\" $hostRoot"),
-        "the orchestrator must reject the legacy release tree as an owned root"
-    );
-    assert!(
-        !orchestrator.contains("path: /opt/homelab-forge/releases"),
-        "the orchestrator must not mount the legacy release tree"
-    );
-
     let mut restart_roles = Vec::new();
     for entry in walk(&k8s.join("charts")) {
         let text = fs::read_to_string(&entry).unwrap_or_default();
@@ -125,9 +116,7 @@ fn helm_task() -> HelmTemplateTask<CliHelmClient> {
 }
 
 fn render_docs(task: &HelmTemplateTask<CliHelmClient>, input: HelmTemplateInput) -> Vec<Value> {
-    let rendered = task
-        .run(input)
-        .expect("helm template render must succeed");
+    let rendered = task.run(input).expect("helm template render must succeed");
     parse_rendered_documents(&rendered.manifest_yaml)
         .expect("parse rendered YAML")
         .into_iter()
@@ -150,6 +139,175 @@ fn render_jetstream_docs(task: &HelmTemplateTask<CliHelmClient>) -> Vec<Value> {
     )
 }
 
+fn render_runtime_overlay(task: &HelmTemplateTask<CliHelmClient>, release: &str) -> Vec<Value> {
+    let overlay = repo_root()
+        .join("src/resources/deploy/k8s/environments/mission-control")
+        .join(format!("{release}.yaml"));
+    render_docs(
+        task,
+        HelmTemplateInput {
+            release: release.into(),
+            namespace: "cicd".into(),
+            chart_dir: "forge-runtime".into(),
+            values_files: vec![overlay],
+            set_values: BTreeMap::new(),
+            set_string_values: BTreeMap::new(),
+        },
+    )
+}
+
+fn resource<'a>(docs: &'a [Value], kind: &str, namespace: &str, name: &str) -> &'a Value {
+    let mut matches = docs.iter().filter(|doc| {
+        doc["kind"] == kind
+            && doc["metadata"]["name"] == name
+            && doc["metadata"]["namespace"].as_str().unwrap_or_default() == namespace
+    });
+    let resource = matches
+        .next()
+        .unwrap_or_else(|| panic!("missing {kind} {namespace}/{name}"));
+    assert!(
+        matches.next().is_none(),
+        "duplicate {kind} {namespace}/{name}"
+    );
+    resource
+}
+
+fn mounted_owned_claim<'a>(pod: &'a Value, role: &str) -> &'a Value {
+    let name = format!("owned-{role}");
+    let mounts = pod["containers"][0]["volumeMounts"].as_array().unwrap();
+    let mount = mounts.iter().find(|mount| mount["name"] == name).unwrap();
+    assert_eq!(mount["mountPath"], format!("/owned/{role}"));
+
+    let volumes = pod["volumes"].as_array().unwrap();
+    let volume = volumes
+        .iter()
+        .find(|volume| volume["name"] == name)
+        .unwrap();
+    &volume["persistentVolumeClaim"]["claimName"]
+}
+
+fn bound_local_pv<'a>(docs: &'a [Value], namespace: &str, claim: &str) -> &'a Value {
+    let pvc = resource(docs, "PersistentVolumeClaim", namespace, claim);
+    let pv_name = pvc["spec"]["volumeName"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{namespace}/{claim} must name its static PV"));
+    let pv = resource(docs, "PersistentVolume", "", pv_name);
+    let spec = &pv["spec"];
+    assert_eq!(spec["claimRef"]["namespace"], namespace);
+    assert_eq!(spec["claimRef"]["name"], claim);
+    assert_eq!(spec["persistentVolumeReclaimPolicy"], "Retain");
+    assert_eq!(spec["storageClassName"], "forge-release-manual-projection");
+    assert_eq!(pvc["spec"]["storageClassName"], spec["storageClassName"]);
+    assert_eq!(spec["accessModes"], serde_json::json!(["ReadWriteOnce"]));
+    assert_eq!(pvc["spec"]["accessModes"], spec["accessModes"]);
+    assert_eq!(
+        pvc["spec"]["resources"]["requests"]["storage"],
+        spec["capacity"]["storage"]
+    );
+    assert_eq!(
+        spec["nodeAffinity"]["required"]["nodeSelectorTerms"],
+        serde_json::json!([{"matchExpressions": [{
+            "key": "kubernetes.io/hostname",
+            "operator": "In",
+            "values": ["mission-control"]
+        }]}])
+    );
+    assert!(spec.get("hostPath").is_none());
+    pv
+}
+
+#[test]
+fn orchestrator_mounts_cicd_claims_and_shared_local_projections() {
+    let task = helm_task();
+    let orch = render_runtime_overlay(&task, "forge-release-orchestrator");
+    let deploy = resource(&orch, "Deployment", "cicd", "forge-release-orchestrator");
+    let pod = &deploy["spec"]["template"]["spec"];
+    let volumes = pod["volumes"].as_array().unwrap();
+    assert!(
+        volumes
+            .iter()
+            .all(|volume| volume.get("hostPath").is_none()),
+        "the orchestrator pod must have zero hostPath volumes"
+    );
+    assert_eq!(
+        volumes
+            .iter()
+            .filter(|volume| volume["name"].as_str().unwrap().starts_with("owned-"))
+            .count(),
+        8
+    );
+    let distribution = volumes
+        .iter()
+        .find(|volume| volume["name"] == "global-release")
+        .unwrap();
+    assert_eq!(
+        distribution["persistentVolumeClaim"],
+        serde_json::json!({
+            "claimName": "forge-release-binaries",
+            "readOnly": true
+        })
+    );
+    assert_eq!(pod["securityContext"]["runAsUser"], 10082);
+
+    let sources = render_runtime_overlay(&task, "forge-owned-release-claims");
+    for role in ["ci", "event-relay", "branch-guardian", "github-observer"] {
+        let name = format!("forge-{role}-owned");
+        assert_eq!(mounted_owned_claim(pod, role), &name);
+        resource(&sources, "PersistentVolumeClaim", "cicd", &name);
+    }
+
+    for (role, namespace) in [
+        ("portal", "mission-control"),
+        ("mcp", "mission-control"),
+        ("source-agent", "mission-control"),
+        ("pg-proxy", "database"),
+    ] {
+        let projection = format!("forge-{role}-owned-projection");
+        assert_eq!(
+            mounted_owned_claim(pod, role),
+            &projection,
+            "{role} must mount its cicd projection"
+        );
+        let orchestrator_pv = bound_local_pv(&orch, "cicd", &projection);
+        let source_pv = bound_local_pv(&sources, namespace, &format!("forge-{role}-owned"));
+        assert_ne!(
+            orchestrator_pv["metadata"]["name"],
+            source_pv["metadata"]["name"]
+        );
+        assert_eq!(
+            orchestrator_pv["spec"]["local"]["path"],
+            format!("/var/lib/forge-release/owned/{role}")
+        );
+        assert_eq!(
+            source_pv["spec"]["local"]["path"],
+            orchestrator_pv["spec"]["local"]["path"]
+        );
+    }
+
+    let mut cicd_claims: Vec<_> = orch
+        .iter()
+        .chain(&sources)
+        .filter(|doc| {
+            doc["kind"] == "PersistentVolumeClaim" && doc["metadata"]["namespace"] == "cicd"
+        })
+        .map(|doc| doc["metadata"]["name"].as_str().unwrap())
+        .collect();
+    cicd_claims.sort_unstable();
+    assert_eq!(
+        cicd_claims,
+        [
+            "forge-branch-guardian-owned",
+            "forge-ci-owned",
+            "forge-event-relay-owned",
+            "forge-github-observer-owned",
+            "forge-mcp-owned-projection",
+            "forge-pg-proxy-owned-projection",
+            "forge-portal-owned-projection",
+            "forge-source-agent-owned-projection",
+        ]
+    );
+}
+
 #[test]
 fn orchestrator_overlay_renders_latest_binary_subpath_jetstream_label_and_resolvable_nats_secret() {
     let env_dir = repo_root().join("src/resources/deploy/k8s/environments/mission-control");
@@ -169,10 +327,6 @@ fn orchestrator_overlay_renders_latest_binary_subpath_jetstream_label_and_resolv
     assert_eq!(
         parsed_overlay["orchestrator"]["distributionClaim"].as_str(),
         Some("forge-release-binaries")
-    );
-    assert_eq!(
-        parsed_overlay["orchestrator"]["ownedHostRoot"].as_str(),
-        Some("/var/lib/forge-release/owned")
     );
     assert!(
         !raw_overlay.contains("runner.mission-control.internal"),
@@ -194,7 +348,9 @@ fn orchestrator_overlay_renders_latest_binary_subpath_jetstream_label_and_resolv
 
     let deploy = docs
         .iter()
-        .find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "forge-release-orchestrator")
+        .find(|d| {
+            d["kind"] == "Deployment" && d["metadata"]["name"] == "forge-release-orchestrator"
+        })
         .expect("missing forge-release-orchestrator Deployment");
     let pod_meta = &deploy["spec"]["template"]["metadata"];
     assert_eq!(
@@ -380,7 +536,9 @@ fn event_relay_overlay_renders_with_http_dispatch_origin_and_stager_wiring() {
         })
         .expect("helm template render for forge-event-relay.yaml must succeed");
     assert!(
-        !rendered.manifest_yaml.contains("runner.mission-control.internal"),
+        !rendered
+            .manifest_yaml
+            .contains("runner.mission-control.internal"),
         "rendered forge-event-relay manifest must not reference phantom runner hostname"
     );
     let docs: Vec<Value> = parse_rendered_documents(&rendered.manifest_yaml)
