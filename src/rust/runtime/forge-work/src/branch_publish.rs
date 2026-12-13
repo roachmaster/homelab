@@ -239,6 +239,7 @@ mod tests {
     use crate::event_delivery::{
         DeliveryError, OutboxRelay, PublishReceipt, GUARDIAN_MAIN_EVALUATE_SUBJECT,
         GUARDIAN_RC_EVALUATE_SUBJECT, GUARDIAN_RELEASE_EVALUATE_SUBJECT, GUARDIAN_STREAM,
+        RELEASE_OBSERVED_SUBJECT,
     };
     use crate::kernel::{KernelOutboxAdapter, MemoryKernelStore};
     use std::sync::{Arc, Mutex};
@@ -368,10 +369,11 @@ mod tests {
             assert!(matches!(err, KernelError::Validation(_)), "{err}");
         }
 
-        // Observer events for rc and release route to their tier subjects.
+        // Observer events route by published source ref: rc is evaluated
+        // by the release tier; release is recorded/echoed, never evaluated.
         for (ref_name, expected_subject) in [
-            ("refs/heads/rc", GUARDIAN_RC_EVALUATE_SUBJECT),
-            ("refs/heads/release", GUARDIAN_RELEASE_EVALUATE_SUBJECT),
+            ("refs/heads/rc", GUARDIAN_RELEASE_EVALUATE_SUBJECT),
+            ("refs/heads/release", RELEASE_OBSERVED_SUBJECT),
         ] {
             let receipt = record_branch_published(
                 &store,
