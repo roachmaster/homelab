@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "title": "Forge Portal dependency zoom",
+  "nodes": [
+    {"id":"browser","label":"Browser operators","kind":"External","rank":0,"row":0},
+    {"id":"portal","label":"Forge Portal","kind":"Deployment","namespace":"mission-control","resource":"forge-portal","rank":1,"row":0},
+    {"id":"source","label":"Source agent","kind":"Deployment","namespace":"mission-control","resource":"forge-source-agent","rank":2,"row":0}
+  ],
+  "edges": [
+    {"from":"browser","to":"portal","kind":"Service","label":"Open Portal"},
+    {"from":"portal","to":"source","kind":"Service","label":"Request IDE inspection"}
+  ]
+}

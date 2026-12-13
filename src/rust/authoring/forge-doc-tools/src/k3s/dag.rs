@@ -17,6 +17,7 @@ const ROW_PITCH: i64 = 72;
 #[serde(deny_unknown_fields)]
 struct Graph {
     schema_version: u32,
+    title: Option<String>,
     nodes: Vec<Node>,
     edges: Vec<Edge>,
 }
@@ -77,6 +78,9 @@ impl Graph {
         {
             return Err(invalid("invalid graph version or size"));
         }
+        if self.title.as_deref().is_some_and(|title| !label(title, 42)) {
+            return Err(invalid("invalid diagram title"));
+        }
         let mut by_id = BTreeMap::new();
         let mut cells = BTreeSet::new();
         for node in &self.nodes {
@@ -120,9 +124,26 @@ impl Graph {
 
         let max_rank = self.nodes.iter().map(|node| node.rank).max().unwrap_or(0);
         let max_row = self.nodes.iter().map(|node| node.row).max().unwrap_or(0);
-        let width = (64 + i64::from(max_rank) * COLUMN_PITCH + CARD_WIDTH).max(940);
+        let width = (64 + i64::from(max_rank) * COLUMN_PITCH + CARD_WIDTH).max(760);
         let height = 116 + i64::from(max_row) * ROW_PITCH + CARD_HEIGHT + 24;
+        let has_storage = self
+            .edges
+            .iter()
+            .any(|edge| matches!(edge.kind, EdgeKind::Storage));
         Ok(values([
+            (
+                "title",
+                Value::Text(
+                    self.title
+                        .clone()
+                        .unwrap_or_else(|| "Mission Control · Component dependency DAG".to_owned()),
+                ),
+            ),
+            ("has_storage", Value::Bool(has_storage)),
+            (
+                "direction_x",
+                Value::Int(if has_storage { 391 } else { 194 }),
+            ),
             ("width", Value::Int(width)),
             ("height", Value::Int(height)),
             ("captured", Value::Text(report.captured_at_utc.clone())),
@@ -265,6 +286,9 @@ fn schema() -> Schema {
         ("class", Schema::Text),
     ]);
     object([
+        ("title", Schema::Text),
+        ("has_storage", Schema::Bool),
+        ("direction_x", Schema::Int),
         ("width", Schema::Int),
         ("height", Schema::Int),
         ("captured", Schema::Text),

@@ -16,7 +16,9 @@ retain historical Chat and Mail documentation.
 Arrows point from each consumer to the service or storage resource it uses.
 Node status comes from the dated [cluster report](docs/diagrams/mission-control-k3s/report.json).
 See the [namespace component view](docs/diagrams/mission-control-k3s/components.svg)
-for a grouped view of request paths, event flow, and PVC totals.
+for a grouped view of request paths, event flow, and PVC totals. The
+[Forge Portal zoom](docs/diagrams/mission-control-k3s/portal.svg) isolates the
+browser, Portal, and source agent path.
 
 ## Mission Control K3s workload snapshot
 

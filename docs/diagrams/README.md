@@ -137,6 +137,8 @@ See the [component and workload diagrams and refresh instructions](mission-contr
 - [mission-control-k3s/README.md](mission-control-k3s/README.md)
 - [mission-control-k3s/components.svg](mission-control-k3s/components.svg)
 - [mission-control-k3s/dag.svg](mission-control-k3s/dag.svg)
+- [mission-control-k3s/portal-topology.json](mission-control-k3s/portal-topology.json)
+- [mission-control-k3s/portal.svg](mission-control-k3s/portal.svg)
 - [mission-control-k3s/report.json](mission-control-k3s/report.json)
 - [mission-control-k3s/topology.json](mission-control-k3s/topology.json)
 - [mission-control-k3s/workloads.svg](mission-control-k3s/workloads.svg)

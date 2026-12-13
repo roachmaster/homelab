@@ -17,6 +17,14 @@ strictly increasing ranks. Increasing ranks prove acyclicity before the
 renders the image. Node readiness and claim phase come from the same report
 used by the inventory view.
 
+## Forge Portal zoom
+
+[![Browser operators use Forge Portal, which uses the source agent](portal.svg)](portal.svg)
+
+The [Portal topology](portal-topology.json) selects the browser, Portal, and
+source agent nodes and their two edges from the full DAG. Both views use
+the same cluster snapshot.
+
 ## Components
 
 [![Mission Control K3s components and architecture paths](components.svg)](components.svg)
@@ -64,6 +72,11 @@ cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
   docs/diagrams/mission-control-k3s/report.json \
   docs/diagrams/mission-control-k3s/topology.json \
   docs/diagrams/mission-control-k3s/dag.svg
+cargo run --manifest-path src/rust/authoring/Cargo.toml --offline --locked \
+  -p forge-doc-tools -- k3s-dag \
+  docs/diagrams/mission-control-k3s/report.json \
+  docs/diagrams/mission-control-k3s/portal-topology.json \
+  docs/diagrams/mission-control-k3s/portal.svg
 ```
 
 The renderer runs offline through the Forge Core documentation-tools registry,

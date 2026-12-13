@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="{{width}}" height="{{height}}" viewBox="0 0 {{width}} {{height}}" role="img" aria-labelledby="title description">
-  <title id="title">Mission Control · Component dependency DAG</title>
+  <title id="title">{{title}}</title>
   <desc id="description">{{summary}}. Arrows point from a consumer to the service or storage resource it uses. Snapshot {{captured}}.</desc>
   <style>
     text { font-family: system-ui, sans-serif; fill: #182c41; }
@@ -17,13 +17,13 @@
     .tip-storage { fill: #997033; }
   </style>
   <rect width="{{width}}" height="{{height}}" rx="14" fill="#f7faff"/>
-  <text x="32" y="47" class="heading">Mission Control · Component dependency DAG</text>
+  <text x="32" y="47" class="heading">{{title}}</text>
   <text x="33" y="70" class="detail">{{summary}} · Captured {{captured}}</text>
   <path d="M34 93h36" class="service"/>
   <text x="77" y="97" class="detail">Uses service</text>
-  <path d="M194 93h36" class="storage"/>
+{{#has_storage}}  <path d="M194 93h36" class="storage"/>
   <text x="237" y="97" class="detail">Mounts storage</text>
-  <text x="391" y="97" class="detail">Left to right: consumer → dependency</text>
+{{/has_storage}}  <text x="{{direction_x}}" y="97" class="detail">Left to right: consumer → dependency</text>
 {{#edges}}
   <g>
     <title>{{label}}</title>
