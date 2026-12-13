@@ -54,6 +54,8 @@ pub struct ServiceConfig {
     pub results_root: PathBuf,
     /// Verifier argv prefix; `<action_id>` is appended as the final argument.
     pub check_command: Vec<String>,
+    /// Trusted Order-2 launcher, configured by the verification host.
+    pub order2_command: Option<PathBuf>,
     /// Maximum wall-clock seconds per verification run.
     pub timeout_seconds: u64,
     /// Maximum captured output bytes kept per run log/response.
@@ -80,6 +82,8 @@ struct RawConfigFile {
     results_root: PathBuf,
     #[serde(default)]
     check_command: Vec<String>,
+    #[serde(default)]
+    order2_command: Option<PathBuf>,
     #[serde(default)]
     token_file: Option<PathBuf>,
     #[serde(default = "default_timeout")]
@@ -152,6 +156,7 @@ pub fn load_config_file(fs: &dyn FsOps, path: &Path) -> Result<ServiceConfig, Co
         state_dir: file_cfg.state_dir,
         results_root: file_cfg.results_root,
         check_command: file_cfg.check_command,
+        order2_command: file_cfg.order2_command,
         timeout_seconds: file_cfg.timeout_seconds,
         max_output_bytes: file_cfg.max_output_bytes,
         max_retained_log_bytes: file_cfg.max_retained_log_bytes,
@@ -178,6 +183,7 @@ impl ServiceConfig {
             bearer_token: bearer_token.into(),
             state_dir,
             results_root,
+            order2_command: None,
             check_command: vec!["/usr/local/libexec/forge-native-ci-check".to_string()],
             timeout_seconds: 3600,
             max_output_bytes: 8 * 1024 * 1024,
@@ -214,6 +220,9 @@ impl ServiceConfig {
         }
         validate_abs_clean_path(&self.state_dir, "state_dir")?;
         validate_abs_clean_path(&self.results_root, "results_root")?;
+        if let Some(command) = &self.order2_command {
+            validate_abs_clean_path(command, "order2_command")?;
+        }
         match (self.mode, self.check_command.first()) {
             (ServiceMode::Verification, Some(executable)) => {
                 validate_abs_clean_path(&PathBuf::from(executable), "check_command[0]")?;

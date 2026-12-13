@@ -10,7 +10,8 @@ use forge_work::branch_publish::{
     record_branch_published, BranchPublishRecordInput, SOURCE_WORKSPACE_PUBLISH,
 };
 use forge_work::event_delivery::{
-    GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RC_EVALUATE_SUBJECT, GUARDIAN_STREAM,
+    GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RC_EVALUATE_SUBJECT,
+    GUARDIAN_RELEASE_EVALUATE_SUBJECT, GUARDIAN_STREAM,
 };
 use forge_work::github_ingress::{
     compute_hmac_sha256_header, GitHubIngestService, GitHubWebhookAdapter, GITHUB_DELIVERY_HEADER,
@@ -408,7 +409,7 @@ fn edge_http_server_handles_large_pushes_replays_deletions_pings_and_coalesces_w
     let subjects: BTreeSet<&str> = rows.iter().map(|r| r.subject.as_str()).collect();
     assert_eq!(
         subjects,
-        BTreeSet::from([GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RC_EVALUATE_SUBJECT])
+        BTreeSet::from([GUARDIAN_MAIN_EVALUATE_SUBJECT, GUARDIAN_RELEASE_EVALUATE_SUBJECT])
     );
 
     edge_srv.shutdown();

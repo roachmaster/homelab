@@ -4,7 +4,9 @@ use crate::service::config::{ConfigError, ServiceConfig, ServiceMode};
 use crate::service::http::{bind_loopback, serve};
 use crate::service::ledger::LedgerError;
 use crate::service::supervisor::SupervisorEngine;
-use forge_clients::boot::{FacadeProvider, FACADE_BINDING, FS_BINDING, PROCESS_STREAMING_BINDING};
+use forge_clients::boot::{
+    FacadeProvider, FACADE_BINDING, FS_BINDING, PROCESS_BINDING, PROCESS_STREAMING_BINDING,
+};
 use forge_core::bootstrap::{PreparedGroup, RegistrationError};
 use forge_core::provider::Factory;
 use std::error::Error;
@@ -135,14 +137,17 @@ impl Drop for RunningCiService {
 /// [`FS_BINDING`], and [`PROCESS_STREAMING_BINDING`] before `Registry::freeze()`.
 pub fn register(config: ServiceConfig) -> Result<PreparedGroup<CiServiceRecipe>, BootError> {
     config.validate().map_err(BootError::Configuration)?;
-    let dependencies: &[&str] = match config.mode {
-        ServiceMode::Verification => &[FACADE_BINDING, FS_BINDING, PROCESS_STREAMING_BINDING],
-        ServiceMode::Planning => &[FACADE_BINDING],
+    let mut dependencies = match config.mode {
+        ServiceMode::Verification => vec![FACADE_BINDING, FS_BINDING, PROCESS_STREAMING_BINDING],
+        ServiceMode::Planning => vec![FACADE_BINDING],
     };
+    if config.order2_command.is_some() {
+        dependencies.push(PROCESS_BINDING);
+    }
     PreparedGroup::new(
         GROUP_ID,
         &[SERVICE_BINDING],
-        dependencies,
+        &dependencies,
         CiServiceRecipe { config },
     )
     .map_err(BootError::Registration)

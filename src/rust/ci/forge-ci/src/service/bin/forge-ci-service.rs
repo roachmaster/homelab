@@ -50,6 +50,13 @@ fn run_daemon() -> Result<(), String> {
             .with_process_session(CoreMode::Production(ProcessSessionConfig)),
         ServiceMode::Planning => FacadeConfig::empty(),
     };
+    let facade_cfg = if cfg.order2_command.is_some() {
+        facade_cfg.with_process(CoreMode::Production(
+            forge_clients::process::Config::default(),
+        ))
+    } else {
+        facade_cfg
+    };
     let frozen = Registry::new()
         .register(register_clients(facade_cfg).map_err(|e| e.to_string())?)
         .map_err(|e| format!("{:?}", e.reason()))?

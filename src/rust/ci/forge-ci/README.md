@@ -25,3 +25,19 @@ and read-only build history.
   behind an authenticated loopback-only HTTP/1.1 front door (`127.0.0.1` +
   constant-time `Authorization: Bearer <token>`, `POST /forge/v1/dispatch`,
   `GET /v1/history` JSON/HTML, `GET /health`).
+
+## Guardian Order 2
+
+`guardian.order2.verify@1` accepts an exact candidate commit and tree in an
+authenticated dispatch. Set `order2_command` in the CI service JSON to the
+absolute path of a trusted embedded-suite launcher. The launcher receives the
+commit and tree as two arguments, verifies that tree before running the suite,
+and writes a JSON receipt containing `candidate` and `outcome` to stdout. It
+exits 0 for a pass and 1 for a structured failure. The launcher owns source
+isolation, embedded fixtures, and any suite-specific report referenced by the
+receipt. The service checks the candidate, exit code, and process cleanup
+before returning the verdict. An absent launcher returns HTTP 503.
+
+Set the guardian's `FORGE_CI_DISPATCH_URL` to the CI dispatch endpoint,
+including `/forge/v1/dispatch`. Set `FORGE_CI_DISPATCH_TOKEN_FILE` to the path
+of the mounted Secret containing the CI endpoint's bearer token.
