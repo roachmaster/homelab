@@ -355,6 +355,59 @@ REVOKE ALL ON FUNCTION forge_agent.record_verified_publish_receipt(text, text, t
 GRANT EXECUTE ON FUNCTION forge_agent.record_verified_publish_receipt(text, text, text, uuid, text, text, text, text)
     TO forge_agent, forge_coding_reconciler;
 \endif
+SELECT EXISTS(SELECT 1 FROM forge_agent.schema_migrations WHERE version=90 AND name='sdlc_febok_kernel') AS has_sdlc_febok_kernel
+\gset
+\if :has_sdlc_febok_kernel
+REVOKE ALL ON TABLE
+    forge_kernel.work_items,
+    forge_kernel.stage_facts,
+    forge_kernel.transition_block_decisions,
+    forge_kernel.work_dependencies,
+    forge_kernel.defect_taxonomy,
+    forge_kernel.defect_rcas,
+    forge_kernel.requirement_contracts,
+    forge_kernel.comprehension_manifests,
+    forge_kernel.work_dependency_satisfaction_v,
+    forge_kernel.dora_metrics_v,
+    forge_kernel.toc_wip_aging_v,
+    forge_kernel.toc_authorization_gate_dwell_v,
+    forge_kernel.toc_authorization_gate_summary_v,
+    forge_kernel.defect_escape_distribution_v
+FROM PUBLIC;
+REVOKE ALL ON FUNCTION
+    forge_kernel._reject_stage_facts_mutation(),
+    forge_kernel._reject_work_dependency_cycle(),
+    forge_kernel._validate_defect_rca_codes()
+FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON
+    forge_kernel.work_items,
+    forge_kernel.transition_block_decisions,
+    forge_kernel.defect_rcas,
+    forge_kernel.requirement_contracts,
+    forge_kernel.comprehension_manifests
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy;
+GRANT SELECT, INSERT, UPDATE, DELETE ON forge_kernel.work_dependencies
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy;
+GRANT SELECT, INSERT ON forge_kernel.stage_facts
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy;
+GRANT SELECT ON forge_kernel.defect_taxonomy
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy, forge_event_relay;
+GRANT SELECT ON
+    forge_kernel.work_items,
+    forge_kernel.stage_facts,
+    forge_kernel.transition_block_decisions,
+    forge_kernel.work_dependencies,
+    forge_kernel.defect_rcas,
+    forge_kernel.requirement_contracts,
+    forge_kernel.comprehension_manifests,
+    forge_kernel.work_dependency_satisfaction_v,
+    forge_kernel.dora_metrics_v,
+    forge_kernel.toc_wip_aging_v,
+    forge_kernel.toc_authorization_gate_dwell_v,
+    forge_kernel.toc_authorization_gate_summary_v,
+    forge_kernel.defect_escape_distribution_v
+    TO forge_agent, forge_coding_worker, forge_coding_reconciler, forge_pg_proxy, forge_event_relay;
+\endif
 -- M55 cutover: the proxy is the only writer. Re-running this file
 -- after cutover must not leave the direct writes above (or the
 -- muse_events mutating EXECUTE from grant-external-agent.sql) in
