@@ -14,6 +14,8 @@
 mod codec;
 mod consumer;
 mod memory;
+mod rca;
+pub use rca::{DefectCode, DefectRca, DefectStage, QaRepairIntake, QA_REPAIR_REQUIRED_FACTS};
 
 pub use codec::{
     build_defect_notification, decode_request, encode_response, failed, DefectNotification,

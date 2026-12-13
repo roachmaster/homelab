@@ -376,3 +376,194 @@ fn defect_dlq_claim_lease_expiry_and_settle_against_real_0087_ledger() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn qa_defect_rca_round_trips_and_requeues_the_repair() {
+    use forge_core::io_client::IoClient;
+    use forge_postgres::PgWorkQueueStore;
+    use forge_work::branch_guardian::dlq::{DefectCode, DefectRca, DefectStage, QaRepairIntake};
+    use forge_work::kernel::VisibilityBoundary;
+    use forge_work::work_queue::{
+        AdvanceStageInput, RecordStageFactInput, StageFact, WorkItemKind, WorkQueueError,
+        WorkQueueRequest, WorkQueueResponse, WorkState,
+    };
+    use serde_json::json;
+
+    if !pg16_available() {
+        return;
+    }
+    let cluster = DisposablePostgresCluster::start().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let config = PgConfig {
+        host: cluster.root.display().to_string(),
+        user: "forge_coding_worker".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let queue = PgWorkQueueStore::new(config.clone(), VisibilityBoundary::Internal);
+    let store = PgDefectDlqStore::new(config);
+    let source_item = Uuid::new_v4();
+    let decision_id = Uuid::new_v4();
+    let candidate_tree = "a".repeat(40);
+    rt.block_on(async {
+        let client = cluster.connect("forge_coding_worker").await.unwrap();
+        client
+            .batch_execute(
+                "SELECT set_config('forge.kernel_owner', 'mission-control', false),
+                    set_config('forge.kernel_boundary', 'internal', false)",
+            )
+            .await
+            .unwrap();
+        client
+            .execute(
+                "INSERT INTO forge_kernel.work_items
+                (work_item_id, owner_id, project_alias, title, work_state, candidate_tree_sha)
+             VALUES ($1, 'mission-control', 'homelab', 'Original change', 'stage4_qa', $2)",
+                &[&source_item, &candidate_tree],
+            )
+            .await
+            .unwrap();
+        client
+            .execute(
+                "INSERT INTO forge_kernel.transition_block_decisions (
+                decision_id, owner_id, project_alias, work_item_id, transition,
+                from_state, to_state, block_kind, rule_id, policy_version, evidence_ref, resolution
+             ) VALUES (
+                $1, 'mission-control', 'homelab', $2, 'stage4_qa->done',
+                'stage4_qa', 'done', 'stage_failure', 'LIVE_QA', 'sdlc-v1', 'qa-run-1',
+                'Pass live QA for the corrected release'
+             )",
+                &[&decision_id, &source_item],
+            )
+            .await
+            .unwrap();
+    });
+    let rca = DefectRca {
+        rca_id: Uuid::new_v4(),
+        defect_id: None,
+        work_item_id: Some(source_item),
+        transition_block_decision_id: Some(decision_id),
+        project_alias: "homelab".into(),
+        candidate_tree_sha: Some(candidate_tree),
+        what_failed: "Event relay booted the previous version".into(),
+        introduced_in: "release orchestrator restart".into(),
+        discovery_source: "stage4_ui_qa".into(),
+        caught_at_stage: DefectStage::Qa,
+        expected_catch_stage: DefectStage::Feature,
+        defect_codes: vec![DefectCode::Imp03, DefectCode::Tst04],
+        escape_root_cause: "The restart test never checked the symlink at boot".into(),
+        stage_ratchet_test: "rollback_then_redrive_reasserts_latest_before_restart".into(),
+        evidence_artifact_sha256: None,
+        created_by: "forge_coding_worker".into(),
+    };
+    let mut intake = QaRepairIntake {
+        rca: rca.clone(),
+        title: "Repair event relay restart".into(),
+        base_rank: 10,
+        required_capability: "work.code".into(),
+        touched_files: vec!["src/orchestrator.rs".into()],
+        now_unix_ms: 1_796_950_000_000,
+    };
+
+    intake.rca.candidate_tree_sha = Some("d".repeat(40));
+    assert!(matches!(
+        store.enqueue_qa_repair(&intake),
+        Err(DlqError::Invalid(_))
+    ));
+    assert_eq!(store.get_defect_rca(rca.rca_id).unwrap(), None);
+    intake.rca = rca.clone();
+    let enqueued = store.enqueue_qa_repair(&intake).unwrap();
+    assert_eq!(store.get_defect_rca(rca.rca_id).unwrap(), Some(rca.clone()));
+    assert_eq!(enqueued.item.work_state, WorkState::Queued);
+    assert_eq!(enqueued.item.work_kind, WorkItemKind::Defect);
+    assert_eq!(enqueued.item.parent_work_item_id, Some(source_item));
+    assert_eq!(enqueued.item.candidate_tree_sha, None);
+    assert_eq!(enqueued.item.metadata["rca_id"], json!(rca.rca_id));
+    assert_eq!(
+        enqueued.item.metadata["transition_block_decision_id"],
+        json!(decision_id)
+    );
+    assert_eq!(
+        enqueued.item.metadata["required_stage_facts"],
+        json!(["merged", "main_embedded_passed", "rc_passed"])
+    );
+    let replay = store.enqueue_qa_repair(&intake).unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.item, enqueued.item);
+
+    // Start at the point where the worker submits the repair candidate.
+    rt.block_on(async {
+        let client = cluster.connect("forge_coding_worker").await.unwrap();
+        client
+            .batch_execute(
+                "SELECT set_config('forge.kernel_owner', 'mission-control', false),
+                    set_config('forge.kernel_boundary', 'internal', false)",
+            )
+            .await
+            .unwrap();
+        let error = client.execute(
+            "UPDATE forge_kernel.defect_rcas SET defect_codes = ARRAY['GOV-04'] WHERE rca_id = $1",
+            &[&rca.rca_id],
+        ).await.unwrap_err();
+        assert_eq!(
+            error.code(),
+            Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION)
+        );
+        client.execute(
+            "UPDATE forge_kernel.work_items SET work_state = 'in_progress' WHERE work_item_id = $1",
+            &[&enqueued.item.work_item_id],
+        ).await.unwrap();
+    });
+    let mut advance = AdvanceStageInput {
+        work_item_id: enqueued.item.work_item_id,
+        expected_version: enqueued.item.version,
+        target_state: WorkState::Stage1Verify,
+        candidate_tree_sha: Some("b".repeat(40)),
+        candidate_commit_oid: Some("c".repeat(40)),
+        now_unix_ms: intake.now_unix_ms,
+    };
+    let WorkQueueResponse::Advanced(mut item) = queue
+        .execute(WorkQueueRequest::AdvanceStage(advance.clone()))
+        .unwrap()
+    else {
+        panic!("repair did not enter Stage 1");
+    };
+    for (target_state, required_fact) in [
+        (WorkState::Stage2Main, StageFact::Merged),
+        (WorkState::Stage3Rc, StageFact::MainEmbeddedPassed),
+        (WorkState::Stage4Qa, StageFact::RcPassed),
+    ] {
+        advance.expected_version = item.version;
+        advance.target_state = target_state;
+        assert!(matches!(
+            queue.execute(WorkQueueRequest::AdvanceStage(advance.clone())),
+            Err(WorkQueueError::MissingStageFact { missing_fact, .. }) if missing_fact == required_fact
+        ));
+        queue
+            .execute(WorkQueueRequest::RecordStageFact(RecordStageFactInput {
+                project_alias: item.project_alias.clone(),
+                visibility_boundary: item.visibility_boundary,
+                candidate_tree_sha: item.candidate_tree_sha.clone().unwrap(),
+                candidate_commit_oid: item.candidate_commit_oid.clone(),
+                work_item_id: Some(item.work_item_id),
+                stage_fact: required_fact,
+                actor_id: "forge_coding_worker".into(),
+                evidence_ref: format!("repair/{}", required_fact.as_str()),
+                artifact_sha256: None,
+                correlation_id: None,
+                metadata: json!({}),
+                now_unix_ms: intake.now_unix_ms,
+            }))
+            .unwrap();
+        let WorkQueueResponse::Advanced(advanced) = queue
+            .execute(WorkQueueRequest::AdvanceStage(advance.clone()))
+            .unwrap()
+        else {
+            panic!("repair did not advance to {target_state:?}");
+        };
+        item = advanced;
+    }
+    assert_eq!(item.work_state, WorkState::Stage4Qa);
+}
