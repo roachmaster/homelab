@@ -1,115 +1,129 @@
-## Agent branch ownership — user instruction, 2026-11-27
+# Forge engineering instructions
 
-All Homelab agents must develop, edit, commit and push only on their assigned
-persistent feature branch:
+The active user request defines scope. Follow applicable parent and nested
+instructions. Source architecture belongs in [the Rust workspace index](src/rust/README.md)
+and its ten workspace guides; do not duplicate package inventories here.
+Read [Forge Way](.agents/skills/forge-way/SKILL.md) before Forge engineering work.
 
-| Agent | Assigned branch |
-|---|---|
-| Codex — primary orchestrator, including its delegated helpers | `feature/codex` |
-| Gemini / Antigravity | `feature/agy` |
-| Dot — separate ChatGPT agent | `feature/dot` |
-| Grok | `feature/grok` |
-| Muse | `feature/muse` |
+## 1. Ownership and authority
 
-Configured aliases inherit their assigned agent branch. Use your provisioned build
-cache outside source and preserve other agents’ caches. Native workers rely on
-the publisher for commits and pushes. Preserve legacy machinery-owned ref bindings.
+| Agent | Persistent branch |
+| --- | --- |
+| Codex (primary orchestrator and delegated helpers) | feature/codex |
+| Gemini / Antigravity | feature/agy |
+| Dot | feature/dot |
+| Grok | feature/grok |
+| Muse | feature/muse |
 
-Before editing, run `git status --short --branch` and `git branch --show-current`,
-then verify the current branch matches your identity above. Inspecting another
-branch is read-only. If you are on `main`, a detached HEAD, a historical task
-branch or another agent's branch, preserve the existing checkout and use an
-isolated worktree for your assigned branch before making changes. Do not switch
-or reset a checkout containing someone else's work.
+Configured aliases inherit their assigned branch. An unassigned agent must
+obtain an assignment before editing or publishing; a delegated helper uses
+its orchestrator's assignment. Native workers rely on the publisher for
+commits and pushes. Preserve machinery-owned refs and receipt-bound identities.
 
-Fetch current refs and rebase onto current `origin/main` before each authorized
-push, then rerun required tests. Push incrementally after green tests. Keep your work and checkpoints on that feature branch; push
-explicitly to its matching `origin/feature/<agent>` destination. Do not create a
-replacement task branch, push to another agent's branch, force-push, delete or
-rename agent branches without a new explicit user instruction.
+Before editing, verify git status --short --branch and git branch --show-current.
+Preserve unrelated changes, use isolated worktrees, and keep one writer per
+worktree. Other branches are read-only. Fetch current refs and rebase onto
+origin/main before authorized publication; resolve conflicts on the owning
+branch, then rerun required checks. Push explicitly to the assigned branch
+after green checks. No replacement task branches, force pushes, branch
+deletion/rename or direct main pushes without new explicit user instruction.
+Main integration uses reviewed, CI-verified merge. If a receipt-bound job
+names a different branch, stop before editing/publishing and report to Codex;
+preserve the frozen worktree and receipts.
 
-Codex remains the orchestrator and follows the same feature-branch rule. Main
-integration uses the reviewed, CI-verified merge workflow; agents must not bypass
-it with direct pushes to `main`. Earlier one-off main-push instructions do not
-provide a standing exception to this newer branch policy.
+## 2. Required SDLC gates
 
-Delegated implementation belongs to the orchestrating agent's assigned branch.
-Keep one writer per worktree and serialize branch publication. Read-only analysis
-may inspect preserved snapshots; do not commit development on detached snapshots.
-If a receipt-bound automated job is pinned to a different branch (including the
-older `forge/agent/*` defaults), stop before editing or publishing and report the
-mismatch to Codex. Preserve its frozen identities, receipts and worktree rather
-than rewriting them to make the branch look compliant.
+Use the relevant skills in .agents/skills; they own detailed procedures.
 
-Read the short `AGENT_WORK.md` at task start. Consult the checkpoint archive only
-for a specific incident. For connected agents, hand off the task UUID, the next action or blocker, and a
-one-line outcome. Use MCP `get_task` for the brief. Request `section: assignment`
-or `section: metadata` when needed. Query specific event or build fields on demand.
-Sandboxed workers use their admitted local artifacts. Keep logs and receipts out
-of routine messages.
+| Stage | Required work and exit evidence |
+| --- | --- |
+| Requirements | Identify actor, capability, preconditions, inputs, outputs, invariants, limits, failure/recovery behavior and observable acceptance criteria. Trace existing requirements and source; record gaps and ambiguities instead of inventing behavior. |
+| Design | Identify owning workspace, typed ports, state transitions, authority, data ownership and failure continuations. Review dependency direction and affected consumers. Use [Wire Forge Providers](.agents/skills/wire-forge-providers/SKILL.md) and [Design Package Boundaries](.agents/skills/design-package-boundaries/SKILL.md). |
+| Implementation | Work in bounded slices. Preserve approved contracts; implement the real capability and explicit adapters. Review actual diff and all affected call sites. |
+| Verification | Unit tests for pure logic; component tests for registration, factory and port behavior; in-memory end-to-end sagas for ordered transitions; real integration checks for external adapters. Use [Write Forge BDD Tests](.agents/skills/write-forge-bdd-tests/SKILL.md) and [Improve Forge Coverage](.agents/skills/improve-forge-coverage/SKILL.md). |
+| Delivery | Run applicable required gates on exact candidate; inspect evidence and remote revision. Use [Verification Before Completion](.agents/skills/verification-before-completion/SKILL.md). Merge, release and deployment are separate authorized actions. |
 
-# Forge plug-and-play
+Do not silently weaken acceptance criteria, bypass gates, fabricate receipts
+or substitute a test double for real integration evidence. A defect must be
+traced to its originating stage: missing/ambiguous requirement, incorrect
+interpretation, design gap, implementation defect, inadequate test or
+delivery/configuration failure. Record evidence and uncertainty; correct
+the owning artifact and add a meaningful regression within authorized scope.
+Use [Diagnosing Bugs](.agents/skills/diagnosing-bugs/SKILL.md) and
+[Replicate Incidents as Sagas](.agents/skills/replicate-incidents-as-sagas/SKILL.md)
+where applicable. Do not rewrite an approved requirement to excuse a defect.
 
-Target K3s for every new Homelab microservice. Declare the service in the
-Forge runtime Helm chart, select it with `FORGE_ROLE`, and pin its reviewed
-release binary. Each role must declare its storage and bound application logs.
+## 3. Forge invariants
 
-Start with [Wire Forge Providers](.agents/skills/wire-forge-providers/SKILL.md)
-before designing, implementing, or reviewing a Forge capability, module,
-service, adapter, worker, or runtime dependency. Use specialist skills from
-that entry point when the task calls for them.
+- Keep forge-core std-only and transport-neutral. Consumer-owned typed
+  requests, responses, errors and ports; no generic JSON escape hatch in core.
+- Express context before effects: validate config, stage effect-free
+  registrars, freeze, create selected instances, inject ready ports or
+  scoped providers. No global service lookup. Pure values/reducers and
+  contract-only crates need no empty registrar.
+- Tasks own computation and orchestration; IoClient adapters execute prepared
+  requests. Preserve admission before effects, owner/target/session/revision/
+  correlation identity, bounds, cancellation, cleanup and durable fences.
+- Use deterministic repository tools for pins, conflicts, merges and gates;
+  agents judge evidence rather than improvise around controls.
+- Target K3s for new microservices: runtime Helm chart, FORGE_ROLE, reviewed
+  pinned binary, declared storage and bounded logs. No deployment authority
+  follows from source changes.
+- UI changes use typed Rust/YAML declarations, not hand-edited generated
+  assets or raw application markup/scripts/styles. Read
+  [Design Modern UI](.agents/skills/design-modern-ui/SKILL.md),
+  [Design Forge UI](.agents/skills/design-forge-ui/SKILL.md) and
+  [Test Forge UI](.agents/skills/test-forge-ui/SKILL.md).
+  Active Portal navigation is Agents, Workbench, Home and Design. Chat is
+  inactive and Mail was replaced by Agents; preserve history and inert
+  legacy drafts/identities/hints. Legacy Chat links resolve to Agents
+  without Chat I/O. Restore either only on explicit request.
 
-Use [Improve Forge Coverage](.agents/skills/improve-forge-coverage/SKILL.md)
-for coverage audits and test batches. Map uncovered AST spans to production
-behavior and reuse typed doubles at the I/O boundary.
+## 4. Build and evidence
 
-In the normal application path, bootstrap selects the implementation and
-scope through typed configuration. Stage effect-free registrars, validate and
-freeze the startup registry, create the selected instances, and inject ready
-ports. Inject a scoped provider where the consumer needs runtime acquisition.
-Keep dependency selection at the composition root and keep pure logic and
-contract types independent of provisioning.
+Use the root Makefile and [peer workspace index](src/rust/README.md).
+There is no root Cargo workspace at src/rust. Select the owning manifest
+or Make SET/PACKAGE; inspect actual feature and gate requirements.
+Use the provisioned task-specific build cache outside source; on Mission
+Control use /mnt/data/homelab-build. Preserve other agents' caches.
+Check the installed toolchain. Use disposable socket-only PostgreSQL for
+runner SQL tests, never production setup. Run focused checks and required
+full gates; UI acceptance includes actual WASM and browser checks where
+applicable. Do not hard-code historical test counts or toolchain versions.
 
-Before changing a page, layout, or frontend component, use
-[Design Modern UI](.agents/skills/design-modern-ui/SKILL.md) to define its
-visual hierarchy and interaction states. Follow
-[Design Forge UI](.agents/skills/design-forge-ui/SKILL.md) for typed Rust/YAML
-authoring and [Test Forge UI](.agents/skills/test-forge-ui/SKILL.md) to verify
-the rendered result.
+Report exact revision, commands, results, failures, skips and unrun checks.
+Reuse evidence only for verified identical artifacts. Documentation-only
+changes need link/configuration/discovery and scope checks, not invented
+runtime passes. Source support, tested behavior, protected receipts and
+live deployment are distinct evidence.
 
-## Shared agent workflow
+## 5. Coordination and safety
 
-Use [AGENT_WORK.md](AGENT_WORK.md) as the active task, ownership and handoff record.
-Antigravity is the preferred implementation worker while its included quota is
-available; the coordinating agent assigns bounded work, reviews the actual diff,
-and verifies delivery. Codex or another authorized agent can take over from the
-same record. Use one writer per worktree; parallel writers need separate worktrees.
-Delegate when it reduces total work, and handle small fixes or blockers directly
-when that is more efficient. Ensure a new worktree has the current task record
-and instructions; uncommitted setup files are not inherited by `git worktree`.
+Read the active portion of [AGENT_WORK.md](AGENT_WORK.md) at task start;
+consult [history](AGENT_WORK_HISTORY.md) and incident records only as needed.
+Do not treat historical checkpoints as current truth. For connected agents,
+use MCP get_task for the brief, assignment/metadata sections on demand;
+handoff task UUID, next action/blocker and concise outcome. Sandboxed
+workers use admitted artifacts. Keep logs/receipts out of routine messages.
 
-Checkpoint after coherent changes and before expensive checks so a hard quota
-stop does not lose the next action. Record tests and source identity; reuse green
-evidence only after confirming identical artifacts. Keep required quality gates.
-Capture reusable verified corrections in the relevant skill, contract or test.
-Before reporting that all agent work is published, inspect the accepted task
-workspaces and relevant feature branches as well as the main checkout. Review
-and integrate their changes, then verify remote reachability. Preserve
-receipt-bound task workspaces by importing their snapshot into a separate
-worktree.
+Antigravity is the preferred implementation worker while included quota is
+available; Codex coordinates, reviews actual diffs and verifies delivery.
+Delegate bounded work when useful. Checkpoint before expensive checks and
+after coherent changes. On genuine quota stop, preserve stopped-source
+evidence and hand off; only explicitly configured AGY backup models may
+be selected by the coordinator after reconciliation. No paid fallback,
+account polling or retry loops. Frozen workflow authority remains intact.
+Before claiming all work published, inspect accepted task workspaces and
+relevant branches; preserve receipt-bound snapshots in separate worktrees.
 
-The record coordinates existing authorization; it does not grant new publication,
-deployment or paid-credit authority. Explicit configured AGY backup models may be selected by the coordinator after
-a genuine published quota stop and stopped-source reconciliation. Original
-workflow authority stays frozen; no paid-credit fallback or account polling is
-authorized.
+Keep credentials, OAuth files, keys, private messages, model weights,
+production databases and unrelated/retired repositories out of context
+packets and reports. Preserve SSH and Cloudflare access. Use verified
+mount/SSH instructions for authorized GPU work. Do not install container
+runtimes as setup. Use current official documentation or Context7 for
+external APIs; never send private source or credentials to documentation
+services. Record unavailable tools rather than inventing APIs.
 
-
-## Current portal views
-
-The active portal navigation is Agents, Workbench, Home and Design. Chat is
-temporarily inactive and Mail was replaced by Agents. Preserve their PostgreSQL
-history and inert legacy local drafts, identities and pending-run hints. Legacy
-Chat entry links resolve to Agents without Chat I/O. Reintroduce either UI only
-when explicitly requested. Current UI
-changes belong in typed Rust/YAML declarations and verified generated assets.
+Task records and agent configuration do not grant new publication,
+deployment or paid-credit authority. Capture reusable verified lessons in
+the owning skill, contract or regression test.
