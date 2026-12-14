@@ -3,6 +3,16 @@ role: portal
 release:
   sourceRef: refs/heads/main
   owned: true
+ownedRelease:
+  stager:
+    enabled: true
+    image: localhost/forge-base:latest
+    binarySubPath: latest/bin/forge-service-stager
+    sourceMode: local-pvc
+    natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
+    dispatchOrigin: http://192.168.4.162:18083
+    dispatchSecret: forge-service-stager-dispatch
+    natsSecret: forge-jetstream-release-portal
 portal:
   bridgeImage: docker.io/library/haproxy:3.2-alpine
   configPath: /etc/homelab-forge/web/automatic-63dcb2b3-bd03-4539-a132-ab3b859e1bd8.json

@@ -3,6 +3,16 @@ role: source-agent
 release:
   sourceRef: refs/heads/main
   owned: true
+ownedRelease:
+  stager:
+    enabled: true
+    image: localhost/forge-base:latest
+    binarySubPath: latest/bin/forge-service-stager
+    sourceMode: local-pvc
+    natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
+    dispatchOrigin: http://192.168.4.162:18083
+    dispatchSecret: forge-service-stager-dispatch
+    natsSecret: forge-jetstream-release-source-agent
 endpoint:
   configPath: /etc/homelab-forge/agent/server-20261121T160817Z-f26ce02-main.json
   bridgeImage: docker.io/library/haproxy:3.2-alpine
