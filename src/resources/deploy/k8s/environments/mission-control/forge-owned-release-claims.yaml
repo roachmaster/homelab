@@ -1,6 +1,6 @@
 # Mission Control overlay declaring per-service forge-<role>-owned PVCs for all
-# eight consuming services (including github-observer) plus the read-only
-# database PV projection and ValidatingAdmissionPolicy for forge-pg-proxy.
+# nine consuming services (including github-observer and github-ingress) plus the
+# read-only database PV projection and ValidatingAdmissionPolicy for forge-pg-proxy.
 image: localhost/forge-base:latest
 role: owned-release-claims
 ownedRelease:

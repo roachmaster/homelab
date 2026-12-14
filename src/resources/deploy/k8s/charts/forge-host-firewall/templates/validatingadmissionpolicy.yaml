@@ -17,8 +17,8 @@ spec:
   matchConditions:
     - name: host-firewall-workload
       expression: >-
-        (request.kind.kind == 'Pod' && has(object.metadata.labels) && object.metadata.labels['forge.thedevex.com/maintenance-role'] == 'host-firewall') ||
-        (request.kind.kind == 'Deployment' && has(object.spec.template.metadata.labels) && object.spec.template.metadata.labels['forge.thedevex.com/maintenance-role'] == 'host-firewall')
+        (request.kind.kind == 'Pod' && has(object.metadata.labels) && 'forge.thedevex.com/maintenance-role' in object.metadata.labels && object.metadata.labels['forge.thedevex.com/maintenance-role'] == 'host-firewall') ||
+        (request.kind.kind == 'Deployment' && has(object.spec.template.metadata.labels) && 'forge.thedevex.com/maintenance-role' in object.spec.template.metadata.labels && object.spec.template.metadata.labels['forge.thedevex.com/maintenance-role'] == 'host-firewall')
   variables:
     - name: podSpec
       expression: "request.kind.kind == 'Pod' ? object.spec : object.spec.template.spec"

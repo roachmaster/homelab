@@ -87,6 +87,11 @@ ownedRelease:
       deployment: forge-github-observer
       mountsWeb: false
       globalBinariesClaim: forge-release-binaries
+    github-ingress:
+      namespace: cicd
+      deployment: forge-github-ingress
+      mountsWeb: false
+      globalBinariesClaim: forge-release-binaries
   databaseProjection:
     enabled: false
     pvName: forge-database-global-release-ro

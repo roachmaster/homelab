@@ -26,7 +26,14 @@
 {{- $port := 8792 -}}
 {{- $token := dict "hostPath" (dict "path" "/etc/homelab-forge/ci-service/token" "type" "File") -}}
 {{- $tokenPath := "/etc/homelab-forge/ci-service/token" -}}
+{{- $verifierDb := .Values.verifierDb | default dict -}}
+{{- if or (hasKey $verifierDb "password") (hasKey $verifierDb "pgpass") -}}
+{{- fail "verifierDb must reference a Kubernetes Secret name, never inline credential values" -}}
+{{- end -}}
 {{- if $production -}}
+{{- if or (ne (default "" $verifierDb.socketPath) "/run/postgresql") (ne (default "" $verifierDb.database) "forge_agent") (ne (default "" $verifierDb.user) "forge_ci_verifier") (not (regexMatch "^[a-z0-9][a-z0-9-]*$" (default "" $verifierDb.credentialsSecret))) (ne (default "" $verifierDb.credentialsMountPath) "/run/forge-ci-verifier-db") -}}
+{{- fail "production native CI requires valid verifierDb socket, database, user, credentialsSecret, and credentialsMountPath" -}}
+{{- end -}}
 {{- if or (ne $native.spool_root "/mnt/data/forge-homelab/external-delivery/submissions") (ne $native.work_root "/mnt/data/forge-homelab/ci-work") (ne $native.results_root "/var/lib/forge-provisioning/delivery-ci-results") -}}
 {{- fail "production native CI must retain the configured spool, work and receipt stores" -}}
 {{- end -}}
@@ -89,7 +96,7 @@ data:
     lrocha:x:1000:
   sudoers: |
     Defaults:jenkins !pam_acct_mgmt, !pam_session, !pam_setcred
-    Defaults!/usr/local/libexec/forge-native-ci-check env_keep += "BUILD_NUMBER JOB_NAME"
+    Defaults!/usr/local/libexec/forge-native-ci-check env_keep += "BUILD_NUMBER JOB_NAME FORGE_VERIFIER_PGHOST FORGE_VERIFIER_PGDATABASE FORGE_VERIFIER_PGUSER FORGE_VERIFIER_PGPASSFILE FORGE_VERIFIER_DB_PASSWORD_FILE"
     jenkins ALL=(root) NOPASSWD: /usr/local/libexec/forge-native-ci-check *
   relay.cfg: |
     global
@@ -231,7 +238,19 @@ spec:
             - {name: registry-archive, mountPath: /source/registry.tar, readOnly: true}
             - {name: cargo-registry, mountPath: /registry}
         {{- end }}
-        {{- if not $production }}
+        {{- if $production }}
+        - name: stage-verifier-db-credential
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: Never
+          command: ["/usr/bin/install", "-m", "0600", "-o", "987", "-g", "981", "-t", "/credentials", "/input/pgpass", "/input/password"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL], add: [CHOWN, FOWNER]}
+          volumeMounts:
+            - {name: verifier-db-secret, mountPath: /input, readOnly: true}
+            - {name: verifier-db-credentials, mountPath: /credentials}
+        {{- else }}
         - name: prepare-state
           image: {{ .Values.image | quote }}
           imagePullPolicy: Never
@@ -281,6 +300,13 @@ spec:
             - /etc/homelab-forge/ci-service/config.json
           env:
             - {name: FORGE_ROLE, value: ci}
+            {{- if $production }}
+            - {name: FORGE_VERIFIER_PGHOST, value: {{ $verifierDb.socketPath | quote }}}
+            - {name: FORGE_VERIFIER_PGDATABASE, value: {{ $verifierDb.database | quote }}}
+            - {name: FORGE_VERIFIER_PGUSER, value: {{ $verifierDb.user | quote }}}
+            - {name: FORGE_VERIFIER_PGPASSFILE, value: {{ printf "%s/pgpass" $verifierDb.credentialsMountPath | quote }}}
+            - {name: FORGE_VERIFIER_DB_PASSWORD_FILE, value: {{ printf "%s/password" $verifierDb.credentialsMountPath | quote }}}
+            {{- end }}
           securityContext:
             runAsUser: 0
             allowPrivilegeEscalation: true
@@ -316,6 +342,8 @@ spec:
             - {name: run, mountPath: /run}
             {{- if $production }}
             - {name: token, mountPath: {{ $tokenPath | quote }}, readOnly: true}
+            - {name: database-socket, mountPath: {{ $verifierDb.socketPath | quote }}, readOnly: true}
+            - {name: verifier-db-credentials, mountPath: {{ $verifierDb.credentialsMountPath | quote }}, readOnly: true}
             {{- else }}
             - {name: credentials, mountPath: /run/forge-ci-credentials, readOnly: true}
             {{- end }}
@@ -359,7 +387,17 @@ spec:
         - {name: cargo-registry, emptyDir: {sizeLimit: 2Gi}}
         - {name: registry-archive, hostPath: {path: {{ $registry.path | quote }}, type: File}}
         {{- end }}
-        {{- if not $production }}
+        {{- if $production }}
+        - {name: database-socket, hostPath: {path: {{ $verifierDb.socketPath | quote }}, type: Directory}}
+        - {name: verifier-db-credentials, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        - name: verifier-db-secret
+          secret:
+            secretName: {{ $verifierDb.credentialsSecret | quote }}
+            defaultMode: 256
+            items:
+              - {key: pgpass, path: pgpass}
+              - {key: password, path: password}
+        {{- else }}
         - {name: credentials, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
         {{- end }}
         - {name: declaration, configMap: {name: {{ .Release.Name | quote }}}}

@@ -163,6 +163,50 @@ EOF
     } 2>/dev/null; then
         die 'Could not provision the guardian Order-2 dispatch Secret in namespace cicd.'
     fi
+
+    # Project the Stage-1 verifier PostgreSQL credential at Order-2 cutover (fail closed).
+    # Credential values never enter git; operator provisions the host password file
+    # matching the live forge_ci_verifier DB login role before running cutover.
+    local verifier_db_file="${FORGE_CI_VERIFIER_DB_PASSWORD_FILE:-$secrets/ci-verifier-db.password}"
+    [[ ! -L "$verifier_db_file" && -f "$verifier_db_file" && -s "$verifier_db_file" && $(stat -c %u "$verifier_db_file") == 0 ]] ||
+        die "Missing or invalid Stage-1 verifier DB credential file: $verifier_db_file"
+    (( (8#$(stat -c %a "$verifier_db_file") & 077) == 0 )) ||
+        die "Unsafe permissions on Stage-1 verifier DB credential file: $verifier_db_file"
+    local verifier_db_pass peer
+    verifier_db_pass=$(<"$verifier_db_file")
+    [[ -n "$verifier_db_pass" && "$verifier_db_pass" != *[[:space:]:\\]* ]] ||
+        die 'Invalid Stage-1 verifier DB password (must be non-empty without whitespace, colons, or backslashes).'
+    for peer in "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" \
+        "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" \
+        "$secrets/github-webhook.hmac" "$secrets/jetstream-release-github-ingress.password" \
+        "$secrets/release-publish.token" "$secrets/service-stager.token" \
+        "$secrets/branch-guardian.token" "$secrets/coding-worker.token" "$token"; do
+        if [[ -n "$peer" && -s "$peer" ]] && cmp -s -- "$verifier_db_file" "$peer"; then
+            die "Stage-1 verifier DB password must be disjoint from $peer."
+        fi
+    done
+    local verifier_db_dir
+    verifier_db_dir=$(mktemp -d "$secrets/.verifier-db.XXXXXXXX")
+    trap 'rm -rf -- "$verifier_db_dir"' EXIT RETURN
+    printf '%s' "$verifier_db_pass" > "$verifier_db_dir/password"
+    printf '/run/postgresql:5432:forge_agent:forge_ci_verifier:%s\nlocalhost:5432:forge_agent:forge_ci_verifier:%s\n' \
+        "$verifier_db_pass" "$verifier_db_pass" > "$verifier_db_dir/pgpass"
+    chmod 0600 "$verifier_db_dir/password" "$verifier_db_dir/pgpass"
+    if ! {
+        k3s kubectl create secret generic forge-ci-verifier-db-credentials \
+            --namespace cicd \
+            --from-file="password=$verifier_db_dir/password" \
+            --from-file="pgpass=$verifier_db_dir/pgpass" \
+            --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+    } 2>/dev/null; then
+        rm -rf -- "$verifier_db_dir"
+        trap - EXIT RETURN
+        unset verifier_db_pass
+        die 'Could not provision the Stage-1 verifier DB credentials Secret in namespace cicd.'
+    fi
+    rm -rf -- "$verifier_db_dir"
+    trap - EXIT RETURN
+    unset verifier_db_pass
 }
 
 ensure_disjoint_token "$secrets/token"
@@ -175,19 +219,77 @@ ensure_disjoint_token "$secrets/release-publish.token" "$secrets/token" "$secret
 ensure_disjoint_token "$secrets/service-stager.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/release-publish.token"
 ensure_disjoint_token "$secrets/branch-guardian.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-ingress.token" "$secrets/release-publish.token" "$secrets/service-stager.token"
 ensure_disjoint_token "$secrets/coding-worker.token" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-ingress.token" "$secrets/release-publish.token" "$secrets/service-stager.token" "$secrets/branch-guardian.token"
+ensure_disjoint_token "$secrets/github-webhook.hmac" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/release-publish.token" "$secrets/service-stager.token" "$secrets/branch-guardian.token" "$secrets/coding-worker.token"
+# JetStream passwords are interpolated unquoted in nats-server.conf ($FORGE_JS_*_PASSWORD),
+# so mint with a leading letter (matching forge-jetstream/templates/credentials.yaml).
+if [[ ! -e "$secrets/jetstream-release-github-ingress.password" ]]; then
+    js_pw_tmp=$(mktemp "$secrets/.token.XXXXXXXX")
+    trap 'rm -f -- "$js_pw_tmp"' EXIT
+    printf 'f%s\n' "$(openssl rand -hex 31)" > "$js_pw_tmp"
+    ln -- "$js_pw_tmp" "$secrets/jetstream-release-github-ingress.password" || [[ -s "$secrets/jetstream-release-github-ingress.password" ]]
+    rm -f -- "$js_pw_tmp"
+    trap - EXIT
+    unset js_pw_tmp
+fi
+ensure_disjoint_token "$secrets/jetstream-release-github-ingress.password" "$secrets/token" "$secrets/drive-packet.token" "$secrets/github-observer.token" "$secrets/github-observer.hmac" "$secrets/github-ingress.token" "$secrets/github-ingress.hmac" "$secrets/github-webhook.hmac" "$secrets/release-publish.token" "$secrets/service-stager.token" "$secrets/branch-guardian.token" "$secrets/coding-worker.token"
 
 # Provision Kubernetes Secrets from this sole host owner:
 # 1. Paired observer credentials (`Secret/forge-github-observer-credentials` in `cicd`)
 #    matching `/etc/homelab-forge/agent-runner/github-observer.{token,hmac}` loaded by forge-runner.
-# 2. Four distinct per-agent GitHub writer Secrets (`Secret/forge-<agent>-git-writer` in `cicd`)
+# 2. Edge ingress credentials (`Secret/forge-github-ingress-credentials` in `cicd`)
+#    matching `/etc/homelab-forge/agent-runner/{github-webhook.hmac,github-ingress.{token,hmac}}`,
+#    plus its JetStream release consumer credential (`Secret/forge-jetstream-release-github-ingress` in `cicd`).
+# 3. Four distinct per-agent GitHub writer Secrets (`Secret/forge-<agent>-git-writer` in `cicd`)
 #    from operator-supplied SSH ed25519 deploy keypairs (fails closed if any are missing or duplicated).
-# 3. Publisher dispatch credential (`Secret/forge-release-publish` in `cicd`).
+# 4. Publisher dispatch credential (`Secret/forge-release-publish` in `cicd`) and
+#    service-stager dispatch credential (`Secret/forge-service-stager-dispatch` in `cicd`, `mission-control`, `database`).
 if command -v k3s >/dev/null 2>&1; then
     k3s kubectl create secret generic forge-github-observer-credentials \
         --namespace cicd \
         --from-file="github-observer.token=$secrets/github-observer.token" \
         --from-file="github-observer.hmac=$secrets/github-observer.hmac" \
         --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+    if ! {
+        k3s kubectl create secret generic forge-github-ingress-credentials \
+            --namespace cicd \
+            --from-file="github-webhook.hmac=$secrets/github-webhook.hmac" \
+            --from-file="github-ingress.token=$secrets/github-ingress.token" \
+            --from-file="github-ingress.hmac=$secrets/github-ingress.hmac" \
+            --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+    } 2>/dev/null; then
+        die 'Could not provision the github-ingress credentials Secret in namespace cicd.'
+    fi
+    if k3s kubectl get secret forge-jetstream-release-github-ingress --namespace cicd >/dev/null 2>&1; then
+        existing_js_user=$(k3s kubectl get secret forge-jetstream-release-github-ingress \
+            --namespace cicd -o jsonpath='{.data.username}' 2>/dev/null || true)
+        existing_js_pass=$(k3s kubectl get secret forge-jetstream-release-github-ingress \
+            --namespace cicd -o jsonpath='{.data.password}' 2>/dev/null || true)
+        expected_js_user=$(printf '%s' 'release-github-ingress' | base64 | tr -d '\n')
+        [[ "$existing_js_user" == "$expected_js_user" && -n "$existing_js_pass" ]] ||
+            die 'Existing forge-jetstream-release-github-ingress Secret in namespace cicd has invalid credentials.'
+        unset existing_js_user existing_js_pass expected_js_user
+    else
+        js_ingress_pass=$(<"$secrets/jetstream-release-github-ingress.password")
+        [[ $js_ingress_pass =~ ^[A-Za-z][A-Za-z0-9]+$ ]] ||
+            die 'Invalid github-ingress JetStream release password.'
+        js_ingress_dir=$(mktemp -d "$secrets/.js-ingress.XXXXXXXX")
+        trap 'rm -rf -- "$js_ingress_dir"' EXIT
+        printf '%s' 'release-github-ingress' > "$js_ingress_dir/username"
+        printf '%s' "$js_ingress_pass" > "$js_ingress_dir/password"
+        if ! {
+            k3s kubectl create secret generic forge-jetstream-release-github-ingress \
+                --namespace cicd \
+                --from-file="username=$js_ingress_dir/username" \
+                --from-file="password=$js_ingress_dir/password" \
+                --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+        } 2>/dev/null; then
+            rm -rf -- "$js_ingress_dir"
+            die 'Could not provision the github-ingress JetStream release Secret in namespace cicd.'
+        fi
+        rm -rf -- "$js_ingress_dir"
+        trap - EXIT
+        unset js_ingress_pass js_ingress_dir
+    fi
     # Bash strips trailing newlines. Keep the token out of the command line.
     release_publish_token=$(<"$secrets/release-publish.token")
     [[ -n $release_publish_token && $release_publish_token != *[[:space:]]* ]] ||
@@ -202,6 +304,20 @@ if command -v k3s >/dev/null 2>&1; then
         die 'Could not provision the release publisher Secret in namespace cicd.'
     fi
     unset release_publish_token
+    service_stager_token=$(<"$secrets/service-stager.token")
+    [[ -n $service_stager_token && $service_stager_token != *[[:space:]]* ]] ||
+        die 'Invalid service stager credential.'
+    for stager_ns in cicd mission-control database; do
+        if ! {
+            printf '%s' "$service_stager_token" |
+                k3s kubectl create secret generic forge-service-stager-dispatch \
+                    --namespace "$stager_ns" --from-file=token=/dev/stdin \
+                    --dry-run=client -o yaml | k3s kubectl apply -f - >/dev/null
+        } 2>/dev/null; then
+            die "Could not provision the service-stager dispatch Secret in namespace $stager_ns."
+        fi
+    done
+    unset service_stager_token
     for proxy_agent in codex grok agy muse; do
         proxy_token_file="/etc/homelab-forge/agent-runner/github-tokens/$proxy_agent.token"
         if [[ ! -f "$proxy_token_file" ]]; then

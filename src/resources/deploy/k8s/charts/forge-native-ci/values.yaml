@@ -1,1 +1,9 @@
 workspaceLayout: peers
+# Stage-1 verifier PostgreSQL connection metadata (names/paths only; never credential values).
+# Secret values are projected at Order-2 cutover by setup-runner.sh.
+verifierDb:
+  socketPath: /run/postgresql
+  database: forge_agent
+  user: forge_ci_verifier
+  credentialsSecret: forge-ci-verifier-db-credentials
+  credentialsMountPath: /run/forge-ci-verifier-db
