@@ -5,13 +5,46 @@ use forge_core::io_client::IoClient;
 use forge_work::worker::workspace_sync::WorkspaceJobResult;
 use forge_work::worker::workspace_sync::{
     Assignment, JobError, JobOutcome, PublishGrant, PublishLease, PublishOrderObservation,
-    RepairLease, RepairObservation, RepairStop, SyncAttempt, WriterMessage,
+    RepairLease, RepairObservation, RepairStop, SyncAttempt, WriterIntent, WriterMessage,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
 const ADMIT: &str = "SELECT forge_agent.admit_workspace_job($1,$2,$3,$4,$5,$6,$7)";
+
+/// Retrieve an admitted order whose assignment still holds its writer lease.
+pub(super) fn active_claim_order(
+    tx: &mut crate::tx::Tx<'_, '_>,
+    owner: &str,
+    project: &str,
+) -> Result<Option<WriterIntent>, AdapterError> {
+    let rows = tx.query_rows(
+        "SELECT order_lease, intent FROM forge_kernel.active_workspace_claim_orders($1,$2)",
+        &[&owner, &project],
+    )?;
+    match rows.as_slice() {
+        [] => Ok(None),
+        [row] => {
+            let lease: Uuid = row.try_get("order_lease")?;
+            let raw: Value = row.try_get("intent")?;
+            let intent: WriterIntent = serde_json::from_value(raw)
+                .map_err(|err| AdapterError::Protocol(format!("invalid workspace order: {err}")))?;
+            if intent.lease != lease
+                || intent.assignment.scope.owner != owner
+                || intent.assignment.scope.project != project
+            {
+                return Err(AdapterError::Protocol(
+                    "workspace order identity mismatch".into(),
+                ));
+            }
+            Ok(Some(intent))
+        }
+        _ => Err(AdapterError::OutcomeConflict(format!(
+            "multiple active workspace orders for assignment {owner}/{project}"
+        ))),
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct WorkspaceOrders {

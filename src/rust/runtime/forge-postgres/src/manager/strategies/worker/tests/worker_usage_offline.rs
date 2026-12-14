@@ -129,6 +129,10 @@ fn worker_store_and_execution_context_ports_work_offline() {
         ScriptedReply::json_col(json!({"disposition": "acquired", "lease": claim_doc})),
     );
     sessions.on_sql(
+        "forge_kernel.active_workspace_claim_orders",
+        ScriptedReply::Rows(Vec::new()),
+    );
+    sessions.on_sql(
         "forge_coding_worker_api.renew(",
         ScriptedReply::Rows(vec![FixtureRow::new().bool("b", true)]),
     );

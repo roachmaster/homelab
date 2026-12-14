@@ -3,6 +3,30 @@
 BEGIN READ ONLY;
 SET LOCAL search_path = pg_catalog;
 
+DO $verify$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM forge_agent.schema_migrations
+         WHERE version = 98 AND name = 'atomic_workspace_claim'
+    ) THEN
+        RETURN;
+    END IF;
+    IF NOT EXISTS (
+        SELECT FROM pg_proc p
+         WHERE p.oid = to_regprocedure('forge_kernel.active_workspace_claim_orders(text,text)')
+           AND p.prosecdef AND p.proretset
+           AND NOT EXISTS (
+               SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'
+           )
+    ) OR NOT has_function_privilege(
+        'forge_coding_worker', 'forge_kernel.active_workspace_claim_orders(text,text)', 'EXECUTE'
+    ) THEN
+        RAISE EXCEPTION 'active workspace claim order lookup contract drift';
+    END IF;
+END;
+$verify$;
+
 \ir verify-hosted-cleanup-confirmed.sql
 \ir verify-native-ci-v4-script-tests.sql
 \ir verify-native-ci-v4.sql

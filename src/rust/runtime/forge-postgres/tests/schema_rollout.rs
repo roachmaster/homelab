@@ -128,16 +128,18 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=92 AND name='stage1_evidence_authority'), \
                     bool_or(version=94 AND name='claim_workspace_order_binding'), \
                     bool_or(version=96 AND name='stage_scoped_policy_binding'), \
-                    bool_or(version=97 AND name='workspace_claim_reservation') \
+                    bool_or(version=97 AND name='workspace_claim_reservation'), \
+                    bool_or(version=98 AND name='atomic_workspace_claim') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
             .await
             .unwrap();
         assert!(row.get::<_, bool>(16));
+        assert!(row.get::<_, bool>(17));
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert_eq!(row.get::<_, i32>(3), 97);
+        assert_eq!(row.get::<_, i32>(3), 98);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
