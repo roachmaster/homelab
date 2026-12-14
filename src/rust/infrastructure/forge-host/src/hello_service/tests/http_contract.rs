@@ -73,3 +73,66 @@ fn hello_healthz_and_readyz_contract() {
     server.shutdown();
     handle.join().unwrap();
 }
+
+#[test]
+fn hello_service_binary_applies_env_overlay_and_stops_on_sigint() {
+    use std::net::TcpListener;
+    use std::process::{Command, Stdio};
+
+    let bin = env!("CARGO_BIN_EXE_forge-hello-service");
+
+    // Invalid FORGE_BIND_ADDR fails closed
+    let mut bad = Command::new(bin);
+    bad.stdin(Stdio::null())
+        .env_clear()
+        .env("FORGE_BIND_ADDR", "not-an-addr");
+    if let Ok(p) = std::env::var("LLVM_PROFILE_FILE") {
+        bad.env("LLVM_PROFILE_FILE", p);
+    }
+    let bad_out = bad.output().unwrap();
+    assert!(!bad_out.status.success());
+
+    // Reserve a free loopback port, drop listener, launch binary with env overlay
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = probe.local_addr().unwrap();
+    drop(probe);
+
+    let mut cmd = Command::new(bin);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .env_clear()
+        .env("FORGE_BIND_ADDR", addr.to_string())
+        .env("FORGE_SERVICE_NAME", "q17-hello")
+        .env("FORGE_RELEASE_ID", "rel-q17-99");
+    if let Ok(p) = std::env::var("LLVM_PROFILE_FILE") {
+        cmd.env("LLVM_PROFILE_FILE", p);
+    }
+    let mut child = cmd.spawn().expect("spawn forge-hello-service");
+
+    let mut body = None;
+    for _ in 0..60 {
+        if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.write_all(b"GET /hello HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let mut raw = String::new();
+            if stream.read_to_string(&mut raw).is_ok() {
+                if let Some((_, b)) = raw.split_once("\r\n\r\n") {
+                    body = Some(b.to_string());
+                    break;
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let payload: Value = serde_json::from_str(&body.expect("hello response")).unwrap();
+    assert_eq!(payload["service"], "q17-hello");
+    assert_eq!(payload["release_id"], "rel-q17-99");
+
+    // Clean shutdown via SIGINT
+    let _ = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "expected clean SIGINT exit, got {status:?}");
+}
