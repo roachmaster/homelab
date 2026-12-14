@@ -1226,6 +1226,9 @@ fn staging_preserves_empty_lib_and_other_empty_dirs_for_stage_owned_libraries() 
         "publisher must leave releases/<v>/lib as an empty directory"
     );
     fs::create_dir_all(global_release_dir.join("share/empty-extra")).unwrap();
+    let unselected = global_release_dir.join("share/other-role");
+    fs::create_dir_all(&unselected).unwrap();
+    fs::write(unselected.join("data"), b"outside the role slice").unwrap();
 
     let announcement = ReleaseReadyAnnouncement {
         schema_version: 1,
@@ -1276,6 +1279,7 @@ fn staging_preserves_empty_lib_and_other_empty_dirs_for_stage_owned_libraries() 
     for empty_dir in [
         version_dir.join("lib"),
         version_dir.join("share/empty-extra"),
+        version_dir.join("share/other-role"),
     ] {
         assert!(
             empty_dir.is_dir(),
@@ -1338,6 +1342,19 @@ fn staging_preserves_empty_lib_and_other_empty_dirs_for_stage_owned_libraries() 
         String::from_utf8_lossy(&cp_out.stderr)
     );
     assert!(runtime_dest.join("lib").is_dir());
+
+    fs::remove_dir(version_dir.join("lib")).unwrap();
+    let outcome = stager
+        .stage_release(&announcement, &source, &StaticRoleEmitter)
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        StageOutcome::AlreadyActive {
+            replayed_restart_request: false,
+            ..
+        }
+    ));
+    assert!(env.owned.join("latest/lib").is_dir());
 }
 
 #[test]

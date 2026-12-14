@@ -190,11 +190,14 @@ pub trait ReleaseArtifactSource {
         manifest_sha256: &str,
     ) -> Result<Vec<u8>, K8sError>;
 
-    /// Relative paths of empty directories present in the source release tree
-    /// that must be preserved when staging into `/owned/versions/<version>`.
-    /// Defaults to `["lib"]` so `stage-owned-libraries` always finds `/owned/latest/lib`.
+    /// Relative paths of empty directories present in the source release tree.
     fn list_empty_dirs(&self, _version: &str) -> Result<Vec<String>, K8sError> {
         Ok(vec!["lib".into()])
+    }
+
+    /// Relative paths of source directories to preserve in the owned tree.
+    fn list_directories(&self, version: &str) -> Result<Vec<String>, K8sError> {
+        self.list_empty_dirs(version)
     }
 
     /// Read the active release identity pointer (`latest.json`) for self-priming
@@ -247,13 +250,27 @@ impl<F: FsOps> ReleaseArtifactSource for GlobalPvcArtifactSource<F> {
     }
 
     fn list_empty_dirs(&self, version: &str) -> Result<Vec<String>, K8sError> {
+        let directories = self.list_directories(version)?;
+        let release_dir = self.global_root.join("releases").join(version);
+        let mut empty = Vec::new();
+        for relative in directories {
+            if io(fs::read_dir(release_dir.join(&relative)))?
+                .next()
+                .is_none()
+            {
+                empty.push(relative);
+            }
+        }
+        empty.sort();
+        Ok(empty)
+    }
+
+    fn list_directories(&self, version: &str) -> Result<Vec<String>, K8sError> {
         validate_version(version)?;
         let release_dir = self.global_root.join("releases").join(version);
-        let mut empty_dirs = Vec::new();
-        collect_empty_dirs(&release_dir, &release_dir, &mut empty_dirs)?;
-        empty_dirs.sort();
-        empty_dirs.dedup();
-        Ok(empty_dirs)
+        let mut directories = Vec::new();
+        collect_release_directories(&release_dir, &release_dir, &mut directories)?;
+        Ok(directories)
     }
 
     fn read_latest_identity(&self) -> Result<Vec<u8>, K8sError> {
@@ -481,7 +498,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
         };
         announcement.validate()?;
 
-        let (manifest_bytes, verified_files, _abi, preserved_empty_dirs) =
+        let (manifest_bytes, verified_files, _abi, preserved_dirs) =
             self.verify_release_slice(&announcement, source, None)?;
 
         // Align root ownership before opening lock so non-root stager owns the lock too.
@@ -519,7 +536,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 &announcement.manifest_sha256,
                 &sha256_bytes(&active_meta_bytes),
             )?;
-            for rel_dir in &preserved_empty_dirs {
+            for rel_dir in &preserved_dirs {
                 create_owned_dir_all(&version_dir, &version_dir.join(rel_dir), self.owned_dir_gid)?;
             }
         } else {
@@ -538,7 +555,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 };
                 io(fs::set_permissions(&dest, fs::Permissions::from_mode(mode)))?;
             }
-            for rel_dir in &preserved_empty_dirs {
+            for rel_dir in &preserved_dirs {
                 create_owned_dir_all(&staged_dir, &staged_dir.join(rel_dir), self.owned_dir_gid)?;
             }
             self.fs
@@ -647,15 +664,15 @@ impl<F: FsOps> OwnedPvcStager<F> {
         let abi: AbiManifest = decode(abi_bytes)?;
         validate_abi(&abi, announcement, current_abi_epoch)?;
 
-        let mut preserved_empty_dirs = source.list_empty_dirs(&announcement.version)?;
-        preserved_empty_dirs.push("lib".into());
-        for rel_dir in &preserved_empty_dirs {
+        let mut preserved_dirs = source.list_directories(&announcement.version)?;
+        preserved_dirs.push("lib".into());
+        for rel_dir in &preserved_dirs {
             validate_relative_dir_path(rel_dir)?;
         }
-        preserved_empty_dirs.sort();
-        preserved_empty_dirs.dedup();
+        preserved_dirs.sort();
+        preserved_dirs.dedup();
 
-        Ok((manifest_bytes, verified_files, abi, preserved_empty_dirs))
+        Ok((manifest_bytes, verified_files, abi, preserved_dirs))
     }
 
     /// Recover any interrupted `/owned/latest` + `/owned/previous` rotation
@@ -731,14 +748,13 @@ impl<F: FsOps> OwnedPvcStager<F> {
                         "active owned version disagrees with announced manifest identity",
                     ));
                 }
-                let abi_bytes = self.fs.read_bytes(
-                    owned_root
-                        .join("versions")
-                        .join(cur_ver)
-                        .join("abi/abi.json"),
-                )?;
+                let version_dir = owned_root.join("versions").join(cur_ver);
+                let abi_bytes = self.fs.read_bytes(version_dir.join("abi/abi.json"))?;
                 let abi: AbiManifest = decode(&abi_bytes)?;
                 validate_abi(&abi, announcement, Some(cur_meta.abi_epoch))?;
+                // Repair the init-container contract for releases staged by older versions.
+                create_owned_dir_all(&version_dir, &version_dir.join("lib"), self.owned_dir_gid)?;
+                sync_dir(&version_dir)?;
                 repair_owned_dir_tree(&owned_root, self.owned_dir_gid)?;
                 sync_dir(&owned_root)?;
                 let prev_ver = read_symlink_version(&owned_root.join("previous"))?;
@@ -773,12 +789,11 @@ impl<F: FsOps> OwnedPvcStager<F> {
         // Phase 1: Verify manifest, ABI, and every role slice artifact BEFORE staging
         // any release files or mutating /owned selectors (only the claim-local
         // .stager.lock file exists prior to verification).
-        let (manifest_bytes, verified_files, abi, preserved_empty_dirs) = self
-            .verify_release_slice(
-                announcement,
-                source,
-                current.as_ref().map(|(_, m)| m.abi_epoch),
-            )?;
+        let (manifest_bytes, verified_files, abi, preserved_dirs) = self.verify_release_slice(
+            announcement,
+            source,
+            current.as_ref().map(|(_, m)| m.abi_epoch),
+        )?;
 
         // Phase 2: Stage into /owned/staged/<version>, read-back verify, promote to /owned/versions/<version>.
         let version = &announcement.version;
@@ -800,7 +815,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 &announcement.manifest_sha256,
                 &sha256_bytes(&active_meta_bytes),
             )?;
-            for rel_dir in &preserved_empty_dirs {
+            for rel_dir in &preserved_dirs {
                 create_owned_dir_all(&version_dir, &version_dir.join(rel_dir), self.owned_dir_gid)?;
             }
             repair_owned_dir_tree(&owned_root, self.owned_dir_gid)?;
@@ -821,7 +836,7 @@ impl<F: FsOps> OwnedPvcStager<F> {
                 };
                 io(fs::set_permissions(&dest, fs::Permissions::from_mode(mode)))?;
             }
-            for rel_dir in &preserved_empty_dirs {
+            for rel_dir in &preserved_dirs {
                 create_owned_dir_all(&staged_dir, &staged_dir.join(rel_dir), self.owned_dir_gid)?;
             }
             self.fs
@@ -1342,24 +1357,26 @@ fn validate_relative_dir_path(path: &str) -> Result<(), K8sError> {
     Ok(())
 }
 
-fn collect_empty_dirs(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<(), K8sError> {
-    let mut has_entries = false;
+fn collect_release_directories(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<String>,
+) -> Result<(), K8sError> {
     for entry in io(fs::read_dir(dir))? {
         let entry = io(entry)?;
-        has_entries = true;
-        if io(entry.file_type())?.is_dir() {
-            collect_empty_dirs(root, &entry.path(), out)?;
+        if !io(entry.file_type())?.is_dir() {
+            continue;
         }
-    }
-    if !has_entries && dir != root {
-        let rel = dir
+        let path = entry.path();
+        let relative = path
             .strip_prefix(root)
-            .map_err(|_| invalid("empty release directory escaped release root"))?;
-        let rel_str = rel
+            .map_err(|_| invalid("release directory escaped release root"))?;
+        let relative = relative
             .to_str()
             .ok_or_else(|| invalid("non-UTF-8 release directory path"))?;
-        validate_relative_dir_path(rel_str)?;
-        out.push(rel_str.to_string());
+        validate_relative_dir_path(relative)?;
+        out.push(relative.to_string());
+        collect_release_directories(root, &path, out)?;
     }
     Ok(())
 }
