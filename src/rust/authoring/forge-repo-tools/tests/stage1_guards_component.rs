@@ -364,6 +364,10 @@ fn hist_20261211_03_credential_parity_catches_both_directions_and_clean_passes()
         "[package]\nname = \"forge-host\"\nversion = \"0.1.0\"\n[[bin]]\nname = \"forge-runner\"\npath = \"src/bin/forge-runner.rs\"\n",
     );
     fs.seed(
+        root.join("src/rust/infrastructure/forge-host/src/lib.rs"),
+        "pub mod credentials;",
+    );
+    fs.seed(
         root.join("src/rust/infrastructure/forge-host/src/credentials.rs"),
         r#"
 pub fn load_token(env: &HashMap<String, String>) -> Result<String, String> {
@@ -455,6 +459,121 @@ fn main() {
         clean_rep.is_ok(),
         "clean parity fixture must pass, got: {:?}",
         clean_rep.findings
+    );
+}
+
+#[test]
+fn credential_parity_counts_package_modules_and_rejects_nonproduction_loaders() {
+    let root = PathBuf::from("/fixture-package-credentials");
+    let fs = FixtureFs::default();
+    let package = root.join("src/rust/fixture-service");
+    fs.seed(
+        package.join("Cargo.toml"),
+        r#"
+[package]
+name = "fixture-service"
+version = "0.1.0"
+[lib]
+path = "src/service.rs"
+[[bin]]
+name = "fixture-service"
+path = "src/bin/service.rs"
+[[bin]]
+name = "other-service"
+path = "src/bin/other.rs"
+"#,
+    );
+    fs.seed(
+        package.join("src/bin/service.rs"),
+        "fn main() { fixture_service::broker::start(); }",
+    );
+    fs.seed(
+        package.join("src/service.rs"),
+        "#[path = \"broker/mod.rs\"] pub mod broker; #[cfg(test)] mod fixtures;",
+    );
+    fs.seed(
+        package.join("src/broker/mod.rs"),
+        "mod session; pub use session::start;",
+    );
+    let loader = |name: &str, credential: &str| {
+        format!(
+            r#"pub fn {name}() {{
+                let dir = std::env::var_os("CREDENTIALS_DIRECTORY").unwrap();
+                let _ = std::fs::read(std::path::Path::new(&dir).join("{credential}"));
+            }}"#
+        )
+    };
+    fs.seed(
+        package.join("src/broker/session.rs"),
+        r#"
+pub fn start() {
+    let dir = std::env::var_os("CREDENTIALS_DIRECTORY").unwrap();
+    let path = std::path::Path::new(&dir);
+    let _ = std::fs::read(path.join("broker.password"));
+    #[cfg(test)]
+    let _ = std::fs::read(path.join("test-statement.token"));
+}
+"#,
+    );
+    fs.seed(
+        package.join("src/fixtures.rs"),
+        &loader("start", "test-only.token"),
+    );
+    fs.seed(
+        package.join("src/orphan.rs"),
+        &loader("start", "orphan.token"),
+    );
+    fs.seed(
+        package.join("src/bin/other.rs"),
+        &loader("main", "sibling.token"),
+    );
+    let neighbor = package.join("nested/neighbor");
+    fs.seed(
+        neighbor.join("Cargo.toml"),
+        "[package]\nname = \"neighbor\"\nversion = \"0.1.0\"",
+    );
+    fs.seed(
+        neighbor.join("src/lib.rs"),
+        &loader("start", "neighbor.token"),
+    );
+
+    let unit = root.join("src/resources/deploy/mission-control/fixture.service");
+    fs.seed(
+        &unit,
+        "[Service]\nExecStart=/bin/fixture-service\nLoadCredential=broker.password:/run/fixture/password\n",
+    );
+    let svc = boot_memory_service(&root, fs.clone());
+    let clean = svc.check_credential_parity(None).expect("parity scan");
+    assert!(clean.is_ok(), "unexpected findings: {:?}", clean.findings);
+    assert_eq!(clean.units[0].code_loaded_credentials, ["broker.password"]);
+
+    fs.seed(
+        &unit,
+        concat!(
+            "[Service]\nExecStart=/bin/fixture-service\n",
+            "LoadCredential=broker.password:/run/fixture/password\n",
+            "LoadCredential=test-only.token:/run/fixture/test\n",
+            "LoadCredential=test-statement.token:/run/fixture/test-statement\n",
+            "LoadCredential=orphan.token:/run/fixture/orphan\n",
+            "LoadCredential=sibling.token:/run/fixture/sibling\n",
+            "LoadCredential=neighbor.token:/run/fixture/neighbor\n",
+        ),
+    );
+    let report = svc.check_credential_parity(None).expect("parity scan");
+    let findings: Vec<_> = report
+        .findings
+        .iter()
+        .map(|finding| (finding.code.as_str(), finding.credential.as_str()))
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            ("unused_load_credential", "test-only.token"),
+            ("unused_load_credential", "test-statement.token"),
+            ("unused_load_credential", "orphan.token"),
+            ("unused_load_credential", "sibling.token"),
+            ("unused_load_credential", "neighbor.token"),
+        ],
     );
 }
 

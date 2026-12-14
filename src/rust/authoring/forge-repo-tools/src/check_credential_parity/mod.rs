@@ -6,8 +6,8 @@
 //!   code must have a matching `LoadCredential=` in its systemd `.service` unit
 //!   (prevents the HIST-20261211-03 `coding-worker.token` 403 failure mode).
 //! - Unit -> Code: every `LoadCredential=` declared in a systemd `.service` unit
-//!   must be loaded by its `ExecStart=` binary in non-test code (prevents dead
-//!   or misspelled credentials like legacy `forge.token`).
+//!   must match a loader in the production module tree of its `ExecStart=`
+//!   binary's package (prevents dead or misspelled credentials).
 
 pub mod ast_scan;
 
@@ -200,7 +200,7 @@ where
             unit: rel,
             binary,
             declared_credentials: parsed.credentials,
-            code_loaded_credentials: surface.loaded.iter().map(|c| c.name.clone()).collect(),
+            code_loaded_credentials: surface.package_loaded.iter().cloned().collect(),
         });
     }
 
@@ -313,7 +313,6 @@ fn compare_unit_and_binary(
     findings: &mut Vec<CredentialParityFinding>,
 ) {
     let declared_set: BTreeSet<&str> = unit.credentials.iter().map(String::as_str).collect();
-    let loaded_set: BTreeSet<&str> = surface.loaded.iter().map(|c| c.name.as_str()).collect();
 
     // Direction 1 (Code -> Unit): every code-loaded credential must be declared in the unit
     // unless explicitly marked as an optional drop-in AND loaded optionally (`Option<_>`).
@@ -340,14 +339,14 @@ fn compare_unit_and_binary(
         }
     }
 
-    // Direction 2 (Unit -> Code): every LoadCredential= in the unit must be loaded by the binary
-    // either directly or via a dynamic role-bound pattern.
+    // Direction 2 (Unit -> Code): every declaration needs a loader or a dynamic
+    // role-bound pattern in the production module tree.
     for declared in &unit.credentials {
         if declared == FORBIDDEN_UNBOUND_FETCH_TOKEN {
             continue;
         }
-        let exact_match = loaded_set.contains(declared.as_str());
-        let dynamic_match = surface.dynamic_patterns.iter().any(|p| p.matches(declared));
+        let exact_match = surface.package_loaded.contains(declared);
+        let dynamic_match = surface.package_patterns.iter().any(|p| p.matches(declared));
         if !exact_match && !dynamic_match {
             findings.push(CredentialParityFinding {
                 code: "unused_load_credential".into(),
@@ -355,7 +354,7 @@ fn compare_unit_and_binary(
                 binary: binary.to_string(),
                 credential: declared.clone(),
                 message: format!(
-                    "unit {} declares LoadCredential={} but binary `{}` ({}) never loads `{}` in non-#[cfg(test)] code",
+                    "unit {} declares LoadCredential={} but the production package module tree for binary `{}` ({}) has no loader for `{}`",
                     unit.rel_path, declared, binary, surface.bin_file, declared
                 ),
             });

@@ -6,6 +6,7 @@ mod model;
 mod parser;
 
 pub use graph::build_workspace_graph;
+pub(crate) use graph::{module_dir_of_file, normalize_path, resolve_mod_file};
 pub(super) use model::SKIP_DIRS;
 pub use model::{
     ImplDecl, ImplMethodDecl, ImportDecl, InlineModuleParsed, ItemDecl, MacroCallInfo,

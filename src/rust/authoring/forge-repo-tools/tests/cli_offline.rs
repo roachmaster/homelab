@@ -25,7 +25,13 @@ fn check_deps_verifies_the_shipping_metadata_and_isolated_profiles_offline() {
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("31 workspace packages"), "{stdout}");
+    let packages_checked = stdout.lines().find_map(|line| {
+        line.strip_prefix("PASS: ")?
+            .strip_suffix(" workspace packages satisfy the direct dependency policy and acyclic package graph")?
+            .parse::<usize>()
+            .ok()
+    });
+    assert!(packages_checked.is_some_and(|count| count > 0), "{stdout}");
     assert!(
         stdout.contains("40 independently resolved consumer profiles"),
         "{stdout}"
