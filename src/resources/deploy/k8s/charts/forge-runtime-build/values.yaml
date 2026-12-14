@@ -15,7 +15,7 @@ publisher:
     - {workspace: interfaces, package: forge-mcp, artifact: forge-mcp-db, roles: [mcp], features: [db]}
     - {workspace: authoring, package: forge-agent, artifact: forge-agent, roles: [source-agent]}
     - {workspace: applications, package: forge-studio, artifact: forge-studio, roles: [studio], features: [server]}
-    - {workspace: ci, package: forge-ci, artifact: forge-ci-service, roles: [ci]}
+    - {workspace: runtime, package: forge-ci-service, artifact: forge-ci-service, roles: [ci]}
     - {workspace: runtime, package: forge-postgres, artifact: forge-event-relay, roles: [event-relay], features: [jetstream]}
     - {workspace: runtime, package: forge-postgres, artifact: forge-pg-proxy, roles: [pg-proxy]}
     - {workspace: infrastructure, package: forge-k8s, artifact: forge-proxy-bootstrap, roles: [proxy-bootstrap]}

@@ -2,7 +2,7 @@
 {{- if ne .Release.Namespace "cicd" -}}
 {{- fail "the local Forge runtime builder must run in cicd" -}}
 {{- end -}}
-{{- $roles := dict "pg-proxy" (dict "job" (printf "forge-proxy-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" (printf "forge-ci-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-ci" "binary" "forge-ci-service") "event-relay" (dict "job" (printf "forge-relay-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-event-relay")
+{{- $roles := dict "pg-proxy" (dict "job" (printf "forge-proxy-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-pg-proxy") "ci" (dict "job" (printf "forge-ci-main-build-%s" (default "" .Values.sourceCommit)) "package" "forge-ci-service" "binary" "forge-ci-service") "event-relay" (dict "job" (printf "forge-relay-build-%s" (default "" .Values.sourceCommit)) "package" "forge-postgres" "binary" "forge-event-relay")
     "proxy-bootstrap" (dict "job" (printf "forge-boot-build-%s" .Values.sourceCommit) "package" "forge-k8s" "binary" "forge-proxy-bootstrap")
     "workspace-control" (dict "job" (printf "forge-control-build-%s" .Values.sourceCommit) "package" "forge-host" "binary" "forge-workspace-control")
     "github-observer" (dict "job" (printf "forge-github-observer-build-%s" (default "" .Values.sourceCommit)) "package" "forge-host" "binary" "forge-github-observer")
@@ -12,7 +12,7 @@
     "host-firewall" (dict "job" (printf "forge-host-firewall-build-%s" (default "" .Values.sourceCommit)) "package" "forge-k8s" "binary" "forge-host-firewall") -}}
 {{- $layout := default "single" .Values.workspaceLayout -}}
 {{- if not (has $layout (list "single" "peers")) -}}{{ fail "unknown shipping workspace layout" }}{{- end -}}
-{{- $workspaces := dict "forge-postgres" "runtime" "forge-ci" "ci" "forge-k8s" "infrastructure" "forge-host" "infrastructure" -}}
+{{- $workspaces := dict "forge-postgres" "runtime" "forge-ci-service" "runtime" "forge-k8s" "infrastructure" "forge-host" "infrastructure" -}}
 {{- $role := get $roles (default "pg-proxy" .Values.role) -}}
 {{- if not $role -}}
 {{- fail "unsupported Forge runtime build role" -}}
