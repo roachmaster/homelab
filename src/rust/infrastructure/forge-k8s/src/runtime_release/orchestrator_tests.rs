@@ -4,8 +4,9 @@ use super::{
     parse_max_deliver, parse_readiness_bound, parse_restart_payload, payload_sha256_hex,
     validate_request, ConsumerBatchConfig, DeadLetterReasonKind, DefectRecord, DeliveryDisposition,
     DeliveryFailureClass, DeployRequest, DeployResponse, FsOwnedPointer, JetStreamDefectSink,
-    OrchestratorOutcome, PointerRequest, PointerResponse, ReleaseOrchestrator, RestartRequest,
-    Settlement, DEFECT_STREAM, ORCHESTRATOR_CONSUMER, ORCHESTRATOR_DLQ_KIND,
+    OrchestratorOutcome, PointerRequest, PointerResponse, RecoveryClaim, RecoveryOutcome,
+    RecoveryPort, RecoveryRecord, RecoveryRequest, RecoveryResponse, ReleaseOrchestrator,
+    RestartRequest, Settlement, DEFECT_STREAM, ORCHESTRATOR_CONSUMER, ORCHESTRATOR_DLQ_KIND,
     ORCHESTRATOR_DLQ_SUBJECT, ORCHESTRATOR_MAX_DELIVER, ORCHESTRATOR_READY_TIMEOUT_ENV,
     ORCHESTRATOR_RETRY_BACKOFF, RELEASE_RESTART_BOUND,
 };
@@ -16,7 +17,7 @@ use forge_clients::fs::{
 use forge_clients::jetstream::memory::{AckAction, ScriptedDeliverySpec, ScriptedJetStreamDriver};
 use forge_clients::jetstream::{JetStreamSession, ORCHESTRATOR_STREAM};
 use forge_core::io_client::IoClient;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1674,4 +1675,290 @@ fn normal_delivery_cannot_drive_without_the_kernel_claim() {
     ));
     assert!(report.outcomes.is_empty());
     assert!(log.entries().is_empty());
+}
+
+// ---- Boot recovery: poison-record handling (D6-BOOT-RECOVERY-POISON-FIX) ----
+
+type ScriptedRecord = (String, i64, serde_json::Map<String, serde_json::Value>);
+
+fn scripted_record(request: &RestartRequest, epoch: i64) -> ScriptedRecord {
+    let input = serde_json::json!({
+        "service_role": request.service_role,
+        "namespace": request.namespace,
+        "deployment": request.deployment,
+        "from_version": request.from_version,
+        "target_version": request.target_version,
+        "abi_epoch": request.abi_epoch,
+        "staged_manifest_sha256": request.staged_manifest_sha256,
+    });
+    (
+        request.event_id.clone(),
+        epoch,
+        input.as_object().unwrap().clone(),
+    )
+}
+
+struct FakeRecoveryPort {
+    records: Vec<ScriptedRecord>,
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeRecoveryPort {
+    fn new(records: Vec<ScriptedRecord>) -> Self {
+        Self {
+            records,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl RecoveryPort for FakeRecoveryPort {
+    fn call(&self, request: RecoveryRequest<'_>) -> Result<RecoveryResponse, K8sError> {
+        match request {
+            RecoveryRequest::Enumerate { after } => {
+                self.calls.lock().unwrap().push("enumerate".into());
+                let records = if after.is_none() {
+                    self.records
+                        .iter()
+                        .map(|(event_id, epoch, input)| RecoveryRecord {
+                            event_id: event_id.clone(),
+                            epoch: *epoch,
+                            input: input.clone(),
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Ok(RecoveryResponse::Records { records })
+            }
+            RecoveryRequest::Claim { event_id, .. } => {
+                self.calls.lock().unwrap().push(format!("claim:{event_id}"));
+                let (id, epoch, input) = self
+                    .records
+                    .iter()
+                    .find(|(id, _, _)| id == event_id)
+                    .ok_or_else(|| K8sError::NotReady("unknown claim".into()))?;
+                let claim = serde_json::from_value::<RecoveryClaim>(serde_json::json!({
+                    "event_id": id,
+                    "epoch": epoch,
+                    "token": "00000000-0000-4000-8000-0000000000aa",
+                }))
+                .map_err(|error| K8sError::Parse(error.to_string()))?;
+                Ok(RecoveryResponse::Claimed {
+                    claim,
+                    input: input.clone(),
+                })
+            }
+            RecoveryRequest::Transition { claim, outcome } => {
+                let outcome = match outcome {
+                    RecoveryOutcome::Completed => "completed",
+                    RecoveryOutcome::Failed => "failed",
+                    RecoveryOutcome::Retry => "retry",
+                };
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push(format!("transition:{}:{outcome}", claim.event_id));
+                Ok(RecoveryResponse::Transitioned)
+            }
+        }
+    }
+}
+
+struct RecoveryPointer {
+    log: Log,
+    absent: BTreeSet<String>,
+    transient: BTreeSet<String>,
+}
+
+impl IoClient for RecoveryPointer {
+    type Request = PointerRequest;
+    type Response = PointerResponse;
+    type Error = K8sError;
+
+    fn execute(&self, request: PointerRequest) -> Result<PointerResponse, K8sError> {
+        match request {
+            PointerRequest::EnsureLatest {
+                role,
+                target_version,
+            } => {
+                if self.absent.contains(&target_version) {
+                    return Err(K8sError::Validation(
+                        "target owned release is absent".into(),
+                    ));
+                }
+                if self.transient.contains(&target_version) {
+                    return Err(K8sError::Io("owned storage unavailable".into()));
+                }
+                self.log.push(format!("ensure:{role}:{target_version}"));
+                Ok(PointerResponse::LatestEnsured)
+            }
+            PointerRequest::RevertLatestToPrevious { .. } => Ok(PointerResponse::Reverted {
+                previous_version: version(1),
+            }),
+            PointerRequest::PruneExcept { .. } => Ok(PointerResponse::Pruned {
+                removed: Vec::new(),
+            }),
+        }
+    }
+}
+
+fn recovery_orchestrator<'a>(
+    pointer: RecoveryPointer,
+    log: Log,
+    session: &'a JetStreamSession,
+) -> ReleaseOrchestrator<ScriptedDeploy, RecoveryPointer, JetStreamDefectSink<'a>> {
+    ReleaseOrchestrator::with_readiness_bound(
+        ScriptedDeploy {
+            log,
+            ready: true,
+            expected_bound: TEST_RESTART_BOUND,
+        },
+        pointer,
+        JetStreamDefectSink::new(session),
+        TEST_RESTART_BOUND,
+    )
+}
+
+#[test]
+fn boot_recovery_terminalizes_an_absent_target_and_continues() {
+    let log = Log::default();
+    let mut relay = request("event-relay", "cicd", "forge-event-relay", 9, 12);
+    relay.event_id = "00000000-0000-4000-8000-000000000101".into();
+    let mut ci = request("ci", "cicd", "forge-ci-planner", 9, 12);
+    ci.event_id = "00000000-0000-4000-8000-000000000102".into();
+    // Relay's target stays version(9) (pruned from its owned root); ci gets a
+    // distinct, present target so the wave can proceed past the poison record.
+    ci.target_version = version(10);
+    let port = FakeRecoveryPort::new(vec![scripted_record(&relay, 1), scripted_record(&ci, 1)]);
+    let pointer = RecoveryPointer {
+        log: log.clone(),
+        absent: BTreeSet::from([version(9)]),
+        transient: BTreeSet::new(),
+    };
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver);
+    let mut orchestrator = recovery_orchestrator(pointer, log.clone(), &session);
+    orchestrator.recover_on_boot_impl(&port, |_| {}).unwrap();
+    let calls = port.calls();
+    assert!(
+        calls.contains(&format!("transition:{}:failed", relay.event_id)),
+        "absent target must terminalize as failed: {calls:?}"
+    );
+    assert!(
+        calls.contains(&format!("transition:{}:completed", ci.event_id)),
+        "the surviving record must still activate: {calls:?}"
+    );
+    assert!(
+        log.entries()
+            .iter()
+            .any(|entry| entry == &format!("ensure:ci:{}", version(10))),
+        "ci pointer must be ensured after the poison record: {:?}",
+        log.entries()
+    );
+}
+
+#[test]
+fn boot_recovery_terminalizes_superseded_records_without_processing_them() {
+    let log = Log::default();
+    let mut stale = request("event-relay", "cicd", "forge-event-relay", 5, 12);
+    stale.event_id = "00000000-0000-4000-8000-000000000201".into();
+    let mut current = request("event-relay", "cicd", "forge-event-relay", 9, 12);
+    current.event_id = "00000000-0000-4000-8000-000000000202".into();
+    let port = FakeRecoveryPort::new(vec![
+        scripted_record(&stale, 1),
+        scripted_record(&current, 1),
+    ]);
+    let pointer = RecoveryPointer {
+        log: log.clone(),
+        absent: BTreeSet::new(),
+        transient: BTreeSet::new(),
+    };
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver);
+    let mut orchestrator = recovery_orchestrator(pointer, log.clone(), &session);
+    orchestrator.recover_on_boot_impl(&port, |_| {}).unwrap();
+    let calls = port.calls();
+    let stale_failed = calls
+        .iter()
+        .position(|call| call == &format!("transition:{}:failed", stale.event_id))
+        .expect("superseded record must be terminalized");
+    let current_claim = calls
+        .iter()
+        .position(|call| call == &format!("claim:{}", current.event_id))
+        .expect("current record must be claimed for processing");
+    assert!(
+        stale_failed < current_claim,
+        "triage settles the stale record before the wave runs: {calls:?}"
+    );
+    assert!(
+        calls.contains(&format!("transition:{}:completed", current.event_id)),
+        "the newest record must activate: {calls:?}"
+    );
+    assert!(
+        !log.entries()
+            .iter()
+            .any(|entry| entry.contains(&version(5))),
+        "the superseded target must never reach the pointer: {:?}",
+        log.entries()
+    );
+}
+
+#[test]
+fn boot_recovery_still_fails_closed_on_a_transient_error() {
+    let log = Log::default();
+    let mut relay = request("event-relay", "cicd", "forge-event-relay", 9, 12);
+    relay.event_id = "00000000-0000-4000-8000-000000000301".into();
+    let port = FakeRecoveryPort::new(vec![scripted_record(&relay, 1)]);
+    let pointer = RecoveryPointer {
+        log: log.clone(),
+        absent: BTreeSet::new(),
+        transient: BTreeSet::from([version(9)]),
+    };
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver);
+    let mut orchestrator = recovery_orchestrator(pointer, log, &session);
+    let err = orchestrator.recover_on_boot_impl(&port, |_| {}).unwrap_err();
+    assert!(
+        matches!(err, K8sError::Io(_)),
+        "transient failure must exhaust boot retries: {err:?}"
+    );
+    let calls = port.calls();
+    assert!(
+        calls.contains(&format!("transition:{}:retry", relay.event_id)),
+        "transient failure must transition as retry: {calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|call| call.ends_with(":failed")),
+        "transient failure must never terminalize: {calls:?}"
+    );
+}
+
+#[test]
+fn filesystem_pointer_reports_an_absent_target_as_validation() {
+    let fs = FsService::from_io(MemoryFsClient::new());
+    let root = PathBuf::from("/owned/ci");
+    fs.execute(FsRequest::CreateDirAll(
+        root.join("versions").join(version(8)),
+    ))
+    .unwrap();
+    let pointer = FsOwnedPointer::new(fs, BTreeMap::from([("ci".to_string(), root)]));
+    let err = pointer
+        .execute(PointerRequest::EnsureLatest {
+            role: "ci".into(),
+            target_version: version(5),
+        })
+        .unwrap_err();
+    assert!(
+        matches!(err, K8sError::Validation(_)),
+        "an absent owned target must be a deterministic validation error: {err:?}"
+    );
+    assert_eq!(
+        classify_delivery_error(&err),
+        DeliveryFailureClass::Validation
+    );
 }

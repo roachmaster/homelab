@@ -323,6 +323,32 @@ impl<'a> RestartRecovery<'a> {
     }
 }
 
+/// The recovery operations the orchestrator depends on, abstracted so the
+/// boot-recovery sequencing can be exercised with a scripted port in tests.
+/// The production implementation is [`RestartRecovery`]; every transition
+/// still goes through the responder protocol with epoch CAS, so event chains
+/// stay consistent with the store heads.
+trait RecoveryPort {
+    fn call(&self, request: RecoveryRequest<'_>) -> Result<RecoveryResponse, K8sError>;
+
+    fn transition(&self, claim: &RecoveryClaim, outcome: RecoveryOutcome) -> Result<(), K8sError> {
+        match self.call(RecoveryRequest::Transition { claim, outcome })? {
+            RecoveryResponse::Transitioned => Ok(()),
+            _ => Err(K8sError::NotReady("restart transition rejected".into())),
+        }
+    }
+}
+
+impl RecoveryPort for RestartRecovery<'_> {
+    fn call(&self, request: RecoveryRequest<'_>) -> Result<RecoveryResponse, K8sError> {
+        RestartRecovery::call(self, request)
+    }
+
+    fn transition(&self, claim: &RecoveryClaim, outcome: RecoveryOutcome) -> Result<(), K8sError> {
+        RestartRecovery::transition(self, claim, outcome)
+    }
+}
+
 /// Runtime policy for one [`consume_orchestrator_batch`] cycle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsumerBatchConfig {
@@ -593,7 +619,7 @@ where
 
     fn drive_next_batch(
         &mut self,
-        recovery: Option<&RestartRecovery<'_>>,
+        recovery: Option<&dyn RecoveryPort>,
         epochs: &BTreeMap<String, i64>,
         terminal_failures: &BTreeSet<String>,
     ) -> Option<BatchStepResult> {
@@ -686,7 +712,7 @@ where
     fn run_claimed_batch(
         &mut self,
         roles: &[String],
-        recovery: &RestartRecovery<'_>,
+        recovery: &dyn RecoveryPort,
         epochs: &BTreeMap<String, i64>,
         terminal_failures: &BTreeSet<String>,
     ) -> Result<Vec<OrchestratorOutcome>, K8sError> {
@@ -769,6 +795,10 @@ where
 
     /// Reconcile stored restart requests before accepting ordinary deliveries.
     pub fn recover_restarts(&mut self, recovery: &RestartRecovery<'_>) -> Result<(), K8sError> {
+        self.recover_restarts_impl(recovery)
+    }
+
+    fn recover_restarts_impl(&mut self, recovery: &dyn RecoveryPort) -> Result<(), K8sError> {
         self.pending.clear();
         let mut epochs = BTreeMap::new();
         let mut promotions = BTreeMap::<u64, Vec<RestartRequest>>::new();
@@ -801,7 +831,31 @@ where
                     .push(request);
             }
         }
-        for requests in promotions.into_values() {
+        // A record is superseded when the same enumeration carries a newer
+        // target for its role: the newer record drives the role, so the stale
+        // one is terminalized through the responder protocol instead of being
+        // replayed (its target may already be pruned, and replaying it would
+        // roll the role backwards through superseded releases).
+        let mut max_seq_by_role: BTreeMap<String, u64> = BTreeMap::new();
+        for requests in promotions.values() {
+            for request in requests {
+                let top = max_seq_by_role
+                    .entry(request.service_role.clone())
+                    .or_default();
+                *top = (*top).max(seq(&request.target_version));
+            }
+        }
+        let mut live_promotions: BTreeMap<u64, Vec<RestartRequest>> = BTreeMap::new();
+        for (wave, requests) in promotions {
+            for request in requests {
+                if seq(&request.target_version) < max_seq_by_role[&request.service_role] {
+                    self.terminalize_superseded(recovery, &epochs, &request)?;
+                    continue;
+                }
+                live_promotions.entry(wave).or_default().push(request);
+            }
+        }
+        for requests in live_promotions.into_values() {
             for request in requests {
                 self.insert(request);
             }
@@ -810,14 +864,65 @@ where
         Ok(())
     }
 
+    /// Settle a restart record that a newer record for the same role has
+    /// superseded, through the responder claim/transition protocol. The
+    /// record is never processed: its target is not staged for activation.
+    fn terminalize_superseded(
+        &self,
+        recovery: &dyn RecoveryPort,
+        epochs: &BTreeMap<String, i64>,
+        request: &RestartRequest,
+    ) -> Result<(), K8sError> {
+        let event_id = &request.event_id;
+        match recovery.call(RecoveryRequest::Claim {
+            event_id,
+            epoch: epochs.get(event_id).copied(),
+        })? {
+            RecoveryResponse::Claimed { claim, input } => {
+                let staged = RecoveryRecord {
+                    event_id: event_id.clone(),
+                    epoch: claim.epoch,
+                    input,
+                };
+                if staged.restart_request()? != *request {
+                    return Err(K8sError::Validation(
+                        "recovery triage claim differs from enumerated restart".into(),
+                    ));
+                }
+                recovery.transition(&claim, RecoveryOutcome::Failed)?;
+                eprintln!(
+                    "forge-release-orchestrator: release.orchestrator.recovery_superseded event_id={event_id} role={} target={}",
+                    request.service_role, request.target_version
+                );
+                Ok(())
+            }
+            RecoveryResponse::Terminal => Ok(()),
+            _ => Err(K8sError::NotReady(
+                "restart triage claim unavailable".into(),
+            )),
+        }
+    }
+
     fn drive_recovery_wave(
         &mut self,
-        recovery: &RestartRecovery<'_>,
+        recovery: &dyn RecoveryPort,
         epochs: &BTreeMap<String, i64>,
     ) -> Result<(), K8sError> {
         let terminal_failures = BTreeSet::new();
         while let Some(step) = self.drive_next_batch(Some(recovery), epochs, &terminal_failures) {
             if let BatchStepResult::Failed { error, .. } = step {
+                // A deterministic (validation-class) failure has already
+                // terminalized the batch's records inside the claimed batch,
+                // so the failure is settled: recovery continues with the
+                // remaining records instead of aborting the boot on a record
+                // that can never succeed. Transient failures keep the
+                // fail-closed behavior.
+                if classify_delivery_error(&error) == DeliveryFailureClass::Validation {
+                    eprintln!(
+                        "forge-release-orchestrator: release.orchestrator.recovery_terminal_failure: {error}"
+                    );
+                    continue;
+                }
                 return Err(error);
             }
         }
@@ -833,11 +938,19 @@ where
     pub fn recover_on_boot(
         &mut self,
         recovery: &RestartRecovery<'_>,
+        sleep: impl FnMut(Duration),
+    ) -> Result<(), K8sError> {
+        self.recover_on_boot_impl(recovery, sleep)
+    }
+
+    fn recover_on_boot_impl(
+        &mut self,
+        recovery: &dyn RecoveryPort,
         mut sleep: impl FnMut(Duration),
     ) -> Result<(), K8sError> {
         const ATTEMPTS: usize = 3;
         for attempt in 1..=ATTEMPTS {
-            let Err(error) = self.recover_restarts(recovery) else {
+            let Err(error) = self.recover_restarts_impl(recovery) else {
                 return Ok(());
             };
             eprintln!(
@@ -1273,7 +1386,11 @@ where
         .filter(|entry| entry.delivery_count >= max_deliver)
         .map(|entry| entry.request.event_id.clone())
         .collect();
-    while let Some(step) = orchestrator.drive_next_batch(recovery, &epochs, &terminal_failures) {
+    while let Some(step) = orchestrator.drive_next_batch(
+        recovery.map(|port| port as &dyn RecoveryPort),
+        &epochs,
+        &terminal_failures,
+    ) {
         match step {
             BatchStepResult::Settled(batch_outcomes) => {
                 for entry in &mut valid_deliveries {
@@ -1664,7 +1781,13 @@ where
                 let existing = read_link_optional(&self.fs, &latest)?;
                 if existing.as_ref() != Some(&target) {
                     if !self.fs.is_dir(root.join(&target)).map_err(fs_err)? {
-                        return Err(K8sError::Io("target owned release is absent".into()));
+                        // A missing owned target is deterministic: no retry
+                        // can stage it, so classify it as validation and let
+                        // the caller terminalize the restart record instead
+                        // of retrying it on every boot.
+                        return Err(K8sError::Validation(
+                            "target owned release is absent".into(),
+                        ));
                     }
                     let FsResponse::Path(staging) = self
                         .fs
