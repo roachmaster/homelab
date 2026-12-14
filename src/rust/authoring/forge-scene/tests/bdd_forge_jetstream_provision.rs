@@ -128,7 +128,8 @@ fn jetstream_provisioning_uses_scoped_ports() {
                             "pg-proxy",
                             "event-relay",
                             "branch-guardian",
-                            "github-observer"
+                            "github-observer",
+                            "github-ingress"
                         ]
                     && requests[0].topology.release_consumers == principals,
                 "each runtime role needs its own declared durable consumer",
@@ -166,7 +167,7 @@ fn jetstream_provisioning_uses_scoped_ports() {
             ensure(has_mac, "expected mac-drive-ingest task consumer")?;
             let expected = Report {
                 task_consumers: 8,
-                release_consumers: 8,
+                release_consumers: 9,
                 workspace_consumers: 4,
             };
             ensure(report == Some(&expected), "expected only consumer counts")

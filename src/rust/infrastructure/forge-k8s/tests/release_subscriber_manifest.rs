@@ -16,7 +16,7 @@ const OWNED_RELEASE_CONSUMERS_JSON: &str = include_str!(
     "../../../../resources/deploy/k8s/charts/forge-jetstream/files/owned-release-consumers.json"
 );
 
-const EXPECTED_RELEASE_ROLES: [&str; 8] = [
+const EXPECTED_RELEASE_ROLES: [&str; 9] = [
     "portal",
     "mcp",
     "source-agent",
@@ -25,6 +25,7 @@ const EXPECTED_RELEASE_ROLES: [&str; 8] = [
     "event-relay",
     "branch-guardian",
     "github-observer",
+    "github-ingress",
 ];
 
 #[test]
@@ -106,6 +107,7 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         ("event-relay", "cicd"),
         ("branch-guardian", "cicd"),
         ("github-observer", "cicd"),
+        ("github-ingress", "cicd"),
     ] {
         let secret = format!("forge-jetstream-release-{role}");
         let canonical = credentials[&("cicd", secret.as_str())];
@@ -194,7 +196,7 @@ fn rendered_role_credentials_and_namespaces_match_both_sides_of_the_broker_route
         from.iter()
             .filter(|entry| entry.get("namespaceSelector").is_some())
             .count(),
-        12
+        13
     );
     assert!(from
         .iter()
