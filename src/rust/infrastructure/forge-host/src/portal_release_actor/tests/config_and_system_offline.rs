@@ -105,3 +105,30 @@ fn system_call_request_and_run_command_with_enforce_bounds() {
     });
     assert!(run_command_with(&proc, &["systemctl".into()], 5.0, None).is_err());
 }
+
+#[test]
+fn q17_read_root_and_write_root_enforce_ancestry_and_size_contracts() {
+    use forge_host::portal_release_actor::config::{read_root, write_root};
+    use std::path::Path;
+
+    // Relative and traversal paths rejected before filesystem access
+    assert!(read_root(Path::new("relative/file"), 0).is_err());
+    assert!(read_root(Path::new("/etc/../etc/hosts"), 0).is_err());
+
+    // Root-owned system file (/etc/hosts) reads cleanly with default maximum (0 -> 4 MiB)
+    let hosts = read_root(Path::new("/etc/hosts"), 0).expect("read_root /etc/hosts");
+    assert!(!hosts.is_empty());
+
+    // Tiny maximum rejects /etc/hosts as exceeding limit
+    assert!(read_root(Path::new("/etc/hosts"), 1).is_err());
+
+    // Non-root directory/file under temp_dir fails ancestry_ok
+    let tmp = std::env::temp_dir().join(format!("forge-pra-root-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let non_root_file = tmp.join("user.json");
+    std::fs::write(&non_root_file, b"{}").unwrap();
+    assert!(read_root(&non_root_file, 1024).is_err());
+    assert!(write_root(&tmp.join("out.json"), b"{}", 0o600, 0).is_err());
+    let _ = std::fs::remove_dir_all(&tmp);
+}

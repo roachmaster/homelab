@@ -393,3 +393,215 @@ fn combined_hygiene_converges_real_bare_git_mirror_idempotently() {
 
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn hygiene_covers_all_error_displays_shell_token_edges_and_git_failures() {
+    // Exercise every MacDriveHygieneError::Display arm
+    let errors = [
+        MacDriveHygieneError::InvalidConfig("bad".into()),
+        MacDriveHygieneError::MirrorRemoteMissing {
+            remote: "origin".into(),
+        },
+        MacDriveHygieneError::MirrorRemoteDuplicated {
+            remote: "origin".into(),
+            urls: vec!["u1".into(), "u2".into()],
+        },
+        MacDriveHygieneError::MirrorGitFailed {
+            step: "inspect_remote",
+            detail: "exit 2".into(),
+        },
+        MacDriveHygieneError::DeployKeyNotConfigured,
+        MacDriveHygieneError::DeployKeyPathMismatch {
+            configured: PathBuf::from("/a"),
+            ssh_command: PathBuf::from("/b"),
+        },
+        MacDriveHygieneError::DeployKeyMissing {
+            path: PathBuf::from("/c"),
+        },
+        MacDriveHygieneError::DeployKeyEmpty {
+            path: PathBuf::from("/d"),
+        },
+        MacDriveHygieneError::DeployKeyUnreadable {
+            path: PathBuf::from("/e"),
+            detail: "io".into(),
+        },
+    ];
+    for err in &errors {
+        assert!(!err.to_string().is_empty());
+    }
+
+    // Shell tokenization and SSH identity extraction edge cases
+    assert!(extract_ssh_identity_file("ssh\x07 -i /k").is_err());
+    assert!(extract_ssh_identity_file("ssh -i").is_err());
+    assert!(extract_ssh_identity_file("ssh -o").is_err());
+    assert!(extract_ssh_identity_file("ssh -i 'unterminated").is_err());
+    assert!(extract_ssh_identity_file("ssh -i \"unterminated").is_err());
+    assert!(extract_ssh_identity_file("ssh -i /key\\").is_err());
+    assert!(extract_ssh_identity_file("ssh -i '   '").is_err());
+    assert!(extract_ssh_identity_file("ssh -i /k1 -i /k2").is_err());
+    assert_eq!(
+        extract_ssh_identity_file(r#"ssh -i "/opt/my\ key" -o OtherOpt=1"#).unwrap(),
+        Some(PathBuf::from("/opt/my key"))
+    );
+    assert_eq!(
+        extract_ssh_identity_file("ssh -i'/opt/single' -oIdentityFile=/opt/single").unwrap(),
+        Some(PathBuf::from("/opt/single"))
+    );
+    assert_eq!(
+        extract_ssh_identity_file("ssh -o IdentityFile=/opt/id_ed25519").unwrap(),
+        Some(PathBuf::from("/opt/id_ed25519"))
+    );
+    assert_eq!(
+        extract_ssh_identity_file("ssh -o StrictHostKeyChecking=yes").unwrap(),
+        None
+    );
+
+    // ensure_deploy_key error branches
+    let mem_fs = MemoryFsClient::new();
+    let fs = FsService::from_io(mem_fs.clone());
+    assert_eq!(
+        ensure_deploy_key(None, None, &fs).unwrap_err(),
+        MacDriveHygieneError::DeployKeyNotConfigured
+    );
+    assert!(matches!(
+        ensure_deploy_key(Some(Path::new("relative/key")), None, &fs).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+    assert!(matches!(
+        ensure_deploy_key(Some(Path::new("/a/../b")), None, &fs).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+    assert!(matches!(
+        ensure_deploy_key(
+            Some(Path::new("/k1")),
+            Some("ssh -i /k2"),
+            &fs
+        )
+        .unwrap_err(),
+        MacDriveHygieneError::DeployKeyPathMismatch { .. }
+    ));
+    mem_fs.seed_file(PathBuf::from("/empty_key"), b"  \n\t ".to_vec());
+    assert!(matches!(
+        ensure_deploy_key(Some(Path::new("/empty_key")), None, &fs).unwrap_err(),
+        MacDriveHygieneError::DeployKeyEmpty { .. }
+    ));
+    mem_fs.seed_file(PathBuf::from("/good_key"), b"PRIVATE-KEY\n".to_vec());
+    let status = ensure_deploy_key(
+        Some(Path::new("/good_key")),
+        Some("ssh -i /good_key"),
+        &fs,
+    )
+    .unwrap();
+    assert_eq!(
+        status,
+        DeployKeyStatus {
+            path: PathBuf::from("/good_key"),
+            byte_len: 12,
+        }
+    );
+
+    // validate_mirror_spec error branches
+    let mut bad = sample_spec(Some("git@github.com:org/repo.git"));
+    bad.repo_mirror_dir = PathBuf::from("rel/mirror");
+    assert!(matches!(
+        ensure_mirror_remote(&bad, &ScriptedGit::default()).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+
+    let mut bad = sample_spec(Some("git@github.com:org/repo.git"));
+    bad.git_binary = "   ".into();
+    assert!(matches!(
+        ensure_mirror_remote(&bad, &ScriptedGit::default()).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+
+    let mut bad = sample_spec(Some("git@github.com:org/repo.git"));
+    bad.git_remote = "-origin".into();
+    assert!(matches!(
+        ensure_mirror_remote(&bad, &ScriptedGit::default()).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+
+    let mut bad = sample_spec(Some("git@github.com:org/repo.git"));
+    bad.git_timeout_secs = 2;
+    assert!(matches!(
+        ensure_mirror_remote(&bad, &ScriptedGit::default()).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+
+    let mut bad = sample_spec(Some("-bad-url"));
+    assert!(matches!(
+        ensure_mirror_remote(&bad, &ScriptedGit::default()).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+    bad.expected_remote_url = Some("https://bad url".into());
+    assert!(matches!(
+        ensure_mirror_remote(&bad, &ScriptedGit::default()).unwrap_err(),
+        MacDriveHygieneError::InvalidConfig(_)
+    ));
+
+    // expected_remote_url = None cases: missing, single, duplicated, inspect fail
+    let spec_none = sample_spec(None);
+    let git = ScriptedGit::default();
+    git.push(1, "", "");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_none, &git).unwrap_err(),
+        MacDriveHygieneError::MirrorRemoteMissing { .. }
+    ));
+    let git = ScriptedGit::default();
+    git.push(0, "git@github.com:org/repo.git\n", "");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_none, &git).unwrap(),
+        MirrorRemoteEnsureOutcome::Unchanged { .. }
+    ));
+    let git = ScriptedGit::default();
+    git.push(0, "u1\nu2\n", "");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_none, &git).unwrap_err(),
+        MacDriveHygieneError::MirrorRemoteDuplicated { .. }
+    ));
+    let git = ScriptedGit::default();
+    git.push(2, "", "fatal: not a git repo");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_none, &git).unwrap_err(),
+        MacDriveHygieneError::MirrorGitFailed {
+            step: "inspect_remote",
+            ..
+        }
+    ));
+
+    // add_remote / update_remote / deduplicate_remote non-zero exit failures (empty + non-empty stderr)
+    let spec_exp = sample_spec(Some("git@github.com:org/repo.git"));
+    let git = ScriptedGit::default();
+    git.push(1, "", "");
+    git.push(128, "", "");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_exp, &git).unwrap_err(),
+        MacDriveHygieneError::MirrorGitFailed {
+            step: "add_remote",
+            ..
+        }
+    ));
+
+    let git = ScriptedGit::default();
+    git.push(0, "git@github.com:other/repo.git\n", "");
+    git.push(128, "", "cannot set-url");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_exp, &git).unwrap_err(),
+        MacDriveHygieneError::MirrorGitFailed {
+            step: "update_remote",
+            ..
+        }
+    ));
+
+    let git = ScriptedGit::default();
+    git.push(0, "u1\nu2\n", "");
+    git.push(128, "", "cannot replace-all");
+    assert!(matches!(
+        ensure_mirror_remote(&spec_exp, &git).unwrap_err(),
+        MacDriveHygieneError::MirrorGitFailed {
+            step: "deduplicate_remote",
+            ..
+        }
+    ));
+}
