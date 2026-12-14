@@ -130,7 +130,7 @@ fn mission_control_jetstream_configure_accepts_live_shaped_task_consumers_and_is
     let broker = ScriptedBroker(JetStreamSession::from_scripted(driver.clone()));
     let expected = Report {
         task_consumers: 8,
-        release_consumers: 8,
+        release_consumers: 9,
         workspace_consumers: 4,
     };
 

@@ -170,10 +170,14 @@ fn github_ingress_renders_isolated_edge_secret_service_deployment_and_network_po
     assert!(vols.iter().all(|v| v["name"] != "database-socket"));
     assert_eq!(
         pod_spec_secret_refs(pod),
-        vec!["forge-github-ingress-credentials".to_string()]
+        vec![
+            "forge-github-ingress-credentials".to_string(),
+            "forge-jetstream-release-github-ingress".to_string(),
+            "forge-service-stager-dispatch".to_string(),
+        ]
     );
 
-    // 4. NetworkPolicy limits ingress to connectorCidrs:18084 and egress to DNS + runnerCidrs.
+    // 4. NetworkPolicy limits ingress to connectorCidrs:18084 and egress to DNS + JetStream + runnerCidrs.
     let net = get("NetworkPolicy", "forge-github-ingress-runtime");
     assert_eq!(
         net["spec"]["ingress"][0]["from"][0]["ipBlock"]["cidr"],
@@ -181,9 +185,14 @@ fn github_ingress_renders_isolated_edge_secret_service_deployment_and_network_po
     );
     assert_eq!(net["spec"]["ingress"][0]["ports"][0]["port"], 18084);
     let egress = net["spec"]["egress"].as_array().unwrap();
-    assert_eq!(egress.len(), 2);
-    assert_eq!(egress[1]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
-    assert_eq!(egress[1]["ports"][0]["port"], 18083);
+    assert_eq!(egress.len(), 3);
+    assert_eq!(
+        egress[1]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"],
+        "forge-jetstream"
+    );
+    assert_eq!(egress[1]["ports"][0]["port"], 4222);
+    assert_eq!(egress[2]["to"][0]["ipBlock"]["cidr"], "192.168.4.162/32");
+    assert_eq!(egress[2]["ports"][0]["port"], 18083);
 
     // 5. Reject broad /24 connectorCidrs at Helm render time.
     let mut bad = BTreeMap::new();

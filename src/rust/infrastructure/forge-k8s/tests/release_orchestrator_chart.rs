@@ -234,7 +234,7 @@ fn orchestrator_mounts_cicd_claims_and_shared_local_projections() {
             .iter()
             .filter(|volume| volume["name"].as_str().unwrap().starts_with("owned-"))
             .count(),
-        8
+        9
     );
     let distribution = volumes
         .iter()
@@ -250,7 +250,13 @@ fn orchestrator_mounts_cicd_claims_and_shared_local_projections() {
     assert_eq!(pod["securityContext"]["runAsUser"], 10082);
 
     let sources = render_runtime_overlay(&task, "forge-owned-release-claims");
-    for role in ["ci", "event-relay", "branch-guardian", "github-observer"] {
+    for role in [
+        "ci",
+        "event-relay",
+        "branch-guardian",
+        "github-observer",
+        "github-ingress",
+    ] {
         let name = format!("forge-{role}-owned");
         assert_eq!(mounted_owned_claim(pod, role), &name);
         resource(&sources, "PersistentVolumeClaim", "cicd", &name);
@@ -299,6 +305,7 @@ fn orchestrator_mounts_cicd_claims_and_shared_local_projections() {
             "forge-branch-guardian-owned",
             "forge-ci-owned",
             "forge-event-relay-owned",
+            "forge-github-ingress-owned",
             "forge-github-observer-owned",
             "forge-mcp-owned-projection",
             "forge-pg-proxy-owned-projection",
