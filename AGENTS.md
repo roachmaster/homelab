@@ -5,6 +5,12 @@ instructions. Source architecture belongs in [the Rust workspace index](src/rust
 and its ten workspace guides; do not duplicate package inventories here.
 Read [Forge Way](.agents/skills/forge-way/SKILL.md) before Forge engineering work.
 
+Keep the repository root for the README, active work log, agent entry
+instructions, and repository-level build configuration. Put retained test
+results, completed-work reports, and checkpoint history in the
+[agent archive](docs/reports/agent-archive/). Keep other documentation in its
+own section of [docs](docs/README.md).
+
 ## 1. Ownership and authority
 
 | Agent | Persistent branch |

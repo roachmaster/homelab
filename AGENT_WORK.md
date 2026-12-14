@@ -637,7 +637,7 @@ Main runs the database and real-browser suites.
 
 Send the task UUID, outcome and next action. Connected agents retrieve details
 through MCP. Sandboxed workers use their staged artifacts.
-Read the relevant section of the [checkpoint archive](AGENT_WORK_HISTORY.md)
+Read the relevant section of the [checkpoint archive](docs/reports/agent-archive/AGENT_WORK_HISTORY.md)
 when tracing an earlier decision or looking up a receipt.
 
 ## Mission Control K3s bootstrap (December 2)

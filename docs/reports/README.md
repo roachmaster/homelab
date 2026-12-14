@@ -4,6 +4,9 @@ Dated evidence. These pages record what was measured on a specific revision. The
 
 The Wave 5 directory is the offline verification bundle, including its logs and ledgers.
 
+The [agent archive](agent-archive/) holds prior result reports, completion notes,
+and the [checkpoint history](agent-archive/AGENT_WORK_HISTORY.md).
+
 <!-- catalog:start -->
 ## Catalog
 

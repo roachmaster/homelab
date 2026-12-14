@@ -6,7 +6,7 @@ The guardian renders `http://forge-ci-host-dispatch.cicd.svc.cluster.local:18092
 
 The installer enables the dedicated host daemon when `FORGE_ORDER2_LAUNCHER` specifies a trusted launcher basename in the selected immutable release's `bin` directory. The daemon's systemd credential and the guardian's existing Secret key `token` come from the same dedicated host token. The chart still renders the planner in planning mode on `127.0.0.1:8792`, without an Order-2 command. The host instance uses planning mode with `order2_command` enabled to serve Order-2 without an action-ID verifier queue.
 
-[Order-2 bridge](src/rust/ci/forge-ci/src/service/publisher/bridge.rs#L270) invokes the configured launcher with two arguments, candidate commit and tree, and checks a matching JSON receipt. [Launcher contract](src/rust/ci/forge-ci/README.md#guardian-order-2). The checkout contains no compatible launcher. The [native verifier entry point](src/rust/ci/forge-ci/src/verifier/host/lifecycle.rs#L752) takes a single action UUID.
+[Order-2 bridge](../../../src/rust/ci/forge-ci/src/service/publisher/bridge.rs#L270) invokes the configured launcher with two arguments, candidate commit and tree, and checks a matching JSON receipt. [Launcher contract](../../../src/rust/ci/forge-ci/README.md#guardian-order-2). The checkout contains no compatible launcher. The [native verifier entry point](../../../src/rust/ci/forge-ci/src/verifier/host/lifecycle.rs#L752) takes a single action UUID.
 
 ## Verification
 
