@@ -360,3 +360,76 @@ fn an_unconfirmed_lease_or_a_conflicting_spool_never_launches_verification() {
     assert!(!packet.join("request.json").exists());
     fixture.assert_finished();
 }
+
+#[test]
+fn native_spool_pins_server_head_and_reuses_it_after_the_head_advances() {
+    use forge_ci_common::native_policy::{native_gate_contract, NATIVE_PROFILE};
+    use forge_ci_common::stage1_evidence::{ActionRequest, Stage1Head, STAGE1_STAMP_FIELD};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut fixture = DeliveryFixture::new();
+    let mut request = stage_verification(&mut fixture);
+    fixture.port.config.verification_profile = NATIVE_PROFILE.into();
+    request["verification_profile"] = json!(NATIVE_PROFILE);
+    request["project_alias"] = json!("homelab");
+    request["gate_manifest_sha256"] = json!(native_gate_contract("detached").unwrap());
+    request[STAGE1_STAMP_FIELD] = json!({"expected_version": 999});
+    fixture.port.set_stage1_head_reader(|_, _| Ok(None));
+    assert_eq!(
+        fixture
+            .port
+            .verify(&request, &lease_ok)
+            .unwrap_err()
+            .to_string(),
+        "Missing admitted Stage-1 binding"
+    );
+    assert!(!fixture.port.config.spool_root.join(ACTION).exists());
+
+    let reads = Arc::new(AtomicUsize::new(0));
+    let reader = reads.clone();
+    fixture
+        .port
+        .set_stage1_head_reader(move |project, correlation| {
+            assert_eq!(project, "homelab");
+            assert_eq!(correlation, CORRELATION);
+            let read = reader.fetch_add(1, Ordering::SeqCst) as i64;
+            Ok(Some(Stage1Head {
+                policy_version: "stage1-1".into(),
+                expected_version: 8 + read,
+                expected_last_seq: 9 + read,
+                expected_policy_digest: "f".repeat(64),
+            }))
+        });
+
+    fixture.observation(vec![], vec![]);
+    fixture.ci.push_submit(Ok(74));
+    assert_eq!(
+        fixture.port.verify(&request, &lease_ok).unwrap()["status"],
+        "pending"
+    );
+    let path = fixture
+        .port
+        .config
+        .spool_root
+        .join(ACTION)
+        .join("request.json");
+    let initial = std::fs::read(&path).unwrap();
+    let packet: Value = serde_json::from_slice(&initial).unwrap();
+    let stamp = ActionRequest::decode_stamp(packet[STAGE1_STAMP_FIELD].clone()).unwrap();
+    assert_eq!(stamp.action_id, ACTION);
+    assert_eq!(stamp.orchestration_correlation_id, CORRELATION);
+    assert_eq!(stamp.candidate_commit, CANDIDATE);
+    assert_eq!(stamp.candidate_tree_sha, TREE);
+    assert_eq!((stamp.expected_version, stamp.expected_last_seq), (8, 9));
+
+    let interrupted = path.with_file_name(".forge-packet-next");
+    std::fs::hard_link(&path, &interrupted).unwrap();
+    fixture.observation(vec![], vec![]);
+    assert_eq!(
+        fixture.port.verify(&request, &lease_ok).unwrap()["status"],
+        "pending"
+    );
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
+    assert!(!interrupted.exists());
+    assert_eq!(std::fs::read(path).unwrap(), initial);
+}

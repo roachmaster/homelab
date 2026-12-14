@@ -109,6 +109,39 @@ impl Drop for DirectoryLock<'_> {
     }
 }
 
+fn open_packet_directory(dir: &Path) -> io::Result<File> {
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(dir)?;
+    let meta = directory.metadata()?;
+    if !meta.is_dir() || meta.uid() != effective_uid() || meta.mode() & 0o022 != 0 {
+        return Err(invalid("Unsafe CI submission"));
+    }
+    Ok(directory)
+}
+
+/// Read the exact committed request under the same lock used by the packet writer.
+/// Recover the second hard link that a submitter may have left during commit.
+pub(crate) fn read_committed(dir: &Path) -> io::Result<Option<Vec<u8>>> {
+    let directory = match open_packet_directory(dir) {
+        Ok(directory) => directory,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    directory.try_lock().map_err(io::Error::from)?;
+    let _lock = DirectoryLock(&directory);
+    finish_link(dir)?;
+    let path = dir.join("request.json");
+    match fs::symlink_metadata(&path) {
+        Ok(_) => super::read_private(&path, 65536, Some(effective_uid()))
+            .map(Some)
+            .map_err(io::Error::other),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn publish(dir: &Path, group: u32, bundle: &[u8], request: &[u8]) -> io::Result<()> {
     if bundle.is_empty()
         || bundle.len() > 128 * 1024 * 1024
@@ -132,14 +165,7 @@ pub(crate) fn publish(dir: &Path, group: u32, bundle: &[u8], request: &[u8]) -> 
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
         _ => {}
     }
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
-        .open(dir)?;
-    let meta = directory.metadata()?;
-    if !meta.is_dir() || meta.uid() != effective_uid() || meta.mode() & 0o022 != 0 {
-        return Err(invalid("Unsafe CI submission"));
-    }
+    let directory = open_packet_directory(dir)?;
     directory.try_lock().map_err(io::Error::from)?;
     let _lock = DirectoryLock(&directory);
     finish_link(dir)?;

@@ -184,6 +184,38 @@ pub struct ActionRequest {
     pub branch_scope: String,
 }
 impl ActionRequest {
+    pub(crate) fn admit_packet(
+        raw: &[u8],
+    ) -> Result<
+        (
+            Self,
+            Option<forge_ci_common::stage1_evidence::ActionRequest>,
+        ),
+        String,
+    > {
+        use forge_ci_common::stage1_evidence::{ActionRequest as Stamp, STAGE1_STAMP_FIELD};
+        let mut packet =
+            forge_ci_common::strict_json::strict_parse(raw).map_err(|_| "invalid_json")?;
+        let stamp = packet
+            .as_object_mut()
+            .ok_or("invalid_closed_schema")?
+            .remove(STAGE1_STAMP_FIELD)
+            .map(Stamp::decode_stamp)
+            .transpose()?;
+        let request: Self = serde_json::from_value(packet).map_err(|_| "invalid_closed_schema")?;
+        if let Some(stamp) = &stamp {
+            if stamp.action_id != request.action_id
+                || stamp.orchestration_correlation_id != request.correlation_id
+                || stamp.candidate_commit != request.candidate_commit
+                || stamp.candidate_tree_sha != request.candidate_tree
+                || request.branch_scope == "main"
+            {
+                return Err("stage1_stamp_identity_mismatch".into());
+            }
+        }
+        Ok((request, stamp))
+    }
+
     pub fn validate(&self, action: &str, config: &Config) -> Result<(), String> {
         if self.version != 4
             || self.action_id != action
@@ -227,5 +259,56 @@ impl ActionRequest {
             source_tree: self.candidate_tree.clone(),
             request_sha256: digest(raw),
         }
+    }
+}
+
+#[cfg(test)]
+mod stage1_stamp_tests {
+    use super::*;
+    use forge_ci_common::stage1_evidence::STAGE1_STAMP_FIELD;
+    use serde_json::json;
+
+    #[test]
+    fn native_admission_accepts_only_a_complete_matching_nested_stamp() {
+        let mut packet = json!({
+            "version": 4,
+            "action_id": "action",
+            "workflow_id": "workflow",
+            "project_alias": "homelab",
+            "candidate_commit": "commit",
+            "candidate_tree": "tree",
+            "expected_main": "main",
+            "gate_manifest_sha256": "manifest",
+            "bundle_sha256": "bundle",
+            "verification_profile": "profile",
+            "correlation_id": "correlation",
+            "branch_scope": "branch/feature-codex"
+        });
+        let admit = |value: &serde_json::Value| {
+            ActionRequest::admit_packet(&value.to_string().into_bytes())
+        };
+        assert!(admit(&packet).unwrap().1.is_none());
+        packet[STAGE1_STAMP_FIELD] = json!({
+            "action_id": "action",
+            "orchestration_correlation_id": "correlation",
+            "candidate_commit": "commit",
+            "candidate_tree_sha": "tree",
+            "policy_version": "stage1-1",
+            "expected_version": 3,
+            "expected_last_seq": 5,
+            "expected_policy_digest": "a".repeat(64)
+        });
+        assert_eq!(admit(&packet).unwrap().1.unwrap().expected_last_seq, 5);
+
+        let mut unknown = packet.clone();
+        unknown["unexpected"] = json!(true);
+        assert!(admit(&unknown).is_err());
+
+        let mut malformed = packet.clone();
+        malformed[STAGE1_STAMP_FIELD]["expected_last_seq"] = json!("5");
+        assert!(admit(&malformed).is_err());
+
+        packet[STAGE1_STAMP_FIELD]["candidate_tree_sha"] = json!("different");
+        assert!(admit(&packet).is_err());
     }
 }
