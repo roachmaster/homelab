@@ -6,6 +6,7 @@ data:
   passwd: |
     root:x:0:0:root:/root:/bin/sh
     postgres:x:999:999:PostgreSQL:/var/lib/postgresql:/bin/sh
+    jenkins:x:987:981:CI supervisor:/var/lib/forge-ci-service:/usr/sbin/nologin
     homelab_mcp:x:988:982::/nonexistent:/usr/sbin/nologin
     forge_agent:x:994:985::/nonexistent:/usr/sbin/nologin
     lrocha:x:1000:1000::/nonexistent:/usr/sbin/nologin
@@ -21,5 +22,6 @@ data:
     mission_control forge-pg-proxy forge_agent
     mission_control forge-pg-proxy forge_pg_proxy
     mission_control forge-event-relay forge_event_relay
+    mission_control jenkins forge_ci_verifier
     mission_control forge-workspace-supervisor forge_workspace_supervisor
     mission_control forge-branch-guardian forge_coding_reconciler
