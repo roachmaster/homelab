@@ -162,6 +162,16 @@ fn param<T: FromSqlOwned>(stmt: &Statement<'_>, i: usize, ty: Type) -> T {
 }
 impl StatementClient for Wire {
     fn execute(&mut self, stmt: Statement<'_>) -> Result<StatementResult, AdapterError> {
+        // The 0098 claim path (Q13c-11b-04a) consults active workspace orders
+        // inside the claim transaction; this scenario has none, so the lookup
+        // returns zero rows and the claim proceeds unreserved.
+        if stmt.sql
+            == "SELECT order_lease, intent FROM forge_kernel.active_workspace_claim_orders($1,$2)"
+        {
+            let _owner = param::<String>(&stmt, 0, Type::TEXT);
+            let _project = param::<String>(&stmt, 1, Type::TEXT);
+            return Ok(StatementResult::Rows(Vec::new()));
+        }
         let col = match stmt.sql {
             "SELECT forge_schema_api.admit($1,$2)" => {
                 FixtureColumn::new("admit", Type::TEXT, &"ready")
