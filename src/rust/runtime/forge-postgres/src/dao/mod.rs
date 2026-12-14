@@ -78,6 +78,8 @@ pub mod worker_context;
 pub mod work_queue;
 mod work_queue_rows;
 #[cfg(test)]
+mod work_queue_telemetry_tests;
+#[cfg(test)]
 mod work_queue_tests;
 pub mod work_read_scope;
 

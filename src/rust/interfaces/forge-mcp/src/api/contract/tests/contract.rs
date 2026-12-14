@@ -1,8 +1,9 @@
 //! Contract, registry, error taxonomy, and JSON codec unit tests.
 
 use crate::contract::{
-    parse_tool_call, response_to_json, DrivePacketKind, DrivePacketReceipt, McError, McRequest,
-    McResponse, DRIVE_PACKET_NOTIFY_TOOL, TOOLS, WORK_SUBMIT_TOOL,
+    parse_tool_call, response_to_json, DoraMetricsView, DrivePacketKind, DrivePacketReceipt,
+    McError, McRequest, McResponse, TocAuthorizationGateSummaryView, TocTelemetryView,
+    DORA_METRICS_TOOL, DRIVE_PACKET_NOTIFY_TOOL, TOC_TELEMETRY_TOOL, TOOLS, WORK_SUBMIT_TOOL,
 };
 use serde_json::{json, Value};
 
@@ -35,6 +36,15 @@ fn registry_entries_all_parse() {
                 "packet_sha256": "a".repeat(64),
                 "summary": "Review Slice A plan",
                 "idempotency_key": "drive-plan-1"
+            }),
+            DORA_METRICS_TOOL => json!({
+                "owner_id": "mission-control",
+                "project_alias": "homelab"
+            }),
+            TOC_TELEMETRY_TOOL => json!({
+                "owner_id": "mission-control",
+                "project_alias": "homelab",
+                "include_resolved_gates": false
             }),
             other => panic!("registry tool {other} has no test payload"),
         };
@@ -235,5 +245,72 @@ fn cancellation_requires_an_unsigned_revision_and_returns_its_receipt() {
             task_id: "task-1".into()
         }),
         json!({"cancelled": {"task_id": "task-1"}})
+    );
+}
+
+#[test]
+fn telemetry_tools_reject_invalid_scope_before_effect_and_serialize_0090_shapes() {
+    let McRequest::DoraMetrics(dq) = parse_tool_call(
+        DORA_METRICS_TOOL,
+        &json!({ "owner_id": "mission-control", "project_alias": "homelab" }),
+    )
+    .unwrap() else {
+        panic!("expected DoraMetrics");
+    };
+    assert_eq!(dq.visibility_boundary, "internal");
+
+    let McRequest::TocTelemetry(tq) = parse_tool_call(
+        TOC_TELEMETRY_TOOL,
+        &json!({
+            "owner_id": "mission-control",
+            "project_alias": "homelab",
+            "visibility_boundary": "external",
+            "include_resolved_gates": false
+        }),
+    )
+    .unwrap() else {
+        panic!("expected TocTelemetry");
+    };
+    assert_eq!(tq.visibility_boundary, "external");
+    assert!(!tq.include_resolved_gates);
+
+    for bad in [
+        json!({ "owner_id": "   ", "project_alias": "homelab" }),
+        json!({ "owner_id": "mission-control", "project_alias": "bad/project" }),
+        json!({ "owner_id": "mission-control", "project_alias": "homelab", "visibility_boundary": "admin" }),
+        json!({ "owner_id": "mission-control", "project_alias": "homelab", "extra": 1 }),
+    ] {
+        assert_eq!(
+            parse_tool_call(DORA_METRICS_TOOL, &bad).unwrap_err().code(),
+            "invalid_args"
+        );
+        assert_eq!(
+            parse_tool_call(TOC_TELEMETRY_TOOL, &bad)
+                .unwrap_err()
+                .code(),
+            "invalid_args"
+        );
+    }
+
+    let dora_json = response_to_json(&McResponse::DoraMetrics(DoraMetricsView::empty(
+        "mission-control",
+        "homelab",
+    )));
+    assert_eq!(dora_json["dora_metrics"]["deployment_count"], 0);
+
+    let toc_json = response_to_json(&McResponse::TocTelemetry(TocTelemetryView {
+        owner_id: "mission-control".into(),
+        project_alias: "homelab".into(),
+        wip_aging: vec![],
+        authorization_gate_summary: TocAuthorizationGateSummaryView::empty(
+            "mission-control",
+            "homelab",
+        ),
+        authorization_gate_dwell: vec![],
+        defect_escapes: vec![],
+    }));
+    assert_eq!(
+        toc_json["toc_telemetry"]["authorization_gate_summary"]["total_gate_decisions"],
+        0
     );
 }

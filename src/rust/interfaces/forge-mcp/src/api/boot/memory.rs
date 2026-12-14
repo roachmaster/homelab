@@ -2,7 +2,8 @@
 
 use super::{BootError, ClientFactory, Factories, MISSION_CONTROL_BINDING};
 use crate::contract::{
-    DrivePacketReceipt, EventView, McError, McRequest, McResponse, WorkView, WorkflowView,
+    DoraMetricsView, DrivePacketReceipt, EventView, McError, McRequest, McResponse,
+    TocAuthorizationGateSummaryView, TocTelemetryView, WorkView, WorkflowView,
 };
 use forge_core::bootstrap::PreparedGroup;
 use forge_core::io_client::IoClient;
@@ -16,6 +17,8 @@ struct State {
     works: BTreeMap<String, WorkView>,
     workflows: BTreeMap<String, WorkflowView>,
     events: Vec<EventView>,
+    dora_metrics: BTreeMap<(String, String), DoraMetricsView>,
+    toc_telemetry: BTreeMap<(String, String), TocTelemetryView>,
 }
 
 /// In-memory `IoClient` double implementing the Mission Control contract.
@@ -51,6 +54,22 @@ impl FakePort {
             .unwrap_or_else(|p| p.into_inner())
             .events
             .push(event);
+    }
+
+    pub fn seed_dora_metrics(&self, view: DoraMetricsView) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .dora_metrics
+            .insert((view.owner_id.clone(), view.project_alias.clone()), view);
+    }
+
+    pub fn seed_toc_telemetry(&self, view: TocTelemetryView) {
+        self.state
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .toc_telemetry
+            .insert((view.owner_id.clone(), view.project_alias.clone()), view);
     }
 }
 
@@ -100,6 +119,35 @@ impl IoClient for FakePort {
                     status: "queued".into(),
                     sequence: 1,
                 }))
+            }
+            McRequest::DoraMetrics(query) => {
+                let view = state
+                    .dora_metrics
+                    .get(&(query.owner_id.clone(), query.project_alias.clone()))
+                    .cloned()
+                    .unwrap_or_else(|| DoraMetricsView::empty(query.owner_id, query.project_alias));
+                Ok(McResponse::DoraMetrics(view))
+            }
+            McRequest::TocTelemetry(query) => {
+                let mut view = state
+                    .toc_telemetry
+                    .get(&(query.owner_id.clone(), query.project_alias.clone()))
+                    .cloned()
+                    .unwrap_or_else(|| TocTelemetryView {
+                        owner_id: query.owner_id.clone(),
+                        project_alias: query.project_alias.clone(),
+                        wip_aging: Vec::new(),
+                        authorization_gate_summary: TocAuthorizationGateSummaryView::empty(
+                            query.owner_id,
+                            query.project_alias,
+                        ),
+                        authorization_gate_dwell: Vec::new(),
+                        defect_escapes: Vec::new(),
+                    });
+                if !query.include_resolved_gates {
+                    view.authorization_gate_dwell.retain(|row| row.is_open);
+                }
+                Ok(McResponse::TocTelemetry(view))
             }
         }
     }

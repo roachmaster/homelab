@@ -3,6 +3,7 @@
 
 mod backend;
 pub mod boot;
+pub mod cli;
 mod read_client;
 pub mod server;
 

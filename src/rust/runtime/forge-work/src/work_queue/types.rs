@@ -28,7 +28,10 @@ pub const DEFAULT_LEASE_TTL_SECS: u64 = 900;
 ///
 /// Authorization waits are NEVER a `WorkState`; they live exclusively in
 /// `forge_kernel.transition_block_decisions` (`block_kind = 'authorization_gate'`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum WorkState {
     Queued,
     InProgress,

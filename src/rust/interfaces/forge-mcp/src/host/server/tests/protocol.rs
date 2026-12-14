@@ -143,6 +143,16 @@ async fn wire_discovery_tools_resources_and_prompts_match_the_server_contract() 
             json!("wf-9"),
         ),
         ("forge://events/recent", "/events/0/sequence", json!(2000)),
+        (
+            "forge://telemetry/dora/mission-control/homelab",
+            "/dora_metrics/deployment_count",
+            json!(2),
+        ),
+        (
+            "forge://telemetry/toc/mission-control/homelab",
+            "/toc_telemetry/authorization_gate_summary/open_gate_decisions",
+            json!(1),
+        ),
     ] {
         let resource = wire.call("resources/read", json!({"uri":uri})).await;
         let entry = &resource["result"]["contents"][0];
@@ -151,6 +161,46 @@ async fn wire_discovery_tools_resources_and_prompts_match_the_server_contract() 
         let text: Value = serde_json::from_str(entry["text"].as_str().unwrap()).unwrap();
         assert_eq!(text.pointer(response_key), Some(&expected));
     }
+
+    let dora_call = wire
+        .call(
+            "tools/call",
+            json!({
+                "name": "forge.dora_metrics",
+                "arguments": {"owner_id": "mission-control", "project_alias": "homelab"}
+            }),
+        )
+        .await;
+    assert_eq!(dora_call["result"]["isError"], false);
+    assert_eq!(
+        dora_call["result"]["structuredContent"]["dora_metrics"]["change_fail_percentage"],
+        json!(50.0)
+    );
+
+    let toc_open = wire
+        .call(
+            "tools/call",
+            json!({
+                "name": "forge.toc_telemetry",
+                "arguments": {
+                    "owner_id": "mission-control",
+                    "project_alias": "homelab",
+                    "include_resolved_gates": false
+                }
+            }),
+        )
+        .await;
+    assert_eq!(toc_open["result"]["isError"], false);
+    let open_gates = toc_open["result"]["structuredContent"]["toc_telemetry"]
+        ["authorization_gate_dwell"]
+        .as_array()
+        .unwrap();
+    assert_eq!(open_gates.len(), 1);
+    assert_eq!(open_gates[0]["is_open"], json!(true));
+    assert_eq!(
+        toc_open["result"]["structuredContent"]["toc_telemetry"]["wip_aging"][0]["work_state"],
+        json!("stage3_rc")
+    );
     let unknown = wire
         .call("resources/read", json!({"uri":"forge://unknown"}))
         .await;

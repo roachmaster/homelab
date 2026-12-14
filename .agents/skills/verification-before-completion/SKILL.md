@@ -53,4 +53,11 @@ Finish with **artifact/revision; commands and results; review/scope check; skipp
 or blocked coverage; publication/CI state when relevant**. Avoid both unsupported
 success claims and implying that meaningful partial verification proves nothing.
 
+## FEBOK and SDLC evidence hooks
+
+- **Bind evidence to its SDLC stage and exact `candidate_tree_sha` (GOV-01, GOV-03)**: Never report Stage-1 unit or in-memory component results as `main_embedded_passed`, `rc_passed`, `deployed`, or `qa_passed`. Each of the five append-only `stage_facts` requires its own stage's verified artifact under the active `policy_version` and trusted verifier. See [Govern Forge SDLC](../govern-forge-sdlc/SKILL.md).
+- **Two-Evidence Merge Law and Stage-1 guards**: Stage-1 completion requires a passing unit test run and a passing in-memory component test report for the exact candidate tree, with applicable static guards (`boot-check`, `check-deps`, `check-reachability`, `check-credential-parity`, `validate-requirement`, `validate-comprehension`) executed inside the prescribed suites.
+- **Disposable PG16 registrar ratchet (Stage 2 / prereq-2)**: Where verification exercises PostgreSQL 16 views or persistence, seed test data strictly through production registrars and management enrollment rather than raw-SQL seed shortcuts, and report honestly if local PG16 (`initdb`) is absent (`FORGE_REQUIRE_DISPOSABLE_POSTGRES=1` owns the mandatory gate).
+- **Block authority (GOV-02)**: Report blockers against concrete prerequisites or persisted `TransitionBlockDecision` records (`transition`, `rule_id`, `policy_version`, `evidence_ref`, `resolution`); conversational holds carry no authority, and unresolved gaps remain explicitly disclosed rather than silently weakened.
+
 Adapted under MIT; [pinned source, reconstruction and changes](references/provenance.md).

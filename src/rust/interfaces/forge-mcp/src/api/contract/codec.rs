@@ -2,7 +2,8 @@
 
 use super::error::McError;
 use super::request::{
-    Decide, DrivePacketNotify, McRequest, WorkSubmit, DRIVE_PACKET_NOTIFY_TOOL, WORK_SUBMIT_TOOL,
+    Decide, DoraMetricsQuery, DrivePacketNotify, McRequest, TocTelemetryQuery, WorkSubmit,
+    DORA_METRICS_TOOL, DRIVE_PACKET_NOTIFY_TOOL, TOC_TELEMETRY_TOOL, WORK_SUBMIT_TOOL,
 };
 use super::response::McResponse;
 use serde_json::{json, Map, Value};
@@ -76,6 +77,26 @@ pub fn parse_tool_call(name: &str, args: &Value) -> Result<McRequest, McError> {
             })?;
             Ok(McRequest::DrivePacketNotify(Box::new(notify)))
         }
+        DORA_METRICS_TOOL => {
+            let query: DoraMetricsQuery =
+                serde_json::from_value(args.clone()).map_err(|e| McError::InvalidArgs {
+                    detail: format!("dora_metrics payload: {e}"),
+                })?;
+            query.validate().map_err(|message| McError::InvalidArgs {
+                detail: message.into(),
+            })?;
+            Ok(McRequest::DoraMetrics(query))
+        }
+        TOC_TELEMETRY_TOOL => {
+            let query: TocTelemetryQuery =
+                serde_json::from_value(args.clone()).map_err(|e| McError::InvalidArgs {
+                    detail: format!("toc_telemetry payload: {e}"),
+                })?;
+            query.validate().map_err(|message| McError::InvalidArgs {
+                detail: message.into(),
+            })?;
+            Ok(McRequest::TocTelemetry(query))
+        }
         _ => Err(McError::InvalidArgs {
             detail: format!("unknown tool '{name}'"),
         }),
@@ -92,5 +113,7 @@ pub fn response_to_json(response: &McResponse) -> Value {
         McResponse::Cancelled { task_id } => json!({ "cancelled": { "task_id": task_id } }),
         McResponse::Decided { task_id } => json!({ "decided": { "task_id": task_id } }),
         McResponse::DrivePacketNotified(receipt) => json!({ "drive_packet": receipt }),
+        McResponse::DoraMetrics(view) => json!({ "dora_metrics": view }),
+        McResponse::TocTelemetry(view) => json!({ "toc_telemetry": view }),
     }
 }

@@ -12,9 +12,11 @@ pub mod db;
 pub mod host;
 
 pub use contract::{
-    parse_tool_call, response_to_json, tool_descriptor, Decide, DrivePacketKind, DrivePacketNotify,
-    DrivePacketReceipt, EventView, McError, McRequest, McResponse, MissionControlPort,
-    ToolDescriptor, WorkSubmit, WorkView, WorkflowView, DRIVE_PACKET_NOTIFY_DESTINATION,
-    DRIVE_PACKET_NOTIFY_TOOL, TASK_AUTHORING_PROMPT, TOOLS, WORK_SUBMIT_DESTINATION,
-    WORK_SUBMIT_TOOL,
+    parse_tool_call, response_to_json, tool_descriptor, Decide, DefectEscapeView, DoraMetricsQuery,
+    DoraMetricsView, DrivePacketKind, DrivePacketNotify, DrivePacketReceipt, EventView, McError,
+    McRequest, McResponse, MissionControlPort, TocAuthorizationGateDwellView,
+    TocAuthorizationGateSummaryView, TocTelemetryQuery, TocTelemetryView, TocWipAgingView,
+    ToolDescriptor, WorkSubmit, WorkView, WorkflowView, DORA_METRICS_TOOL,
+    DRIVE_PACKET_NOTIFY_DESTINATION, DRIVE_PACKET_NOTIFY_TOOL, TASK_AUTHORING_PROMPT,
+    TOC_TELEMETRY_TOOL, TOOLS, WORK_SUBMIT_DESTINATION, WORK_SUBMIT_TOOL,
 };
