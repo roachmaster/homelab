@@ -46,6 +46,10 @@ pub(super) fn parse_json(raw: &[u8]) -> DeliveryResult<Value> {
         .map_err(|_| DeliveryError::value("Invalid JSON observation".to_string()))
 }
 
+type Stage1HeadReader = dyn Fn(&str, &str) -> DeliveryResult<Option<forge_ci_common::stage1_evidence::Stage1Head>>
+    + Send
+    + Sync;
+
 type MainDefectCheck = dyn Fn(&str, Option<&str>) -> DeliveryResult<bool> + Send + Sync;
 
 /// The trusted port: owns Git, the `forge-ci-service` verification port, and
@@ -68,6 +72,7 @@ pub struct TrustedDeliveryPort {
     >,
     spool_group: fn(&str) -> Option<u32>,
     main_defect_check: Option<Box<MainDefectCheck>>,
+    stage1_head: Option<Box<Stage1HeadReader>>,
     pass_files: Box<
         dyn IoClient<Request = PassProofRead, Response = Vec<u8>, Error = WorkError> + Send + Sync,
     >,
@@ -123,8 +128,19 @@ impl TrustedDeliveryPort {
             owner: effective_uid(),
             spool_group: group_id,
             main_defect_check: None,
+            stage1_head: None,
             pass_files: Box::new(ProtectedPassProofFiles),
         }
+    }
+
+    pub fn set_stage1_head_reader(
+        &mut self,
+        reader: impl Fn(&str, &str) -> DeliveryResult<Option<forge_ci_common::stage1_evidence::Stage1Head>>
+            + Send
+            + Sync
+            + 'static,
+    ) {
+        self.stage1_head = Some(Box::new(reader));
     }
 
     pub fn set_main_defect_check(

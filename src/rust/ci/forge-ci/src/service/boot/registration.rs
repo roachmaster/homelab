@@ -89,8 +89,12 @@ impl Factory<RunningCiService> for CiServiceFactory {
         self.config.validate().map_err(BootError::Configuration)?;
         let (listener, bound_addr) =
             bind_loopback(self.config.bind_addr).map_err(BootError::Bind)?;
-        let engine = SupervisorEngine::start(self.config.clone(), self.facade.clone())
-            .map_err(BootError::Ledger)?;
+        let engine = SupervisorEngine::start_with_stage1_evidence(
+            self.config.clone(),
+            self.facade.clone(),
+            self.stage1_evidence.clone(),
+        )
+        .map_err(BootError::Ledger)?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let srv_stop = Arc::clone(&stop);

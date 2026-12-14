@@ -3,8 +3,19 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Authority-stamped request for Stage-1 evidence. The legacy native verifier
-/// spool request does not carry dispatch authority and is a separate contract.
+/// Authority-stamped request for Stage-1 evidence, nested in native verifier packets.
+pub const STAGE1_STAMP_FIELD: &str = "stage1_evidence";
+
+/// Dispatch authority read from a single orchestration snapshot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stage1Head {
+    pub policy_version: String,
+    pub expected_version: i64,
+    pub expected_last_seq: i64,
+    pub expected_policy_digest: String,
+}
+
+/// Identity and authority for a Stage-1 evidence delivery.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionRequest {
@@ -17,6 +28,30 @@ pub struct ActionRequest {
     pub expected_last_seq: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_policy_digest: Option<String>,
+}
+
+impl ActionRequest {
+    /// Decode a present wire stamp. An explicit null or incomplete tuple is invalid.
+    pub fn decode_stamp(value: serde_json::Value) -> Result<Self, &'static str> {
+        let stamp: Self = serde_json::from_value(value).map_err(|_| "invalid_stage1_stamp")?;
+        if stamp.policy_version.trim().is_empty()
+            || stamp.policy_version.len() > 128
+            || stamp.expected_version < 1
+            || stamp.expected_last_seq < 1
+            || !stamp
+                .expected_policy_digest
+                .as_deref()
+                .is_some_and(|digest| {
+                    digest.len() == 64
+                        && digest
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                })
+        {
+            return Err("invalid_stage1_stamp");
+        }
+        Ok(stamp)
+    }
 }
 
 /// Snapshot issued by the admitting authority for one evidence append.

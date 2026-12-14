@@ -5,6 +5,13 @@ use crate::service::config::{ServiceConfig, ServiceMode};
 use crate::service::ledger::{
     DurableLedger, EnqueueRequest, LedgerError, RunCompletion, RunRecord, RunStatus, Verdict,
 };
+use crate::verifier::{
+    ActionRequest as NativeRequest, Stage1EvidenceDelivery, Stage1EvidenceRecorder,
+};
+use forge_ci_common::stage1_evidence::{
+    ActionRequest as Stage1Stamp, Stage1EvidenceRule, Stage1Report, Stage1Verdict,
+    STAGE1_STAMP_FIELD,
+};
 use forge_ci_common::strict_json::strict_parse;
 use forge_clients::boot::FacadeProvider;
 use forge_clients::fs::{FsError, FsOps};
@@ -35,6 +42,7 @@ struct WakeState {
 /// Supervised single-slot execution engine backed by [`DurableLedger`] and [`FacadeProvider`].
 pub struct SupervisorEngine {
     config: ServiceConfig,
+    stage1_evidence: Option<Stage1EvidenceRecorder>,
     facade: FacadeProvider,
     ledger: Arc<Mutex<DurableLedger>>,
     wake: Arc<(Mutex<WakeState>, Condvar)>,
@@ -61,6 +69,14 @@ pub fn now_ms() -> u64 {
 impl SupervisorEngine {
     /// Load durable state from `config.state_dir` and start the single-slot FIFO worker thread.
     pub fn start(config: ServiceConfig, facade: FacadeProvider) -> Result<Arc<Self>, LedgerError> {
+        Self::start_with_stage1_evidence(config, facade, None)
+    }
+
+    pub(crate) fn start_with_stage1_evidence(
+        config: ServiceConfig,
+        facade: FacadeProvider,
+        stage1_evidence: Option<Stage1EvidenceRecorder>,
+    ) -> Result<Arc<Self>, LedgerError> {
         config
             .validate()
             .map_err(|err| LedgerError::InvalidRequest(err.to_string()))?;
@@ -81,6 +97,7 @@ impl SupervisorEngine {
 
         let engine = Arc::new(Self {
             config,
+            stage1_evidence,
             facade,
             ledger: Arc::new(Mutex::new(ledger)),
             wake: Arc::new((Mutex::new(WakeState::default()), Condvar::new())),
@@ -508,7 +525,9 @@ impl SupervisorEngine {
         };
 
         if status == RunStatus::Passed {
-            if let Some(reason) = verify_result_receipt(fs, &self.config, record) {
+            if let Some(reason) =
+                verify_result_receipt(fs, &self.config, record, self.stage1_evidence.as_ref())
+            {
                 status = RunStatus::Failed;
                 verdict = Verdict::Failed;
                 cleanup_confirmed = false;
@@ -637,6 +656,7 @@ fn verify_result_receipt(
     fs: &dyn FsOps,
     config: &ServiceConfig,
     record: &RunRecord,
+    recorder: Option<&Stage1EvidenceRecorder>,
 ) -> Option<String> {
     let receipt_path = config
         .results_root
@@ -694,9 +714,278 @@ fn verify_result_receipt(
     if parsed.get("status").and_then(serde_json::Value::as_str) != Some("passed") {
         return Some("receipt_status_failed".to_string());
     }
-    None
+    record_stage1_receipt(fs, config, record, recorder, &parsed).err()
+}
+
+fn record_stage1_receipt(
+    fs: &dyn FsOps,
+    config: &ServiceConfig,
+    record: &RunRecord,
+    recorder: Option<&Stage1EvidenceRecorder>,
+    receipt: &serde_json::Value,
+) -> Result<(), String> {
+    let stamp = receipt
+        .get(STAGE1_STAMP_FIELD)
+        .cloned()
+        .map(Stage1Stamp::decode_stamp)
+        .transpose()?;
+    let capture = config
+        .results_root
+        .join(format!("{}.captured-request.json", record.action_id));
+    let raw = match fs.read_bytes(capture) {
+        Ok(raw) if raw.len() <= 65536 => raw,
+        Err(FsError::NotFound(_)) if stamp.is_none() => return Ok(()),
+        _ => return Err("stage1_request_capture_unavailable".into()),
+    };
+    let (request, expected) = NativeRequest::admit_packet(&raw)?;
+    if stamp != expected {
+        return Err("stage1_receipt_stamp_mismatch".into());
+    }
+    let Some(mut stamp) = stamp else {
+        return Ok(());
+    };
+    let request_digest = format!("{:x}", Sha256::digest(&raw));
+    if request.action_id != record.action_id
+        || request.branch_scope != record.branch_scope
+        || request.verification_profile != record.verification_profile
+        || receipt["request_sha256"].as_str() != Some(&request_digest)
+        || receipt["candidate_tree"].as_str() != Some(&stamp.candidate_tree_sha)
+        || receipt["candidate_commit"].as_str() != Some(&stamp.candidate_commit)
+        || receipt["correlation_id"].as_str() != Some(&stamp.orchestration_correlation_id)
+    {
+        return Err("stage1_receipt_identity_mismatch".into());
+    }
+
+    forge_ci_common::native_policy::native_stage_evidence(
+        &record.branch_scope,
+        &receipt["checks"],
+        None,
+    )
+    .map_err(|error| format!("stage1_receipt_checks_invalid: {error}"))?;
+    let recorder = recorder.ok_or("stage1_evidence_recorder_unavailable")?;
+    let next_version = stamp
+        .expected_version
+        .checked_add(1)
+        .ok_or("invalid_stage1_stamp")?;
+    let next_seq = stamp
+        .expected_last_seq
+        .checked_add(1)
+        .ok_or("invalid_stage1_stamp")?;
+    // These are the fixed native Stage-1 suites enrolled by kernel management.
+    // PostgreSQL independently checks suite, profile and policy on each append.
+    for (rule, suite) in [
+        (Stage1EvidenceRule::UnitTestRun, "unit"),
+        (Stage1EvidenceRule::ComponentTestReport, "component"),
+    ] {
+        let locator = format!("stage1/{}/{suite}", stamp.action_id);
+        let hash = Sha256::digest(locator.as_bytes());
+        let mut bytes = [0; 16];
+        bytes.copy_from_slice(&hash[..16]);
+        let sub_event_id = uuid::Builder::from_custom_bytes(bytes)
+            .into_uuid()
+            .to_string();
+        let appended = recorder
+            .record(
+                &stamp,
+                Stage1EvidenceDelivery {
+                    rule,
+                    sub_event_id,
+                    idempotency_key: locator.clone(),
+                    locator,
+                    report: Stage1Report {
+                        schema_version: 1,
+                        policy_version: stamp.policy_version.clone(),
+                        suite: suite.into(),
+                        execution_profile: "stage1".into(),
+                        candidate_tree_sha: stamp.candidate_tree_sha.clone(),
+                        result: Stage1Verdict::Passed,
+                    },
+                },
+            )
+            .map_err(|error| format!("stage1_evidence_append_failed: {error}"))?;
+        if rule == Stage1EvidenceRule::UnitTestRun {
+            if appended.version != next_version || appended.seq != next_seq {
+                return Err("stage1_evidence_append_head_mismatch".into());
+            }
+            stamp.expected_version = appended.version;
+            stamp.expected_last_seq = appended.seq;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 #[path = "engine_test.rs"]
 mod tests;
+
+#[cfg(test)]
+mod stage1_receipt_tests {
+    use super::*;
+    use forge_ci_common::native_policy::{native_phases_for_scope, NATIVE_PROFILE};
+    use forge_ci_common::stage1_evidence::{
+        AppendStage1Evidence, Stage1AppendError, Stage1AppendReceipt, Stage1EvidenceAppend,
+    };
+    use forge_clients::boot::{register, CoreMode, FacadeConfig};
+    use forge_clients::fs::MemoryFsClient;
+    use forge_clients::process::{MemoryProcessSession, StreamKind};
+    use forge_core::{bootstrap::Registry, provider::Factory};
+    use serde_json::json;
+
+    #[derive(Default)]
+    struct AppendLog(Mutex<Vec<AppendStage1Evidence>>);
+
+    impl Stage1EvidenceAppend for AppendLog {
+        fn append(
+            &self,
+            command: &AppendStage1Evidence,
+        ) -> Result<Stage1AppendReceipt, Stage1AppendError> {
+            self.0.lock().unwrap().push(command.clone());
+            Ok(Stage1AppendReceipt {
+                version: command.binding.expected_version + 1,
+                seq: command.binding.expected_last_seq + 1,
+                authenticated_verifier: "forge-ci-verifier".into(),
+                artifact_sha256: "c".repeat(64),
+                frozen_policy_digest: "d".repeat(64),
+            })
+        }
+    }
+
+    #[test]
+    fn supervisor_records_only_valid_successful_stamped_subprocess_receipts() {
+        let fs = MemoryFsClient::new();
+        let process = MemoryProcessSession::new();
+        let facade_config = FacadeConfig::empty()
+            .with_fs(CoreMode::Memory(fs.clone()))
+            .with_process_session(CoreMode::Memory(process.clone()));
+        let frozen = Registry::new()
+            .register(register(facade_config).unwrap())
+            .unwrap()
+            .freeze()
+            .unwrap();
+        let ((), factory) = frozen.into_factories();
+        let cfg = ServiceConfig::default_for_state_dir("/state", "test-token-0123456789");
+        let results_root = cfg.results_root.clone();
+        let log = Arc::new(AppendLog::default());
+        let engine = SupervisorEngine::start_with_stage1_evidence(
+            cfg,
+            factory.create().unwrap(),
+            Some(Stage1EvidenceRecorder::new(log.clone())),
+        )
+        .unwrap();
+        let scope = "branch/feature-codex";
+        let checks: Vec<_> = native_phases_for_scope(scope)
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(index, phase)| json!({"index": index, "argv": phase.argv, "returncode": 0}))
+            .collect();
+        for (index, exit, variant, status) in [
+            (1, 0, "malformed", RunStatus::Failed),
+            (2, 0, "missing", RunStatus::Failed),
+            (3, 1, "denied", RunStatus::Failed),
+            (4, 0, "legacy", RunStatus::Passed),
+            (5, 0, "valid", RunStatus::Passed),
+        ] {
+            let action = format!("00000000-0000-4000-8000-{index:012}");
+            let stamp = json!({
+                "action_id": action,
+                "orchestration_correlation_id": "00000000-0000-4000-8000-000000000010",
+                "candidate_commit": "a".repeat(40),
+                "candidate_tree_sha": "b".repeat(40),
+                "policy_version": "stage1-1",
+                "expected_version": 8,
+                "expected_last_seq": 9,
+                "expected_policy_digest": "d".repeat(64)
+            });
+            let mut packet = json!({
+                "version": 4,
+                "action_id": action,
+                "workflow_id": action,
+                "project_alias": "homelab",
+                "candidate_commit": stamp["candidate_commit"],
+                "candidate_tree": stamp["candidate_tree_sha"],
+                "expected_main": "c".repeat(40),
+                "gate_manifest_sha256": "manifest",
+                "bundle_sha256": "e".repeat(64),
+                "verification_profile": NATIVE_PROFILE,
+                "correlation_id": stamp["orchestration_correlation_id"],
+                "branch_scope": scope
+            });
+            if variant != "legacy" {
+                packet[STAGE1_STAMP_FIELD] = stamp.clone();
+            }
+            let raw = serde_json::to_vec(&packet).unwrap();
+            let mut receipt = json!({
+                "action_id": action,
+                "candidate_commit": packet["candidate_commit"],
+                "candidate_tree": packet["candidate_tree"],
+                "correlation_id": packet["correlation_id"],
+                "branch_scope": scope,
+                "verification_profile": NATIVE_PROFILE,
+                "request_sha256": format!("{:x}", Sha256::digest(&raw)),
+                "cleanup_confirmed": true,
+                "status": if exit == 0 { "passed" } else { "failed" },
+                "checks": checks
+            });
+            match variant {
+                "valid" | "denied" => receipt[STAGE1_STAMP_FIELD] = stamp,
+                "malformed" => receipt[STAGE1_STAMP_FIELD] = json!({"expected_version": "8"}),
+                _ => {}
+            }
+            fs.seed_file(
+                results_root.join(format!("{action}.captured-request.json")),
+                raw,
+            );
+            fs.seed_file(
+                results_root.join(format!("{action}.json")),
+                serde_json::to_vec(&receipt).unwrap(),
+            );
+            process.push_session(
+                vec![
+                    (StreamKind::Stdout, StreamEvent::Eof),
+                    (StreamKind::Stderr, StreamEvent::Eof),
+                ],
+                ExitStatus::Exited(exit),
+            );
+            let (run, _) = engine
+                .submit(action, scope.into(), NATIVE_PROFILE.into(), None)
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let record = engine.get_by_run(run.run_number).unwrap();
+                if record.status.is_terminal() {
+                    assert_eq!(
+                        record.status, status,
+                        "{variant}: {:?}",
+                        record.failure_reason
+                    );
+                    break;
+                }
+                assert!(Instant::now() < deadline, "run did not finish: {variant}");
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(
+                log.0.lock().unwrap().len(),
+                if variant == "valid" { 2 } else { 0 }
+            );
+        }
+        engine.stop();
+        let calls = log.0.lock().unwrap();
+        assert_eq!(calls[0].rule, Stage1EvidenceRule::UnitTestRun);
+        assert_eq!(calls[1].rule, Stage1EvidenceRule::ComponentTestReport);
+        assert_eq!(
+            (
+                calls[0].binding.expected_version,
+                calls[0].binding.expected_last_seq
+            ),
+            (8, 9)
+        );
+        assert_eq!(
+            (
+                calls[1].binding.expected_version,
+                calls[1].binding.expected_last_seq
+            ),
+            (9, 10)
+        );
+    }
+}

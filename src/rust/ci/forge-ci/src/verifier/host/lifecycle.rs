@@ -163,7 +163,7 @@ impl<
             accounts.fs_submitter_uid,
             65536,
         )?;
-        let request: ActionRequest = strict(&raw)?;
+        let (request, stage1_stamp) = ActionRequest::admit_packet(&raw)?;
         request.validate(action, &self.config)?;
         if let Some(candidate) = candidate {
             order2::check_request(&request, candidate)?;
@@ -706,6 +706,9 @@ impl<
             || self.config.policy_sha256 == forge_ci_common::native_policy::peer_policy_sha256()
         {
             result["policy_sha256"] = json!(self.config.policy_sha256);
+        }
+        if let Some(stamp) = stage1_stamp {
+            result[forge_ci_common::stage1_evidence::STAGE1_STAMP_FIELD] = json!(stamp);
         }
         if let Some(counts) = workspace_lines {
             result["workspace_line_coverage"] = json!(counts);

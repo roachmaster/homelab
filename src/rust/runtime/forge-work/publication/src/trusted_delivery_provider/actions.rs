@@ -161,8 +161,12 @@ impl TrustedDeliveryPort {
         )?);
         let jenkins_gid = (self.spool_group)("jenkins")
             .ok_or_else(|| DeliveryError::value("Unknown jenkins group".to_string()))?;
-        let record =
+        let mut record =
             submission_request_record(request, &plan, &branch_scope, &sha256_hex(&bundle))?;
+        if plan.profile == forge_ci_common::native_policy::NATIVE_PROFILE && plan.scope == "branch"
+        {
+            self.stamp_submission(&path, &mut record)?;
+        }
         let mut encoded = canonical_bytes(&record);
         encoded.push(b'\n');
         let result = self
@@ -188,6 +192,56 @@ impl TrustedDeliveryPort {
             return value_error("Verifier packet was not confirmed");
         }
         Ok((path, record))
+    }
+
+    fn stamp_submission(&self, path: &std::path::Path, record: &mut Value) -> DeliveryResult<()> {
+        use forge_ci_common::stage1_evidence::{ActionRequest, STAGE1_STAMP_FIELD};
+
+        // A committed packet is the authority for retries, even after the head advances.
+        let committed = crate::publication::durable_files::verification_packet::read_committed(
+            path,
+        )
+        .map_err(|error| {
+            if error.kind() == std::io::ErrorKind::WouldBlock {
+                DeliveryError::Unavailable("verifier packet is still being staged".into())
+            } else {
+                DeliveryError::value("Unable to inspect committed verifier packet")
+            }
+        })?;
+        if let Some(raw) = committed {
+            let previous = parse_json(&raw)?;
+            if let Some(value) = previous.get(STAGE1_STAMP_FIELD) {
+                ActionRequest::decode_stamp(value.clone()).map_err(DeliveryError::value)?;
+                record[STAGE1_STAMP_FIELD] = value.clone();
+            }
+            // PublishVerificationPacket still compares the entire immutable envelope.
+            return Ok(());
+        }
+
+        let Some(read_head) = &self.stage1_head else {
+            return Ok(());
+        };
+        let project = record["project_alias"]
+            .as_str()
+            .ok_or_else(|| DeliveryError::value("Missing admitted verifier project"))?;
+        let correlation = record["correlation_id"].as_str().unwrap_or_default();
+        let head = read_head(project, correlation)?
+            .ok_or_else(|| DeliveryError::value("Missing admitted Stage-1 binding"))?;
+        let stamp = ActionRequest {
+            action_id: record["action_id"].as_str().unwrap_or_default().into(),
+            orchestration_correlation_id: correlation.into(),
+            candidate_commit: record["candidate_commit"]
+                .as_str()
+                .unwrap_or_default()
+                .into(),
+            candidate_tree_sha: record["candidate_tree"].as_str().unwrap_or_default().into(),
+            policy_version: head.policy_version,
+            expected_version: head.expected_version,
+            expected_last_seq: head.expected_last_seq,
+            expected_policy_digest: Some(head.expected_policy_digest),
+        };
+        record[STAGE1_STAMP_FIELD] = json!(stamp);
+        Ok(())
     }
 
     pub fn verify(
