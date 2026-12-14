@@ -517,6 +517,7 @@ fn helm_upgrade_install_enforces_dry_run_preflight_and_aborts_before_mutation() 
     // Preflight passes -> real apply follows, plus template, status, uninstall work.
     let (mem, rec, _, helm) = make_spy_clients(&cfg);
     mem.push_exit(0, b"dry-run ok", b"");
+    mem.push_exit(0, br#"{"manifest":""}"#, b"");
     mem.push_exit(0, b"deployed rev 1", b"");
     let up = HelmUpgradeInstallTask::new(cfg.helm.clone(), helm.clone())
         .run(HelmUpgradeInstallInput {
@@ -534,15 +535,21 @@ fn helm_upgrade_install_enforces_dry_run_preflight_and_aborts_before_mutation() 
         })
         .unwrap();
     assert!(up.preflight_executed && !up.dry_run_only);
-    assert_eq!(rec.entries().len(), 2);
+    assert_eq!(rec.entries().len(), 3);
     assert!(rec.entries()[0]
         .request
         .argv
         .contains(&"--dry-run=server".to_string()));
-    assert!(!rec.entries()[1]
+    assert!(!rec.entries()[2]
         .request
         .argv
         .contains(&"--dry-run=server".to_string()));
+
+    assert!(rec.entries()[2]
+        .request
+        .argv
+        .iter()
+        .any(|arg| arg == "--rollback-on-failure"));
 
     mem.push_exit(0, SAMPLE_VALID_MANIFEST, b"");
     let tmpl = HelmTemplateTask::new(cfg.helm.clone(), helm.clone())
@@ -630,6 +637,7 @@ fn service_health_and_gated_live_smoke_prove_receipts_and_fail_closed_cleanup() 
     mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b""); // get nodes
     mem.push_exit(0, b"namespace/forge-hello-smoke-1 created", b""); // create ns
     mem.push_exit(0, b"dry-run ok", b""); // upgrade --dry-run
+    mem.push_exit(0, br#"{"manifest":""}"#, b""); // inspect upgrade strategy
     mem.push_exit(0, b"deployed", b""); // upgrade
     mem.push_exit(0, b"condition met", b""); // kubectl wait
     push_healthy_service_checks(&mem);
@@ -672,6 +680,7 @@ fn service_health_and_gated_live_smoke_prove_receipts_and_fail_closed_cleanup() 
     mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
     mem.push_exit(0, b"created", b"");
     mem.push_exit(0, b"dry-run ok", b"");
+    mem.push_exit(0, br#"{"manifest":""}"#, b""); // inspect upgrade strategy
     mem.push_exit(0, b"deployed", b"");
     mem.push_exit(0, b"condition met", b"");
     http.push_ok(503, r#"{"status":"not_ready"}"#); // /healthz fails!
@@ -706,6 +715,7 @@ fn service_health_and_gated_live_smoke_prove_receipts_and_fail_closed_cleanup() 
     mem.push_exit(0, r#"{"items":[{"metadata":{"name":"mission-control"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}"#, b"");
     mem.push_exit(0, b"created", b"");
     mem.push_exit(0, b"dry-run ok", b"");
+    mem.push_exit(0, br#"{"manifest":""}"#, b""); // inspect upgrade strategy
     mem.push_exit(0, b"deployed", b"");
     mem.push_exit(0, b"condition met", b"");
     push_healthy_service_checks(&mem);
@@ -817,4 +827,110 @@ fn failed_migration_preflight_withholds_apply_grants_and_service_changes() {
         calls[1].request.stdin,
         StdinPolicy::Bytes(preview.into_bytes())
     );
+}
+
+#[test]
+fn helm_upgrade_prepatches_only_a_live_rolling_update_deployment() {
+    let mut cfg = K8sConfig::default();
+    cfg.helm.kubeconfig_path = Some(PathBuf::from("/etc/forge/test-kubeconfig"));
+    cfg.helm.kube_context = Some("fixture".into());
+    for (live_strategy, owner, expected_patch, patch_succeeds) in [
+        (Some("RollingUpdate"), "forge-pg-proxy", true, true),
+        (Some("Recreate"), "forge-pg-proxy", false, true),
+        (None, "forge-pg-proxy", false, true),
+        (Some("RollingUpdate"), "different-release", false, true),
+        (Some("RollingUpdate"), "forge-pg-proxy", true, false),
+    ] {
+        let (mem, rec, _, helm) = make_spy_clients(&cfg);
+        let rendered = serde_json::json!({"manifest": r#"
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: forge-pg-proxy
+spec:
+  strategy:
+    type: Recreate
+"#});
+        let live = serde_json::json!({
+            "metadata": {
+                "resourceVersion": "42",
+                "annotations": {
+                    "meta.helm.sh/release-name": owner,
+                    "meta.helm.sh/release-namespace": "database"
+                },
+            },
+            "spec": {"strategy": {"type": live_strategy}},
+        });
+        mem.push_exit(0, b"preflight ok", b"");
+        mem.push_exit(0, rendered.to_string().as_bytes(), b"");
+        let lookup_output = live_strategy.map(|_| live.to_string()).unwrap_or_default();
+        mem.push_exit(0, lookup_output.as_bytes(), b"");
+        if expected_patch {
+            if patch_succeeds {
+                mem.push_exit(0, b"patched", b"");
+            } else {
+                mem.push_exit(1, b"", b"resource version conflict");
+            }
+        }
+        if patch_succeeds {
+            mem.push_exit(0, b"deployed", b"");
+        }
+
+        let output =
+            HelmUpgradeInstallTask::new(cfg.helm.clone(), helm).run(HelmUpgradeInstallInput {
+                release: "forge-pg-proxy".into(),
+                chart_dir: PathBuf::from("forge-runtime"),
+                namespace: "database".into(),
+                values_files: vec![],
+                set_values: BTreeMap::new(),
+                set_string_values: BTreeMap::new(),
+                dry_run: false,
+                atomic: false,
+                wait: false,
+                timeout_secs: 60,
+                create_namespace: false,
+            });
+        let entries = rec.entries();
+        assert_eq!(
+            entries.len(),
+            3 + usize::from(expected_patch) + usize::from(patch_succeeds)
+        );
+        let inspection = &entries[1].request.argv;
+        assert!(inspection.iter().any(|arg| arg == "--dry-run=server"));
+        assert!(inspection.iter().any(|arg| arg == "--hide-secret"));
+        assert!(inspection.ends_with(&["--output".into(), "json".into()]));
+        assert!(entries[2].request.argv.iter().any(|arg| arg == "get"));
+        if expected_patch {
+            let argv = &entries[3].request.argv;
+            assert!(argv.windows(4).any(|args| {
+                args == ["patch", "deployment.apps", "forge-pg-proxy", "--type=merge"]
+            }));
+            assert!(argv
+                .windows(2)
+                .any(|args| { args == ["--kubeconfig", "/etc/forge/test-kubeconfig"] }));
+            assert!(argv.windows(2).any(|args| args == ["--context", "fixture"]));
+            let patch: serde_json::Value = serde_json::from_str(argv.last().unwrap()).unwrap();
+            assert_eq!(
+                patch,
+                serde_json::json!({
+                    "metadata": {"resourceVersion": "42"},
+                    "spec": {"strategy": {"type": "Recreate", "rollingUpdate": null}},
+                })
+            );
+        }
+        if !patch_succeeds {
+            assert!(output
+                .unwrap_err()
+                .to_string()
+                .contains("resource version conflict"));
+            continue;
+        }
+        assert_eq!(output.unwrap().output, "deployed");
+        let upgrade = &entries.last().unwrap().request.argv;
+        assert_eq!(upgrade[0], "helm");
+        assert!(upgrade
+            .windows(3)
+            .any(|args| args == ["upgrade", "--install", "forge-pg-proxy"]));
+        assert!(!upgrade.iter().any(|arg| arg.starts_with("--dry-run")));
+    }
 }
