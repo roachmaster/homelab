@@ -1,3 +1,4 @@
+#![cfg(feature = "test-doubles")]
 //! Q17 Slice 2 scripted-transaction behavioral tests for `forge-postgres` DAOs:
 //! - `PgWorkQueueStore` (`dao/work_queue.rs`)
 //! - `PgDefectDlqStore` RCA & DLQ (`dao/defect_rca.rs`, `dao/defect_dlq.rs`)
