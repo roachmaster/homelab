@@ -1,3 +1,4 @@
+#![cfg(all(feature = "worker", feature = "publication"))]
 //! Q17 Slice 2 behavioral tests for `forge_work::work_queue`,
 //! `forge_work::worker::cli_parser`, and `forge_work::publication::cicd_artifacts`.
 
