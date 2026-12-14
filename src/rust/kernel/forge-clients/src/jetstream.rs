@@ -257,9 +257,116 @@ pub(crate) fn failed(operation: &str) -> JetStreamError {
     JetStreamError(format!("JetStream {operation} failed"))
 }
 
+pub const RELEASE_RECOVERY_SUBJECT: &str = "forge.kernel.release.recovery";
+pub const ORCHESTRATOR_INBOX_PREFIX: &str = "_INBOX.orchestrator";
+
+fn concrete_subject(subject: &str) -> Result<(), JetStreamError> {
+    if subject.split('.').any(str::is_empty)
+        || subject.bytes().any(|byte| {
+            byte.is_ascii_whitespace() || byte.is_ascii_control() || matches!(byte, b'*' | b'>')
+        })
+    {
+        return Err(failed("invalid concrete core subject"));
+    }
+    Ok(())
+}
+
+fn orchestrator_reply_subject(subject: &str) -> Result<(), JetStreamError> {
+    concrete_subject(subject)?;
+    if !subject
+        .strip_prefix(ORCHESTRATOR_INBOX_PREFIX)
+        .is_some_and(|suffix| suffix.starts_with('.'))
+    {
+        return Err(failed("reply outside orchestrator inbox"));
+    }
+    Ok(())
+}
+
+struct CoreConnection {
+    runtime: tokio::runtime::Runtime,
+    client: async_nats::Client,
+}
+
+/// One-shot capability for responding to a single inbound request.
+///
+/// The caller supplies only the payload. The inbox comes from the request.
+/// ```compile_fail
+/// use forge_clients::jetstream::ReplyHandle;
+/// fn redirect(handle: ReplyHandle) {
+///     handle.reply("_INBOX.orchestrator.another-request", Vec::new());
+/// }
+/// ```
+pub struct ReplyHandle {
+    connection: Arc<CoreConnection>,
+    subject: async_nats::Subject,
+}
+
+impl ReplyHandle {
+    pub fn reply(self, payload: Vec<u8>) -> Result<(), JetStreamError> {
+        self.connection.runtime.block_on(async {
+            tokio::time::timeout(TIMEOUT, async {
+                self.connection
+                    .client
+                    .publish(self.subject, payload.into())
+                    .await
+                    .map_err(|_| failed("reply publish"))?;
+                self.connection
+                    .client
+                    .flush()
+                    .await
+                    .map_err(|_| failed("reply flush"))
+            })
+            .await
+            .map_err(|_| failed("reply timeout"))?
+        })
+    }
+}
+
+pub struct CoreRequest {
+    pub payload: Vec<u8>,
+    pub reply: ReplyHandle,
+}
+
+pub struct CoreSubscription {
+    connection: Arc<CoreConnection>,
+    subscriber: async_nats::Subscriber,
+}
+
+impl CoreSubscription {
+    /// Receive one request. Messages without an admitted reply route are discarded.
+    pub fn receive(&mut self, wait: Duration) -> Result<Option<CoreRequest>, JetStreamError> {
+        use futures_util::StreamExt;
+
+        let received = self.connection.runtime.block_on(async {
+            tokio::time::timeout(wait, async {
+                while let Some(message) = self.subscriber.next().await {
+                    if let Some(subject) = message.reply {
+                        if orchestrator_reply_subject(subject.as_str()).is_ok() {
+                            return Ok(CoreRequest {
+                                payload: message.payload.to_vec(),
+                                reply: ReplyHandle {
+                                    connection: Arc::clone(&self.connection),
+                                    subject,
+                                },
+                            });
+                        }
+                    }
+                }
+                Err(failed("core subscription closed"))
+            })
+            .await
+        });
+        match received {
+            Ok(result) => result.map(Some),
+            Err(_) => Ok(None),
+        }
+    }
+}
+
 pub struct JetStreamSession {
     identity: Arc<()>,
     driver: Arc<dyn JetStreamDriver>,
+    core: Option<Arc<CoreConnection>>,
 }
 
 impl JetStreamSession {
@@ -272,6 +379,104 @@ impl JetStreamSession {
         Ok(Self {
             identity: Arc::new(()),
             driver: Arc::new(driver),
+            core: None,
+        })
+    }
+
+    /// Opt in to core request/reply using the same credentials as the JetStream session.
+    pub fn connect_with_core(
+        endpoint: &str,
+        credentials: Credentials,
+        inbox_prefix: &str,
+    ) -> Result<Self, JetStreamError> {
+        if credentials.username.trim().is_empty() || credentials.password.trim().is_empty() {
+            return Err(failed("missing core credentials"));
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .map_err(|_| failed("core runtime startup"))?;
+        let client = runtime
+            .block_on(async {
+                tokio::time::timeout(
+                    TIMEOUT,
+                    async_nats::ConnectOptions::new()
+                        .user_and_password(
+                            credentials.username.clone(),
+                            credentials.password.clone(),
+                        )
+                        .custom_inbox_prefix(inbox_prefix)
+                        .connection_timeout(TIMEOUT)
+                        .connect(endpoint),
+                )
+                .await
+            })
+            .map_err(|_| failed("core connection timeout"))?
+            .map_err(|_| failed("core authentication or connection"))?;
+        let mut session = Self::connect(endpoint, credentials, inbox_prefix)?;
+        session.core = Some(Arc::new(CoreConnection { runtime, client }));
+        Ok(session)
+    }
+
+    /// Issue an exact-subject core NATS request within the supplied deadline.
+    pub fn request(
+        &self,
+        subject: &str,
+        payload: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, JetStreamError> {
+        concrete_subject(subject)?;
+        if timeout.is_zero() {
+            return Err(failed("invalid core request timeout"));
+        }
+        let core = self
+            .core
+            .as_ref()
+            .ok_or_else(|| failed("core transport unavailable"))?;
+        core.runtime.block_on(async {
+            let request = async_nats::Request::new()
+                .inbox(core.client.new_inbox())
+                .payload(payload.into())
+                .timeout(Some(timeout));
+            tokio::time::timeout(
+                timeout,
+                core.client.send_request(subject.to_owned(), request),
+            )
+            .await
+            .map_err(|_| failed("core request timeout"))?
+            .map(|message| message.payload.to_vec())
+            .map_err(|_| failed("core request"))
+        })
+    }
+
+    /// Subscribe to one exact subject. Only requests with concrete orchestrator
+    /// reply inboxes can yield a reply capability.
+    pub fn subscribe_core(&self, subject: &str) -> Result<CoreSubscription, JetStreamError> {
+        concrete_subject(subject)?;
+        let core = self
+            .core
+            .as_ref()
+            .ok_or_else(|| failed("core transport unavailable"))?;
+        let subscriber = core.runtime.block_on(async {
+            tokio::time::timeout(TIMEOUT, async {
+                let subscriber = core
+                    .client
+                    .subscribe(subject.to_owned())
+                    .await
+                    .map_err(|_| failed("core subscribe"))?;
+                core.client
+                    .flush()
+                    .await
+                    .map_err(|_| failed("core subscribe flush"))?;
+                Ok(subscriber)
+            })
+            .await
+            .map_err(|_| failed("core subscribe timeout"))?
+        })?;
+        Ok(CoreSubscription {
+            connection: Arc::clone(core),
+            subscriber,
         })
     }
 
@@ -281,6 +486,7 @@ impl JetStreamSession {
         Self {
             identity: Arc::new(()),
             driver: Arc::new(driver),
+            core: None,
         }
     }
 
@@ -751,3 +957,112 @@ impl IoClient for SystemJetStream {
 #[cfg(test)]
 #[path = "jetstream_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod core_subject_tests {
+    use super::*;
+
+    #[test]
+    fn both_core_entrypoints_reject_wildcards_before_transport_access() {
+        let session = JetStreamSession::from_scripted(memory::ScriptedJetStreamDriver::new());
+        for subject in ["*", ">", "forge.*.recovery", "forge.kernel.>"] {
+            let request = session.request(subject, Vec::new(), TIMEOUT).unwrap_err();
+            let subscribe = session.subscribe_core(subject).err().unwrap();
+            assert_eq!(
+                request.to_string(),
+                "JetStream invalid concrete core subject failed"
+            );
+            assert_eq!(subscribe.to_string(), request.to_string());
+        }
+    }
+
+    #[test]
+    fn core_connect_requires_both_credentials_before_transport_access() {
+        for (username, password) in [("", "password"), ("responder", ""), ("responder", "  ")] {
+            let error = JetStreamSession::connect_with_core(
+                "invalid endpoint",
+                Credentials {
+                    username: username.into(),
+                    password: password.into(),
+                },
+                ORCHESTRATOR_INBOX_PREFIX,
+            )
+            .err()
+            .expect("empty credentials must fail before the endpoint is used");
+            assert_eq!(error.to_string(), "JetStream missing core credentials failed");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a disposable NATS server with the deployment release recovery ACLs"]
+    fn core_round_trip_against_scoped_broker() {
+        fn connect(
+            endpoint: &str,
+            username: &str,
+            password: &str,
+            inbox_prefix: &str,
+        ) -> Result<JetStreamSession, JetStreamError> {
+            JetStreamSession::connect_with_core(
+                endpoint,
+                Credentials {
+                    username: username.into(),
+                    password: password.into(),
+                },
+                inbox_prefix,
+            )
+        }
+
+        let endpoint = std::env::var("FORGE_CORE_ACL_FIXTURE_URL").unwrap();
+        let connect_orchestrator_inbox =
+            |username, password| connect(&endpoint, username, password, ORCHESTRATOR_INBOX_PREFIX);
+        assert!(connect_orchestrator_inbox("release-recovery-responder", "wrong").is_err());
+        assert!(connect_orchestrator_inbox("release-recovery-responder", "").is_err());
+        let responder =
+            connect_orchestrator_inbox("release-recovery-responder", "test-responder").unwrap();
+        let requester = connect_orchestrator_inbox("orchestrator", "test-orchestrator").unwrap();
+        let denied = connect(&endpoint, "guardian", "test-guardian", "_INBOX.FORGE.GUARDIAN")
+            .unwrap();
+        let mut subscription = responder.subscribe_core(RELEASE_RECOVERY_SUBJECT).unwrap();
+        let wait = Duration::from_millis(200);
+        let started = std::time::Instant::now();
+        assert!(requester
+            .request(RELEASE_RECOVERY_SUBJECT, Vec::new(), wait)
+            .is_err());
+        assert!(started.elapsed() >= wait);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let abandoned = subscription.receive(TIMEOUT).unwrap().unwrap();
+        assert!(abandoned.payload.is_empty());
+        assert!(denied
+            .request(RELEASE_RECOVERY_SUBJECT, b"denied".to_vec(), wait)
+            .is_err());
+        assert!(subscription.receive(wait).unwrap().is_none());
+
+        let worker = std::thread::spawn(move || {
+            let request = subscription.receive(TIMEOUT).unwrap().unwrap();
+            assert_eq!(request.payload, b"enumerate");
+            request.reply.reply(b"response".to_vec()).unwrap();
+        });
+        assert_eq!(
+            requester
+                .request(RELEASE_RECOVERY_SUBJECT, b"enumerate".to_vec(), TIMEOUT)
+                .unwrap(),
+            b"response",
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn replies_require_a_concrete_child_of_the_orchestrator_inbox() {
+        assert!(orchestrator_reply_subject("_INBOX.orchestrator.token").is_ok());
+        for subject in [
+            "_INBOX.orchestrator",
+            "_INBOX.orchestrator.>",
+            "_INBOX.orchestrator.*",
+            "_INBOX.orchestrator.",
+            "_INBOX.orchestrator-elsewhere.token",
+            "forge.kernel.release.recovery",
+        ] {
+            assert!(orchestrator_reply_subject(subject).is_err(), "{subject}");
+        }
+    }
+}

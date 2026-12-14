@@ -224,6 +224,105 @@ pub fn ensure_orchestrator_consumer_policy(
     }
 }
 
+/// Scoped kernel RPC used by boot reconciliation and the normal delivery consumer.
+pub struct RestartRecovery<'a> {
+    session: &'a JetStreamSession,
+    timeout: Duration,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "operation", rename_all = "snake_case")]
+enum RecoveryRequest<'a> {
+    Enumerate {
+        after: Option<&'a str>,
+    },
+    Claim {
+        event_id: &'a str,
+        epoch: Option<i64>,
+    },
+    Transition {
+        claim: &'a RecoveryClaim,
+        outcome: RecoveryOutcome,
+    },
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RecoveryOutcome {
+    Completed,
+    Failed,
+    Retry,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct RecoveryClaim {
+    event_id: String,
+    epoch: i64,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct RecoveryRecord {
+    event_id: String,
+    epoch: i64,
+    input: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+enum RecoveryResponse {
+    Records {
+        records: Vec<RecoveryRecord>,
+    },
+    Claimed {
+        claim: RecoveryClaim,
+        input: serde_json::Map<String, serde_json::Value>,
+    },
+    Terminal,
+    Unavailable,
+    Transitioned,
+    Rejected,
+}
+
+impl RecoveryRecord {
+    fn restart_request(mut self) -> Result<RestartRequest, K8sError> {
+        self.input.insert("event_id".into(), self.event_id.into());
+        self.input.insert("schema_version".into(), 1.into());
+        self.input
+            .insert("kind".into(), "release.service.restart_request@1".into());
+        let payload =
+            serde_json::to_vec(&self.input).map_err(|error| K8sError::Parse(error.to_string()))?;
+        parse_restart_payload(&payload)
+    }
+}
+
+impl<'a> RestartRecovery<'a> {
+    pub fn new(session: &'a JetStreamSession, timeout: Duration) -> Self {
+        Self { session, timeout }
+    }
+
+    fn call(&self, request: RecoveryRequest<'_>) -> Result<RecoveryResponse, K8sError> {
+        let payload =
+            serde_json::to_vec(&request).map_err(|error| K8sError::Parse(error.to_string()))?;
+        let reply = self
+            .session
+            .request(
+                forge_clients::jetstream::RELEASE_RECOVERY_SUBJECT,
+                payload,
+                self.timeout,
+            )
+            .map_err(|error| K8sError::NotReady(error.to_string()))?;
+        serde_json::from_slice(&reply).map_err(|error| K8sError::NotReady(error.to_string()))
+    }
+
+    fn transition(&self, claim: &RecoveryClaim, outcome: RecoveryOutcome) -> Result<(), K8sError> {
+        match self.call(RecoveryRequest::Transition { claim, outcome })? {
+            RecoveryResponse::Transitioned => Ok(()),
+            _ => Err(K8sError::NotReady("restart transition rejected".into())),
+        }
+    }
+}
+
 /// Runtime policy for one [`consume_orchestrator_batch`] cycle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsumerBatchConfig {
@@ -492,9 +591,18 @@ where
         self.pending.remove(role);
     }
 
-    fn drive_next_batch(&mut self) -> Option<BatchStepResult> {
+    fn drive_next_batch(
+        &mut self,
+        recovery: Option<&RestartRecovery<'_>>,
+        epochs: &BTreeMap<String, i64>,
+        terminal_failures: &BTreeSet<String>,
+    ) -> Option<BatchStepResult> {
         let batch = self.select_batch()?;
-        match self.run_batch(&batch) {
+        let result = match recovery {
+            Some(recovery) => self.run_claimed_batch(&batch, recovery, epochs, terminal_failures),
+            None => self.run_batch(&batch),
+        };
+        match result {
             Ok(outcomes) => Some(BatchStepResult::Settled(outcomes)),
             Err(error) => {
                 for role in &batch {
@@ -573,6 +681,195 @@ where
             .iter()
             .take_while(|candidate| **candidate != role)
             .all(|earlier| !self.pending.contains_key(*earlier))
+    }
+
+    fn run_claimed_batch(
+        &mut self,
+        roles: &[String],
+        recovery: &RestartRecovery<'_>,
+        epochs: &BTreeMap<String, i64>,
+        terminal_failures: &BTreeSet<String>,
+    ) -> Result<Vec<OrchestratorOutcome>, K8sError> {
+        let mut claims = Vec::with_capacity(roles.len());
+        let acquire = (|| {
+            for role in roles {
+                let request = &self.pending[role];
+                let event_id = &request.event_id;
+                match recovery.call(RecoveryRequest::Claim {
+                    event_id,
+                    epoch: epochs.get(event_id).copied(),
+                })? {
+                    RecoveryResponse::Claimed { claim, input } if claim.event_id == *event_id => {
+                        let epoch = claim.epoch;
+                        claims.push((role.clone(), claim));
+                        let staged = RecoveryRecord {
+                            event_id: event_id.clone(),
+                            epoch,
+                            input,
+                        };
+                        if staged.restart_request()? != *request {
+                            return Err(K8sError::Validation(
+                                "delivery differs from staged restart".into(),
+                            ));
+                        }
+                    }
+                    RecoveryResponse::Terminal => return Ok(false),
+                    _ => return Err(K8sError::NotReady("restart claim unavailable".into())),
+                }
+            }
+            Ok(true)
+        })();
+        match acquire {
+            Ok(true) => (),
+            Ok(false) if roles.len() == 1 => {
+                self.pending.remove(&roles[0]);
+                return Ok(Vec::new());
+            }
+            other => {
+                for (_, claim) in &claims {
+                    recovery.transition(claim, RecoveryOutcome::Retry)?;
+                }
+                return other.and(Err(K8sError::NotReady(
+                    "coupled restart claim unavailable".into(),
+                )));
+            }
+        }
+
+        let previous_activations = self.activated.clone();
+        let result = self.run_batch(roles);
+        for (role, claim) in &claims {
+            let outcome = match &result {
+                Ok(outcomes)
+                    if outcomes.iter().any(|outcome| {
+                        outcome.service_role == *role
+                            && matches!(outcome.settlement, Settlement::Activated { .. })
+                    }) =>
+                {
+                    RecoveryOutcome::Completed
+                }
+                Ok(_) => RecoveryOutcome::Failed,
+                Err(error)
+                    if terminal_failures.contains(&claim.event_id)
+                        || classify_delivery_error(error) == DeliveryFailureClass::Validation =>
+                {
+                    RecoveryOutcome::Failed
+                }
+                Err(_) => RecoveryOutcome::Retry,
+            };
+            if let Err(error) = recovery.transition(claim, outcome) {
+                self.activated = previous_activations;
+                return Err(error);
+            }
+        }
+        if result.is_err() {
+            self.activated = previous_activations;
+        }
+        result
+    }
+
+    /// Reconcile stored restart requests before accepting ordinary deliveries.
+    pub fn recover_restarts(&mut self, recovery: &RestartRecovery<'_>) -> Result<(), K8sError> {
+        self.pending.clear();
+        let mut epochs = BTreeMap::new();
+        let mut promotions = BTreeMap::<u64, Vec<RestartRequest>>::new();
+        let mut after: Option<String> = None;
+        loop {
+            let reply = recovery.call(RecoveryRequest::Enumerate {
+                after: after.as_deref(),
+            })?;
+            let RecoveryResponse::Records { records } = reply else {
+                return Err(K8sError::NotReady("restart enumeration rejected".into()));
+            };
+            if records.is_empty() {
+                break;
+            }
+            for record in records {
+                if after
+                    .as_ref()
+                    .is_some_and(|after| after >= &record.event_id)
+                {
+                    return Err(K8sError::NotReady(
+                        "restart enumeration did not advance".into(),
+                    ));
+                }
+                after = Some(record.event_id.clone());
+                epochs.insert(record.event_id.clone(), record.epoch);
+                let request = record.restart_request()?;
+                promotions
+                    .entry(seq(&request.target_version))
+                    .or_default()
+                    .push(request);
+            }
+        }
+        for requests in promotions.into_values() {
+            for request in requests {
+                self.insert(request);
+            }
+            self.drive_recovery_wave(recovery, &epochs)?;
+        }
+        Ok(())
+    }
+
+    fn drive_recovery_wave(
+        &mut self,
+        recovery: &RestartRecovery<'_>,
+        epochs: &BTreeMap<String, i64>,
+    ) -> Result<(), K8sError> {
+        let terminal_failures = BTreeSet::new();
+        while let Some(step) = self.drive_next_batch(Some(recovery), epochs, &terminal_failures) {
+            if let BatchStepResult::Failed { error, .. } = step {
+                return Err(error);
+            }
+        }
+        if !self.pending.is_empty() {
+            return Err(K8sError::NotReady(
+                "recovering restart wave is incomplete".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Gate readiness on recovery with a finite retry count and exponential backoff.
+    pub fn recover_on_boot(
+        &mut self,
+        recovery: &RestartRecovery<'_>,
+        mut sleep: impl FnMut(Duration),
+    ) -> Result<(), K8sError> {
+        const ATTEMPTS: usize = 3;
+        for attempt in 1..=ATTEMPTS {
+            let Err(error) = self.recover_restarts(recovery) else {
+                return Ok(());
+            };
+            eprintln!(
+                "forge-release-orchestrator: release.orchestrator.boot_recovery_failed attempt={attempt}/{ATTEMPTS}: {error}"
+            );
+            if let Err(defect) = self.record_recovery_defect(attempt, &error) {
+                eprintln!(
+                    "forge-release-orchestrator: could not publish boot recovery defect: {defect}"
+                );
+            }
+            if attempt == ATTEMPTS {
+                return Err(error);
+            }
+            sleep(Duration::from_secs(1 << (attempt - 1)));
+        }
+        unreachable!("boot attempt loop always returns on its final attempt");
+    }
+
+    fn record_recovery_defect(&self, attempt: usize, error: &K8sError) -> Result<(), K8sError> {
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "schema_version": 1,
+            "kind": "release.orchestrator.boot_recovery_failed@1",
+            "failed_tier": DEFECT_TIER,
+            "attempt": attempt,
+            "failure_reason": error.to_string(),
+        }))
+        .map_err(|error| K8sError::Parse(error.to_string()))?;
+        self.defects.execute(DefectRecord {
+            stream: DEFECT_STREAM.into(),
+            subject: "forge.defects.release.recovery".into(),
+            payload,
+        })
     }
 
     fn run_batch(&mut self, roles: &[String]) -> Result<Vec<OrchestratorOutcome>, K8sError> {
@@ -860,6 +1157,22 @@ fn validate_delivery_subject_and_payload(
 pub fn consume_orchestrator_batch<D, P, N>(
     session: &JetStreamSession,
     orchestrator: &mut ReleaseOrchestrator<D, P, N>,
+    recovery: &RestartRecovery<'_>,
+    config: &ConsumerBatchConfig,
+    now_unix_secs: u64,
+) -> Result<BatchReport, K8sError>
+where
+    D: IoClient<Request = DeployRequest, Response = DeployResponse, Error = K8sError>,
+    P: IoClient<Request = PointerRequest, Response = PointerResponse, Error = K8sError>,
+    N: IoClient<Request = DefectRecord, Response = (), Error = K8sError>,
+{
+    consume_orchestrator_batch_inner(session, orchestrator, Some(recovery), config, now_unix_secs)
+}
+
+fn consume_orchestrator_batch_inner<D, P, N>(
+    session: &JetStreamSession,
+    orchestrator: &mut ReleaseOrchestrator<D, P, N>,
+    recovery: Option<&RestartRecovery<'_>>,
     config: &ConsumerBatchConfig,
     now_unix_secs: u64,
 ) -> Result<BatchReport, K8sError>
@@ -954,7 +1267,13 @@ where
         orchestrator.insert(entry.request.clone());
     }
 
-    while let Some(step) = orchestrator.drive_next_batch() {
+    let epochs = BTreeMap::new();
+    let terminal_failures = valid_deliveries
+        .iter()
+        .filter(|entry| entry.delivery_count >= max_deliver)
+        .map(|entry| entry.request.event_id.clone())
+        .collect();
+    while let Some(step) = orchestrator.drive_next_batch(recovery, &epochs, &terminal_failures) {
         match step {
             BatchStepResult::Settled(batch_outcomes) => {
                 for entry in &mut valid_deliveries {

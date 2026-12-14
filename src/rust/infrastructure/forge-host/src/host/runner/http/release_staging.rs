@@ -6,6 +6,10 @@ use super::{
     constant_time_eq, dispatch_destination, load_scoped_token, parse_body, request_id, Request,
     Services, CANONICAL_DISPATCH,
 };
+use forge_clients::jetstream::{
+    CoreSubscription, Credentials, JetStreamSession, ORCHESTRATOR_INBOX_PREFIX,
+    RELEASE_RECOVERY_SUBJECT,
+};
 use forge_core::io_client::IoClient;
 use forge_postgres::{PgConfig, PgKernelStore};
 use forge_work::kernel::{
@@ -61,6 +65,84 @@ impl ServiceStagerIngress {
             token,
         }
     }
+}
+
+pub fn recovery_subscription(
+    environ: &std::collections::HashMap<String, String>,
+) -> Result<CoreSubscription, String> {
+    let endpoint = environ
+        .get("FORGE_RELEASE_RECOVERY_NATS_URL")
+        .filter(|endpoint| {
+            endpoint
+                .strip_prefix("nats://")
+                .is_some_and(|address| address.parse::<std::net::SocketAddrV4>().is_ok())
+        })
+        .ok_or("missing release recovery broker URL")?;
+    let credentials = environ
+        .get("CREDENTIALS_DIRECTORY")
+        .filter(|directory| !directory.is_empty())
+        .ok_or("missing release recovery credentials directory")?;
+    let path =
+        std::path::Path::new(credentials).join("jetstream-release-recovery-responder.password");
+    let password =
+        std::fs::read_to_string(path).map_err(|_| "cannot read the release recovery credential")?;
+    let session = JetStreamSession::connect_with_core(
+        endpoint,
+        Credentials {
+            username: "release-recovery-responder".into(),
+            password: password.trim().into(),
+        },
+        ORCHESTRATOR_INBOX_PREFIX,
+    )
+    .map_err(|error| format!("release recovery authentication failed: {error}"))?;
+    session
+        .subscribe_core(RELEASE_RECOVERY_SUBJECT)
+        .map_err(|error| format!("release recovery subscription failed: {error}"))
+}
+
+pub fn serve_recovery(
+    mut subscription: CoreSubscription,
+    store: forge_postgres::PgKernelStore,
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
+    use forge_work::release_staging::{RestartRecoveryRequest, RestartRecoveryResponse};
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    while !stop.load(Ordering::SeqCst) {
+        let Some(message) = subscription
+            .receive(Duration::from_millis(250))
+            .map_err(|err| err.to_string())?
+        else {
+            continue;
+        };
+        let response = if message.payload.len() > 4096 {
+            RestartRecoveryResponse::Rejected
+        } else {
+            match serde_json::from_slice::<RestartRecoveryRequest>(&message.payload) {
+                Err(_) => RestartRecoveryResponse::Rejected,
+                Ok(request) => {
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .ok()
+                        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+                        .ok_or("release recovery clock out of range")?;
+                    match store.recover_restart(request, now) {
+                        Ok(response) => response,
+                        Err(error) => {
+                            eprintln!("forge-runner: release recovery store failed: {error}");
+                            RestartRecoveryResponse::Rejected
+                        }
+                    }
+                }
+            }
+        };
+        let payload = serde_json::to_vec(&response).map_err(|err| err.to_string())?;
+        if let Err(error) = message.reply.reply(payload) {
+            eprintln!("forge-runner: release recovery response failed: {error}");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

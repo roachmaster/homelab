@@ -12,10 +12,15 @@ use crate::error::AdapterError;
 use crate::io_client::{execute_transaction, TransactionClient, TransactionMode};
 use crate::tx::Tx;
 use forge_core::io_client::IoClient;
+use forge_work::kernel::OrchestrationStatus;
 use forge_work::kernel::{
     evaluate_start, evaluate_transition, ArtifactBlob, ClaimSpec, CommittedEvent, KernelError,
     KernelStoreRequest, KernelStoreResponse, OrchestrationHead, OutboxWakeup, SubEventPayload,
     SubEventRecord, TransitionAction, TransitionCommand, VisibilityBoundary,
+};
+use forge_work::release_staging::{
+    RestartClaim, RestartRecord, RestartRecoveryOutcome, RestartRecoveryRequest,
+    RestartRecoveryResponse,
 };
 use std::sync::Arc;
 use uuid::Uuid;
@@ -970,6 +975,195 @@ impl PgKernelStore {
                 })
             }
         }
+    }
+}
+
+const RESTART_STAGE: &str = "restart_requested";
+const RESTART_ACTOR: &str = "forge-release-orchestrator";
+const RESTART_LEASE_SECS: u64 = 900;
+const RESTART_ROWS: &str = "FROM forge_kernel.orchestrations o
+    JOIN forge_kernel.sub_events e ON e.correlation_id = o.correlation_id AND e.seq = 1
+    WHERE o.owner_id = $1 AND o.lifecycle_kind = 'release_promotion'
+      AND o.visibility_boundary = 'internal' AND o.project_alias = 'homelab'
+      AND e.node_name = 'release.service.restart_requested'
+      AND e.actor_id = 'forge_service_stager'";
+
+impl PgKernelStore {
+    /// Runs the restart-only RPC against the same owner and FSM as staging.
+    pub fn recover_restart(
+        &self,
+        request: RestartRecoveryRequest,
+        now_unix_ms: i64,
+    ) -> Result<RestartRecoveryResponse, KernelError> {
+        use RestartRecoveryResponse as Response;
+        ms_to_utc(now_unix_ms)?;
+        self.run_tx_with_mode(TransactionMode::Default, |tx| {
+            let (event_id, epoch, settlement) = match request {
+                RestartRecoveryRequest::Enumerate { after } => {
+                    let sql = format!(
+                        "SELECT e.sub_event_id, o.version, o.overview {RESTART_ROWS}
+                         AND o.current_stage = 'restart_requested'
+                         AND o.status IN ('queued', 'leased')
+                         AND ($2::uuid IS NULL OR e.sub_event_id > $2)
+                         ORDER BY e.sub_event_id LIMIT 3"
+                    );
+                    let rows = tx
+                        .query_rows(&sql, &[&self.owner_id, &after])
+                        .map_err(map_adapter_err)?;
+                    let column =
+                        |err: crate::io_client::ColumnError| KernelError::Store(err.to_string());
+                    let records = rows
+                        .iter()
+                        .map(|row| {
+                            let input = row.try_get("overview").map_err(column)?;
+                            Ok(RestartRecord {
+                                event_id: row.try_get("sub_event_id").map_err(column)?,
+                                epoch: row.try_get("version").map_err(column)?,
+                                input: serde_json::from_value(input)
+                                    .map_err(|err| KernelError::Store(err.to_string()))?,
+                            })
+                        })
+                        .collect::<Result<_, KernelError>>()?;
+                    return Ok(Response::Records { records });
+                }
+                RestartRecoveryRequest::Claim { event_id, epoch } => (event_id, epoch, None),
+                RestartRecoveryRequest::Transition { claim, outcome } => (
+                    claim.event_id,
+                    Some(claim.epoch),
+                    Some((claim.token, outcome)),
+                ),
+            };
+            let sql = format!(
+                "SELECT o.correlation_id {RESTART_ROWS} AND e.sub_event_id = $2 FOR UPDATE OF o"
+            );
+            let rows = tx
+                .query_rows(&sql, &[&self.owner_id, &event_id])
+                .map_err(map_adapter_err)?;
+            let Some(row) = rows.first() else {
+                return Ok(Response::Rejected);
+            };
+            let correlation_id =
+                row.try_get("correlation_id")
+                    .map_err(|err: crate::io_client::ColumnError| {
+                        KernelError::Store(err.to_string())
+                    })?;
+            let head = Self::load_head_tx(tx, correlation_id, false)?
+                .ok_or_else(|| KernelError::Store("locked restart row disappeared".into()))?;
+            if head.current_stage != RESTART_STAGE {
+                return Ok(if settlement.is_none() && epoch.is_none() {
+                    Response::Terminal
+                } else {
+                    Response::Rejected
+                });
+            }
+            if epoch.is_some_and(|value| head.version != value) {
+                return Ok(Response::Rejected);
+            }
+            let queue = head
+                .assigned_queue
+                .clone()
+                .filter(|queue| queue.starts_with("orchestrator.restart."))
+                .ok_or_else(|| KernelError::Store("missing restart queue".into()))?;
+            let token = Uuid::new_v4();
+            let action = match settlement {
+                None => {
+                    if head.status != OrchestrationStatus::Queued
+                        && !(head.status == OrchestrationStatus::Leased
+                            && head
+                                .lease_expires_at_ms
+                                .is_some_and(|expires| expires <= now_unix_ms))
+                    {
+                        return Ok(Response::Unavailable);
+                    }
+                    TransitionAction::AcquireLease {
+                        stage: RESTART_STAGE.into(),
+                        queue,
+                        holder: RESTART_ACTOR.into(),
+                        lease_token: token,
+                        lease_ttl_secs: RESTART_LEASE_SECS,
+                    }
+                }
+                Some((prior, outcome)) => {
+                    if head.status != OrchestrationStatus::Leased
+                        || head.lease_token != Some(prior)
+                        || !head
+                            .lease_expires_at_ms
+                            .is_some_and(|expires| expires > now_unix_ms)
+                    {
+                        return Ok(Response::Rejected);
+                    }
+                    match outcome {
+                        RestartRecoveryOutcome::Completed => TransitionAction::CompleteSucceeded {
+                            lease_token: Some(prior),
+                            final_stage: "restart_completed".into(),
+                            result_revision: None,
+                            summary: "release restart completed".into(),
+                            usage: None,
+                        },
+                        RestartRecoveryOutcome::Failed => TransitionAction::CompleteFailed {
+                            lease_token: Some(prior),
+                            final_stage: "restart_failed".into(),
+                            error_code: "release_restart_failed".into(),
+                            detail: "release restart failed".into(),
+                            usage: None,
+                        },
+                        RestartRecoveryOutcome::Retry => TransitionAction::EnqueueStage {
+                            stage: RESTART_STAGE.into(),
+                            queue,
+                            reason: Some("release restart retry".into()),
+                        },
+                    }
+                }
+            };
+            let input = if matches!(action, TransitionAction::AcquireLease { .. }) {
+                Some(
+                    serde_json::from_value(head.overview.clone())
+                        .map_err(|err| KernelError::Store(err.to_string()))?,
+                )
+            } else {
+                None
+            };
+            let response = Self::execute_bound_tx(
+                tx,
+                &self.owner_id,
+                self.visibility_boundary,
+                self.enforce_principals,
+                KernelStoreRequest::Transition {
+                    correlation_id,
+                    expected_version: head.version,
+                    expected_last_seq: head.last_seq,
+                    command: TransitionCommand {
+                        sub_event_id: token,
+                        node_name: "release.service.restart_recovery".into(),
+                        actor_id: RESTART_ACTOR.into(),
+                        idempotency_key: token.to_string(),
+                        causation_ids: vec![event_id],
+                        artifact_sha256: None,
+                        action,
+                    },
+                    artifact: None,
+                    wakeup: None,
+                    now_unix_ms,
+                },
+            )?;
+            let KernelStoreResponse::Committed(committed) = response else {
+                return Err(KernelError::Store(
+                    "missing restart transition receipt".into(),
+                ));
+            };
+            Ok(if let Some(input) = input {
+                Response::Claimed {
+                    claim: RestartClaim {
+                        event_id,
+                        epoch: committed.head.version,
+                        token,
+                    },
+                    input,
+                }
+            } else {
+                Response::Transitioned
+            })
+        })
     }
 }
 

@@ -46,6 +46,63 @@ pub struct ServiceRestartRequestInput {
     pub coupled_roles: Vec<Vec<String>>,
 }
 
+/// Operations admitted on the scoped release recovery subject.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RestartRecoveryRequest {
+    Enumerate {
+        after: Option<Uuid>,
+    },
+    Claim {
+        event_id: Uuid,
+        epoch: Option<i64>,
+    },
+    Transition {
+        claim: RestartClaim,
+        outcome: RestartRecoveryOutcome,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartRecord {
+    pub event_id: Uuid,
+    pub epoch: i64,
+    pub input: ServiceRestartRequestInput,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartClaim {
+    pub event_id: Uuid,
+    pub epoch: i64,
+    pub token: Uuid,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestartRecoveryOutcome {
+    Completed,
+    Failed,
+    Retry,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum RestartRecoveryResponse {
+    Records {
+        records: Vec<RestartRecord>,
+    },
+    Claimed {
+        claim: RestartClaim,
+        input: ServiceRestartRequestInput,
+    },
+    Unavailable,
+    Terminal,
+    Transitioned,
+    Rejected,
+}
+
 /// Canonical idempotency request ID for one `(service_role, target_version)` restart request.
 pub fn restart_request_id(service_role: &str, target_version: &str) -> String {
     format!("restart-request-{service_role}-{target_version}")

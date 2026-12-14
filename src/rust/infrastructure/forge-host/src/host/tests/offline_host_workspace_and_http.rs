@@ -189,7 +189,7 @@ fn s4_send_sigterm(pid: u32) {
 }
 
 #[test]
-fn q17_slice4_runner_starts_all_scoped_ingresses_and_exits_on_sigterm() {
+fn runner_requires_recovery_credentials_before_serving_scoped_ingresses() {
     let dir = s4_temp_dir("forge-runner-s4");
     std::fs::create_dir_all(&dir).unwrap();
     let creds = dir.join("creds");
@@ -219,13 +219,25 @@ fn q17_slice4_runner_starts_all_scoped_ingresses_and_exits_on_sigterm() {
     std::fs::write(creds.join("drive-packet.token"), &drive_tok).unwrap();
     std::fs::write(creds.join("release-publish.token"), &rel_pub_tok).unwrap();
     std::fs::write(creds.join("github-observer.token"), &gh_obs_tok).unwrap();
-    std::fs::write(creds.join("github-observer.hmac"), b"observer-hmac-secret-0123456789").unwrap();
+    std::fs::write(
+        creds.join("github-observer.hmac"),
+        b"observer-hmac-secret-0123456789",
+    )
+    .unwrap();
     std::fs::write(creds.join("github-ingress.token"), &gh_ing_tok).unwrap();
-    std::fs::write(creds.join("github-ingress.hmac"), b"ingress-hmac-secret-0123456789ab").unwrap();
+    std::fs::write(
+        creds.join("github-ingress.hmac"),
+        b"ingress-hmac-secret-0123456789ab",
+    )
+    .unwrap();
     std::fs::write(creds.join("service-stager.token"), &stager_tok).unwrap();
     std::fs::write(creds.join("coding-worker.token"), &worker_tok).unwrap();
     std::fs::write(creds.join("branch-guardian.token"), &guardian_tok).unwrap();
-    std::fs::write(creds.join("mac-node-artifact-fetch.portal.token"), &fetch_tok).unwrap();
+    std::fs::write(
+        creds.join("mac-node-artifact-fetch.portal.token"),
+        &fetch_tok,
+    )
+    .unwrap();
 
     let nats_user = dir.join("nats.user");
     let nats_pass = dir.join("nats.pass");
@@ -266,9 +278,9 @@ fn q17_slice4_runner_starts_all_scoped_ingresses_and_exits_on_sigterm() {
         .unwrap();
     assert!(!empty_sec.status.success());
 
-    // 2. Full startup with all scoped ingresses + release-build subscriber + /health + clean SIGTERM
     let port = s4_pick_free_port();
-    let mut child = s4_cleared_cmd(runner_bin)
+    let mut runner = s4_cleared_cmd(runner_bin);
+    runner
         .env("PGUSER", "forge_runner")
         .env("FORGE_RUNNER_PORT", port.to_string())
         .env("FORGE_RUNNER_API_ONLY", "1")
@@ -284,6 +296,29 @@ fn q17_slice4_runner_starts_all_scoped_ingresses_and_exits_on_sigterm() {
         .env("FORGE_RELEASE_BUILD_CHART_DIR", &dir)
         .env("FORGE_RELEASE_BUILD_VALUES_FILE", dir.join("values.yaml"))
         .env("FORGE_RELEASE_BUILD_KUBECONFIG", dir.join("kubeconfig"))
+        .env("FORGE_RELEASE_RECOVERY_NATS_URL", "nats://127.0.0.1:1");
+    let absent = runner.output().unwrap();
+    assert!(!absent.status.success());
+    assert!(String::from_utf8_lossy(&absent.stderr)
+        .contains("cannot read the release recovery credential"));
+
+    // Exercise authenticated startup only in the scoped broker fixture profile.
+    let Some(endpoint) = std::env::var_os("FORGE_TEST_RELEASE_RECOVERY_URL") else {
+        std::fs::remove_dir_all(&dir).unwrap();
+        return;
+    };
+    let password_file = std::env::var_os("FORGE_TEST_RELEASE_RECOVERY_CREDENTIAL_FILE")
+        .expect("the scoped broker fixture supplies its responder credential");
+    let credential = creds.join("jetstream-release-recovery-responder.password");
+    std::fs::write(&credential, b"invalid-recovery-fixture").unwrap();
+    runner.env("FORGE_RELEASE_RECOVERY_NATS_URL", endpoint);
+    let wrong = runner.output().unwrap();
+    assert!(!wrong.status.success());
+    assert!(
+        String::from_utf8_lossy(&wrong.stderr).contains("release recovery authentication failed")
+    );
+    std::fs::copy(password_file, credential).unwrap();
+    let mut child = runner
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -513,7 +548,10 @@ fn q17_slice4_agent_proxy_coding_worker_gpu_worker_and_branch_guardian_cli_contr
     thread::sleep(Duration::from_millis(250));
     s4_send_sigterm(gpu_child.id());
     let gpu_status = gpu_child.wait().expect("wait forge-gpu-worker");
-    assert!(gpu_status.success(), "forge-gpu-worker status: {gpu_status}");
+    assert!(
+        gpu_status.success(),
+        "forge-gpu-worker status: {gpu_status}"
+    );
 
     // 4. forge-branch-guardian: --help succeeds, missing role/envs/secrets fail closed
     let bg_bin = env!("CARGO_BIN_EXE_forge-branch-guardian");
