@@ -254,6 +254,10 @@ pub enum WorkQueueError {
     Unauthorized(String),
     NotFound(String),
     Conflict(String),
+    ClaimSelection {
+        correlation_id: Uuid,
+        matches: usize,
+    },
     MissingStageFact {
         work_item_id: Uuid,
         target_state: WorkState,
@@ -281,6 +285,10 @@ impl fmt::Display for WorkQueueError {
             Self::Unauthorized(msg) => write!(f, "work queue unauthorized: {msg}"),
             Self::NotFound(msg) => write!(f, "work queue not found: {msg}"),
             Self::Conflict(msg) => write!(f, "work queue conflict: {msg}"),
+            Self::ClaimSelection { correlation_id, matches } => write!(
+                f,
+                "workspace claim for correlation `{correlation_id}` requires exactly one active item in the claim phase (found {matches})",
+            ),
             Self::MissingStageFact {
                 work_item_id,
                 target_state,
@@ -769,21 +777,39 @@ pub struct EnqueuedWorkItem {
     pub replayed: bool,
 }
 
-/// Immutable claim -> workspace-order -> writer Job UID join binding written
-/// atomically at claim time (migration `0094`) so lease release on stage advance
-/// never erases the completion projection's join key.
+/// Workspace order identity to bind in the queue claim transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClaimWorkspaceOrderBindingInput {
     /// Optional explicit `claim_id`; defaults to `ClaimWorkInput.lease_token` when `None`.
     pub claim_id: Option<Uuid>,
     /// Target workspace order lease (`forge_agent.workspace_job_orders.lease`).
     pub workspace_order_lease: Uuid,
-    /// Bound Kubernetes writer Job UID (`forge_agent.workspace_job_orders.job_uid`).
-    pub writer_job_uid: Uuid,
+    /// A correlation selects a reservation in the queued/in-progress claim phase.
+    pub correlation_id: Option<Uuid>,
+    /// Historical callers may provide an already observed Job UID.
+    pub writer_job_uid: Option<Uuid>,
 }
 
 impl ClaimWorkspaceOrderBindingInput {
+    pub fn reserve(correlation_id: Uuid, workspace_order_lease: Uuid) -> Self {
+        Self {
+            claim_id: None,
+            workspace_order_lease,
+            correlation_id: Some(correlation_id),
+            writer_job_uid: None,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), WorkQueueError> {
+        match (self.correlation_id, self.writer_job_uid, self.claim_id) {
+            (Some(id), None, None) if !id.is_nil() => {}
+            (None, Some(job), _) if !job.is_nil() => {}
+            _ => {
+                return Err(WorkQueueError::Validation(
+                    "invalid workspace claim binding identities".into(),
+                ))
+            }
+        }
         if let Some(id) = self.claim_id {
             if id.is_nil() {
                 return Err(WorkQueueError::Validation(
@@ -796,11 +822,6 @@ impl ClaimWorkspaceOrderBindingInput {
                 "workspace_order_lease must not be nil".into(),
             ));
         }
-        if self.writer_job_uid.is_nil() {
-            return Err(WorkQueueError::Validation(
-                "writer_job_uid must not be nil".into(),
-            ));
-        }
         Ok(())
     }
 
@@ -810,7 +831,7 @@ impl ClaimWorkspaceOrderBindingInput {
     }
 }
 
-/// Persisted immutable `forge_kernel.work_claim_workspace_bindings` row (migration `0094`).
+/// Persisted claim binding. The writer UID is populated once at grant time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkClaimWorkspaceBinding {
     pub claim_id: Uuid,
@@ -820,7 +841,7 @@ pub struct WorkClaimWorkspaceBinding {
     pub work_item_id: Uuid,
     pub claimed_by: String,
     pub workspace_order_lease: Uuid,
-    pub writer_job_uid: Uuid,
+    pub writer_job_uid: Option<Uuid>,
     pub claimed_at_ms: i64,
 }
 
@@ -832,8 +853,7 @@ pub struct ClaimWorkInput {
     pub lease_token: Uuid,
     pub lease_ttl_secs: u64,
     pub now_unix_ms: i64,
-    /// Optional immutable claim -> workspace-order -> writer Job UID binding written
-    /// inside the same claim transaction (migration `0094`).
+    /// Optional workspace order binding written inside the claim transaction.
     pub workspace_binding: Option<ClaimWorkspaceOrderBindingInput>,
 }
 

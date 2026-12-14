@@ -181,9 +181,8 @@ where
         )
     }
 
-    /// Claim the highest-priority claimable item and atomically persist an immutable
-    /// `claim_id <-> work_item_id <-> workspace_order_lease <-> writer_job_uid` binding
-    /// in the same transaction (migration `0094`).
+    /// Atomically claim the correlated item and reserve its workspace order.
+    /// Existing completed bindings may also be imported through this entry point.
     pub fn claim_next_with_workspace_binding(
         &self,
         project_alias: impl Into<String>,
@@ -268,6 +267,46 @@ where
                 "unexpected store response for AdvanceStage".into(),
             )),
         }
+    }
+
+    /// Advance a completed workspace claim using the verified publication candidate.
+    pub fn advance_workspace_claim(
+        &self,
+        workspace_order_lease: Uuid,
+        candidate_commit_oid: String,
+        candidate_tree_sha: String,
+    ) -> Result<WorkItemRecord, WorkQueueError> {
+        let binding = self
+            .find_claim_binding_by_workspace_order(workspace_order_lease)?
+            .ok_or_else(|| {
+                WorkQueueError::NotFound(format!(
+                    "completed workspace claim for lease `{workspace_order_lease}`"
+                ))
+            })?;
+        self.ensure_project_allowed(&binding.project_alias)?;
+        let item = self.get_work_item(binding.work_item_id)?.ok_or_else(|| {
+            WorkQueueError::NotFound(format!("work item `{}`", binding.work_item_id))
+        })?;
+        if item.work_state == WorkState::Stage1Verify
+            && item.candidate_commit_oid.as_ref() == Some(&candidate_commit_oid)
+            && item.candidate_tree_sha.as_ref() == Some(&candidate_tree_sha)
+        {
+            return Ok(item);
+        }
+        if item.lease_token != Some(binding.claim_id) {
+            return Err(WorkQueueError::Conflict(format!(
+                "workspace claim `{}` is no longer current",
+                binding.claim_id
+            )));
+        }
+        self.advance_stage(AdvanceStageInput {
+            work_item_id: item.work_item_id,
+            expected_version: item.version,
+            target_state: WorkState::Stage1Verify,
+            candidate_tree_sha: Some(candidate_tree_sha),
+            candidate_commit_oid: Some(candidate_commit_oid),
+            now_unix_ms: 0,
+        })
     }
 
     /// Atomically move a work item to `done` with `terminal_outcome` + `settled_at`.

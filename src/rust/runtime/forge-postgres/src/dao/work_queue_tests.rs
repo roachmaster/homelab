@@ -774,7 +774,8 @@ fn pg_work_queue_claim_writes_workspace_binding_in_same_tx_and_supports_join_loo
             workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease: order_lease,
-                writer_job_uid: job_uid,
+                correlation_id: None,
+                writer_job_uid: Some(job_uid),
             }),
         }))
         .unwrap();
@@ -788,7 +789,7 @@ fn pg_work_queue_claim_writes_workspace_binding_in_same_tx_and_supports_join_loo
     assert_eq!(binding.claim_id, lease_token);
     assert_eq!(binding.work_item_id, item_id);
     assert_eq!(binding.workspace_order_lease, order_lease);
-    assert_eq!(binding.writer_job_uid, job_uid);
+    assert_eq!(binding.writer_job_uid, Some(job_uid));
     assert_eq!(*scripted.commits.lock().unwrap(), vec![true]);
 
     let sqls = scripted.recorded_sqls();
@@ -905,7 +906,8 @@ fn pg_work_queue_claim_rolls_back_on_duplicate_workspace_binding_unique_violatio
             workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease: Uuid::new_v4(),
-                writer_job_uid: Uuid::new_v4(),
+                correlation_id: None,
+                writer_job_uid: Some(Uuid::new_v4()),
             }),
         }))
         .unwrap_err();

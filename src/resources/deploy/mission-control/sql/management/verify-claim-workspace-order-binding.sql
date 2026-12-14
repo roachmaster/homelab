@@ -1,14 +1,17 @@
--- Verify M0094 Immutable Claim -> Workspace-Order -> Writer Job UID Binding invariants:
+-- Verify the claim binding identity, reservation lifecycle, and scoped access.
 --   - forge_kernel.work_claim_workspace_bindings exists, is owned by forge_agent_owner,
 --     has BOTH ENABLE ROW LEVEL SECURITY and FORCE ROW LEVEL SECURITY, defines the
 --     owner + visibility_boundary USING + WITH CHECK policy, and holds zero PUBLIC,
 --     muse_events, or homelab_mcp privileges.
 --   - All columns, validated CHECK/FK/UNIQUE constraints, lookup indexes, and the
 --     immutability trigger + function exist and are valid/live/ready.
---   - Least-privilege append-only runtime grants (SELECT + INSERT only; zero
---     UPDATE/DELETE/TRUNCATE; SELECT-only for forge_event_relay).
+--   - Runtime mutation is limited to superseding reservations at schema head 97.
 DO $verify$
 DECLARE
+    has_reservations boolean := EXISTS (
+        SELECT FROM forge_agent.schema_migrations
+         WHERE version = 97 AND name = 'workspace_claim_reservation'
+    );
     col_rec      record;
     con_rec      record;
     idx_name     text;
@@ -75,7 +78,7 @@ BEGIN
               ('work_item_id',          'uuid',        true),
               ('claimed_by',            'text',        true),
               ('workspace_order_lease', 'uuid',        true),
-              ('writer_job_uid',        'uuid',        true),
+              ('writer_job_uid',        'uuid',        NOT has_reservations),
               ('claimed_at',            'timestamptz', true)
           ) AS cols(col_name, col_type, not_null)
     LOOP
@@ -108,6 +111,7 @@ BEGIN
               ('work_claim_workspace_bindings_order_lease_uidx',          'u'),
               ('work_claim_workspace_bindings_writer_job_uid_uidx',       'u')
           ) AS cons(con_name, con_type)
+         WHERE NOT has_reservations OR con_name <> 'work_claim_workspace_bindings_order_lease_uidx'
     LOOP
         IF NOT EXISTS (
             SELECT FROM pg_catalog.pg_constraint c
@@ -137,6 +141,28 @@ BEGIN
         END IF;
     END LOOP;
 
+    IF has_reservations THEN
+        IF NOT EXISTS (
+            SELECT FROM pg_catalog.pg_index i
+             WHERE i.indexrelid = pg_catalog.to_regclass('forge_kernel.work_claim_workspace_bindings_active_order_uidx')
+               AND i.indrelid = 'forge_kernel.work_claim_workspace_bindings'::regclass
+               AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive
+               AND pg_catalog.pg_get_indexdef(i.indexrelid, 1, false) = 'workspace_order_lease'
+               AND pg_catalog.pg_get_expr(i.indpred, i.indrelid) = '(superseded_at IS NULL)'
+        ) THEN
+            RAISE EXCEPTION 'Missing active workspace lease uniqueness';
+        END IF;
+        IF NOT EXISTS (
+            SELECT FROM pg_catalog.pg_trigger t
+             WHERE t.tgrelid = 'forge_kernel.work_claim_workspace_bindings'::regclass
+               AND t.tgname = 'work_claim_workspace_bindings_update_guard'
+               AND t.tgenabled = 'O'
+               AND t.tgfoid = pg_catalog.to_regprocedure('forge_kernel._guard_workspace_claim_update()')
+        ) THEN
+            RAISE EXCEPTION 'Missing workspace claim update guard';
+        END IF;
+    END IF;
+
     -- 5. Immutability trigger and function ownership/search_path/ACL.
     IF pg_catalog.to_regprocedure(fn_sig) IS NULL THEN
         RAISE EXCEPTION 'Missing M0094 function %', fn_sig;
@@ -164,7 +190,7 @@ BEGIN
         RAISE EXCEPTION 'Missing or disabled immutability trigger on forge_kernel.work_claim_workspace_bindings';
     END IF;
 
-    -- 6. Least-privilege runtime grants (SELECT + INSERT only; zero UPDATE/DELETE/TRUNCATE).
+    -- 6. Scoped runtime grants.
     FOREACH runtime_role IN ARRAY ARRAY[
         'forge_agent',
         'forge_coding_worker',
@@ -183,6 +209,12 @@ BEGIN
             'UPDATE, DELETE, TRUNCATE'
         ) THEN
             RAISE EXCEPTION 'Unexpected UPDATE/DELETE/TRUNCATE on work_claim_workspace_bindings for role %', runtime_role;
+        END IF;
+        IF has_reservations AND (
+            NOT pg_catalog.has_column_privilege(runtime_role, 'forge_kernel.work_claim_workspace_bindings', 'superseded_at', 'UPDATE')
+            OR pg_catalog.has_column_privilege(runtime_role, 'forge_kernel.work_claim_workspace_bindings', 'writer_job_uid', 'UPDATE')
+        ) THEN
+            RAISE EXCEPTION 'Unexpected workspace claim lifecycle grants for role %', runtime_role;
         END IF;
     END LOOP;
 
