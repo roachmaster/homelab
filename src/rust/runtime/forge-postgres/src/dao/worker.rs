@@ -1,5 +1,8 @@
 //! Typed worker claims, lease operations, and result publication.
 
+#[path = "worker_workspace_reservation.rs"]
+mod workspace_reservation;
+
 use crate::error::AdapterError;
 use forge_core::io_client::IoClient;
 use forge_work::event_delivery::{
@@ -10,6 +13,7 @@ use forge_work::worker::lease::Lease;
 use serde_json::Value;
 use std::cell::RefCell;
 use uuid::Uuid;
+pub(super) use workspace_reservation::WorkspaceReservation;
 
 fn req_str(payload: &Value, field: &str) -> Result<String, AdapterError> {
     payload
@@ -484,6 +488,7 @@ impl WorkerApi {
                 .transpose()?;
             if let Some(claim) = &decoded {
                 crate::dao::kernel_dual_write::on_worker_claim(tx, kernel_enabled, &owner, claim)?;
+                tx.reserve_workspace(&owner, claim)?;
             }
             Ok(decoded)
         })
@@ -545,6 +550,7 @@ impl WorkerApi {
                         &owner,
                         &claim,
                     )?;
+                    tx.reserve_workspace(&owner, &claim)?;
                     Ok(ClaimDisposition::Acquired {
                         task_id: request.task_id,
                         lease: crate::worker_adapter::claim_to_lease(claim),

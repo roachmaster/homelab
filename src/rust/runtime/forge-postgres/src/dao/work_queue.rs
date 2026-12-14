@@ -101,6 +101,131 @@ SELECT wi.work_item_id, \
  LIMIT 1 \
  FOR UPDATE OF wi SKIP LOCKED";
 
+impl super::worker::WorkspaceReservation for Tx<'_, '_> {
+    fn reserve_workspace(
+        &mut self,
+        owner: &str,
+        claim: &super::worker::Claim,
+    ) -> Result<(), AdapterError> {
+        let project = &claim.project_alias;
+        let Some(order) = super::workspace_jobs::active_claim_order(self, owner, project)? else {
+            return Ok(());
+        };
+        let correlation_id =
+            Uuid::parse_str(&claim.task_id).map_err(|e| AdapterError::Protocol(e.to_string()))?;
+        let expiry = super::kernel_dual_write_worker::read_attempt_lease_expiry_tx(
+            self,
+            claim.attempt_id,
+            claim.attempt_token,
+        )?;
+        let token = claim.attempt_token;
+        let agent = &order.assignment.scope.agent;
+        let principal = "forge_coding_worker";
+        let now = Utc::now();
+        let boundary = VisibilityBoundary::Internal;
+        super::kernel_store::PgKernelStore::bind_rls_scope_tx(self, owner, boundary)
+            .map_err(super::kernel_dual_write_worker::to_adapter_err)?;
+        let items = self.query_rows(
+            "SELECT work_item_id, visibility_boundary FROM forge_kernel.work_items
+              WHERE owner_id = $1 AND project_alias = $2 AND correlation_id = $3
+                AND work_state IN ('queued', 'in_progress')
+              ORDER BY work_item_id LIMIT 2 FOR UPDATE",
+            &[&owner, project, &correlation_id],
+        )?;
+        let [item] = items.as_slice() else {
+            return Err(AdapterError::OutcomeConflict(format!(
+                "coding claim {correlation_id} requires exactly one correlated work item; found {}",
+                items.len()
+            )));
+        };
+        let item_id: Uuid = item
+            .try_get("work_item_id")
+            .map_err(|e| AdapterError::Protocol(e.to_string()))?;
+        let item_boundary: String = item
+            .try_get("visibility_boundary")
+            .map_err(|e| AdapterError::Protocol(e.to_string()))?;
+        let seq = PgWorkQueueStore::ensure_and_read_claim_seq_tx(self, owner, project, boundary)
+            .map_err(|e| AdapterError::OutcomeConflict(e.to_string()))?;
+        let claim_sql = CLAIM_NEXT_WORK_ITEM_SQL.replace(
+            "wi.work_state = 'queued'",
+            "wi.work_item_id = $7 AND (wi.work_state = 'queued' OR
+             (wi.work_state = 'in_progress' AND wi.lease_expires_at <= $5))
+             AND (wi.owner_agent IS NULL OR wi.owner_agent = $8)",
+        );
+        let eligible = self.query_rows(
+            &claim_sql,
+            &[
+                &owner,
+                project,
+                &seq,
+                &principal,
+                &now,
+                &boundary.as_str(),
+                &item_id,
+                agent,
+            ],
+        )?;
+        if eligible.is_empty() {
+            return Err(AdapterError::OutcomeConflict(format!(
+                "work item {item_id} is ineligible for the coding claim"
+            )));
+        }
+        self.execute_count(
+            "UPDATE forge_kernel.work_items
+                SET work_state = 'in_progress', owner_agent = $2, claimed_by = $3,
+                    claimed_at = $4, lease_token = $5, lease_expires_at = $6,
+                    state_entered_at = $4, updated_at = $4, version = version + 1
+              WHERE work_item_id = $1",
+            &[&item_id, agent, &principal, &now, &token, &expiry],
+        )?;
+        supersede_workspace_reservation(self, order.lease, now)?;
+        self.execute_count(
+            "INSERT INTO forge_kernel.work_claim_workspace_bindings
+                 (claim_id, owner_id, project_alias, visibility_boundary, work_item_id,
+                  claimed_by, workspace_order_lease, claimed_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            &[
+                &token,
+                &owner,
+                project,
+                &item_boundary,
+                &item_id,
+                &principal,
+                &order.lease,
+                &now,
+            ],
+        )?;
+        self.execute_count(
+            "UPDATE forge_kernel.project_claim_sequences
+                SET claim_seq = claim_seq + 1, updated_at = $3
+              WHERE owner_id = $1 AND project_alias = $2",
+            &[&owner, project, &now],
+        )?;
+        Ok(())
+    }
+}
+
+fn supersede_workspace_reservation(
+    tx: &mut Tx<'_, '_>,
+    order_lease: Uuid,
+    now: DateTime<Utc>,
+) -> Result<(), AdapterError> {
+    tx.execute_count(
+        "UPDATE forge_kernel.work_claim_workspace_bindings b
+            SET superseded_at = $2
+          WHERE b.workspace_order_lease = $1 AND b.superseded_at IS NULL
+            AND b.writer_job_uid IS NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM forge_kernel.work_items wi
+                 WHERE wi.work_item_id = b.work_item_id
+                   AND wi.lease_token = b.claim_id
+                   AND wi.work_state = 'in_progress' AND wi.lease_expires_at > $2
+            )",
+        &[&order_lease, &now],
+    )?;
+    Ok(())
+}
+
 /// PostgreSQL `IoClient` adapter for the mechanical `WorkState` queue.
 #[derive(Clone)]
 pub struct PgWorkQueueStore {
@@ -692,19 +817,8 @@ impl PgWorkQueueStore {
                 let claim_id = binding_input.resolved_claim_id(input.lease_token);
                 let item_boundary_str = item.visibility_boundary.as_str();
                 if binding_input.correlation_id.is_some() {
-                    tx.execute_count(
-                        "UPDATE forge_kernel.work_claim_workspace_bindings b
-                            SET superseded_at = $2
-                          WHERE b.workspace_order_lease = $1 AND b.superseded_at IS NULL
-                            AND b.writer_job_uid IS NULL
-                            AND NOT EXISTS (
-                                SELECT 1 FROM forge_kernel.work_items wi
-                                 WHERE wi.work_item_id = b.work_item_id
-                                   AND wi.lease_token = b.claim_id
-                                   AND wi.work_state = 'in_progress' AND wi.lease_expires_at > $2
-                            )",
-                        &[&binding_input.workspace_order_lease, &now_dt],
-                    ).map_err(map_adapter_err)?;
+                    supersede_workspace_reservation(tx, binding_input.workspace_order_lease, now_dt)
+                        .map_err(map_adapter_err)?;
                 }
                 let insert_binding_sql = format!(
                     "INSERT INTO forge_kernel.work_claim_workspace_bindings ( \
