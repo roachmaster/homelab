@@ -782,6 +782,60 @@ fn host_run_covers_pins_accounts_replay_main_export_coverage_and_cache_fallback(
     .run(&sb_cov_err.action, Arc::new(AtomicBool::new(false)))
     .unwrap();
     assert_eq!(cov_err_res["failure"], "verification_unavailable");
+
+    // 6. Closed child setup error codes map cleanly onto check stage reasons.
+    for reason in [
+        "private_child_setup_failed",
+        "no_new_privileges_failed",
+        "capabilities_not_cleared",
+        "identity_drop_unproven",
+        "parent_death_guard_failed",
+        "supervisor_disappeared",
+        "private_child_exec_failed",
+        "private_child_identity_mismatch",
+        "child_digest_mismatch",
+        "process_output_limit",
+    ] {
+        let sb_err = setup_sandbox();
+        let res = VerificationHost::with_env(
+            sb_err.config.clone(),
+            ScriptedHostProcess {
+                child_setup_failed: Some(reason.to_string()),
+                ..Default::default()
+            },
+            sb_err.env.clone(),
+        )
+        .run(&sb_err.action, Arc::new(AtomicBool::new(false)))
+        .unwrap();
+        assert_eq!(res["status"], "failed");
+        assert_eq!(res["failure"], "verification_unavailable");
+    }
+
+    // 7. Main branch with portal_artifact_export=true enters release_inputs::build
+    //    and records failure when role build fails or succeeds through capture.
+    let mut sb_main_exp = setup_sandbox();
+    sb_main_exp.config.portal_artifact_export = true;
+    let main_req_path = sb_main_exp
+        .config
+        .spool_root
+        .join(&sb_main_exp.action)
+        .join("request.json");
+    let mut main_exp_req: Value =
+        serde_json::from_slice(&fs::read(&main_req_path).unwrap()).unwrap();
+    main_exp_req["branch_scope"] = json!("main");
+    main_exp_req["expected_main"] = main_exp_req["candidate_commit"].clone();
+    main_exp_req["gate_manifest_sha256"] = json!(native_gate_contract("main").unwrap());
+    fs::write(&main_req_path, canonical(&main_exp_req)).unwrap();
+    let main_exp_res = VerificationHost::with_env(
+        sb_main_exp.config.clone(),
+        ScriptedHostProcess::default(),
+        sb_main_exp.env.clone(),
+    )
+    .run(&sb_main_exp.action, Arc::new(AtomicBool::new(false)))
+    .unwrap();
+    // Scripted process does not emit real portal assets so capture fails cleanly without panicking.
+    assert_eq!(main_exp_res["status"], "failed");
+    assert!(main_exp_res["failure"].is_string());
 }
 
 #[path = "peer_measurement.rs"]
