@@ -298,6 +298,7 @@ fn release_promotion_enters_through_registered_bridge() {
             world.proc.push_exit(0, vec![], vec![]); // mandatory Helm preflight
             world.head(MAIN);
             world.claim(CLAIM_UID);
+            world.proc.push_exit(0, br#"{"manifest":""}"#, vec![]); // inspect upgrade strategy
             world.proc.push_exit(0, b"deployed", vec![]);
             world.workload(1);
             world.confirm_status(MAIN);
@@ -333,6 +334,7 @@ fn release_promotion_enters_through_registered_bridge() {
             world.proc.push_exit(0, vec![], vec![]);
             world.head(MAIN);
             world.claim(CLAIM_UID);
+            world.proc.push_exit(0, br#"{"manifest":""}"#, vec![]); // inspect upgrade strategy
             world.proc.push_exit(0, b"deployed", vec![]);
             world.workload(1);
             world.confirm_status(MAIN);
@@ -370,7 +372,7 @@ fn release_promotion_enters_through_registered_bridge() {
                 && activation[0].argv.contains(&format!("release.commit={MAIN}"))
                 && activation[0].argv.contains(&format!("release.claim={CLAIM}"))
                 && activation[0].argv.contains(&format!("release.claimUid={CLAIM_UID}"))
-                && activation[0].argv.contains(&"--atomic".into()),
+                && activation[0].argv.contains(&"--rollback-on-failure".into()),
                 "activation did not receive the admitted commit and PVC under atomic Helm apply",
             )
         })
@@ -453,6 +455,7 @@ fn accepted_helm_apply_with_lost_readiness_or_a_replaced_record_emits_no_success
         w.proc.push_exit(0, vec![], vec![]); // live apply's preflight
         w.head(MAIN);
         w.claim(CLAIM_UID);
+        w.proc.push_exit(0, br#"{"manifest":""}"#, vec![]); // inspect upgrade strategy
         w.proc.push_exit(0, b"deployed", vec![]);
         w.workload_readback(ready, replace_probe);
         if ready == 1 && !replace_probe {
