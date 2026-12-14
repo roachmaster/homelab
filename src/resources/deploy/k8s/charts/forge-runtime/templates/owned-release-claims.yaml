@@ -47,12 +47,12 @@ metadata:
 {{- $owned := .Values.ownedRelease | default dict -}}
 {{- if $owned.manageOwnedClaims }}
 {{- $services := $owned.services | default dict -}}
-{{- range $required := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+{{- range $required := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" "github-ingress" }}
 {{- if not (hasKey $services $required) }}
 {{- fail (printf "ownedRelease.services must declare consuming service %q" $required) }}
 {{- end }}
 {{- end }}
-{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" "github-ingress" }}
 {{- $svc := get $services $role }}
 {{- $namespace := required (printf "ownedRelease.services.%s.namespace is required" $role) $svc.namespace }}
 {{- $pvcName := printf "forge-%s-owned" $role }}

@@ -14,7 +14,7 @@
 {{- fail "orchestrator.natsUrl must use the nats scheme" }}
 {{- end }}
 {{- $claim := required "configure the release binary claim" (default $owned.globalBinariesClaim $orch.distributionClaim) }}
-{{- $roles := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" }}
+{{- $roles := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" "github-ingress" }}
 {{- $namespaces := list }}
 {{- $claims := dict }}
 {{- range $role := $roles }}
