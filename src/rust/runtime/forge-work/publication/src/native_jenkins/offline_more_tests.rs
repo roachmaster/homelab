@@ -16,6 +16,8 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use super::*;
+#[path = "q17_native_jenkins_tests.rs"]
+mod q17_native_jenkins_tests;
 use crate::publication::durable_files::{durable_json, effective_uid};
 use crate::publication::publication_clients::{
     CommandExecutor, GitRepositoryProvider, PublicationError, PublicationResult,
