@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-fn bounded_helm_process(config: &HelmConfig, argv: Vec<String>) -> ProcessRequest {
+pub(crate) fn bounded_helm_process(config: &HelmConfig, argv: Vec<String>) -> ProcessRequest {
     ProcessRequest {
         argv,
         cwd: None,
@@ -241,7 +241,7 @@ pub fn build_helm_process_request(
                 argv.push("--create-namespace".to_string());
             }
             if *atomic {
-                argv.push("--atomic".to_string());
+                argv.push("--rollback-on-failure".to_string());
             }
             if *wait {
                 argv.push("--wait".to_string());
