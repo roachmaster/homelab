@@ -1,0 +1,14 @@
+{
+  "verified_commit": "1680ea9fa2dc50b48c9cada4815d01650e351314",
+  "verified_at_utc": "2026-12-14T03:46:48Z",
+  "total_feature_files": 179,
+  "total_scenarios": 982,
+  "bound_typed_receipt": 778,
+  "unbound_total": 204,
+  "unbound_historical_incident": 2,
+  "unbound_static_binding_unexecuted": 77,
+  "unbound_no_binding": 125,
+  "feature_files_with_unbound": 44,
+  "raw_receipts_captured": 785,
+  "reconciled": true
+}
