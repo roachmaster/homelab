@@ -7,6 +7,10 @@ description: Perform a read-only HEAD scout probe across Forge Rust sub-workspac
 
 Read [The Forge Way](../forge-way/SKILL.md), [Slice Forge Verticals](../slice-forge-verticals/SKILL.md), and [Prove Requirement Comprehension](../prove-requirement-comprehension/SKILL.md). Run a strictly read-only `HEAD` probe across Forge's Rust sub-workspaces and SQL migrations to generate a verified `must_edit` and `review_only` file fence, classify the fence archetype, and detect disjoint blast-radius splits before any write worker is dispatched.
 
+## Requirement
+
+**Mandatory (Leonardo, 2026-12-14): every agent run executes this scout before editing, to find the files related to its updates.** No write fence opens and no implementation worker is dispatched until the scout manifest (Step 5) is produced for the slice's seeds at the pinned base; the brief carries the manifest, and the run's results file records it. A slice briefed without a scout pass is incomplete.
+
 ## When to Use
 
 - Before opening a write fence or dispatching an implementation worker on any non-trivial Forge slice
