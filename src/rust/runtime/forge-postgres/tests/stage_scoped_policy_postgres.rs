@@ -8,10 +8,10 @@ use forge_postgres::boot::{
 };
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
 use forge_postgres::{
-    PgConfig, PgStage1EvidenceStore, PgWorkQueueStore, PgWorkStore, ReviewPolicy,
+    PgConfig, PgGuardianStore, PgStage1EvidenceStore, PgWorkQueueStore, PgWorkStore, ReviewPolicy,
 };
-use forge_work::branch_guardian::feature_merge::EvidenceResolver;
 use forge_work::branch_guardian::feature_merge::RemotePullRequest;
+use forge_work::branch_guardian::feature_merge::{EvidenceResolver, MergeAdmission, MergedMain};
 use forge_work::branch_guardian::Revision;
 use forge_work::event_delivery::{StageOneArtifactRef, WorkspacePrReady, WorkspacePvcReady};
 use forge_work::kernel::{
@@ -290,6 +290,17 @@ fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
         .unwrap()
         .is_none());
 
+    let pvc_ready = WorkspacePvcReady {
+        owner: owner.into(),
+        project: project.into(),
+        agent: "codex".into(),
+        namespace: assignment.namespace.clone(),
+        claim: assignment.claim.clone(),
+        lease,
+        branch: assignment.branch.clone(),
+        head_sha: "3".repeat(40),
+    };
+    assert!(!queue.workspace_pvc_claim_completed(&pvc_ready).unwrap());
     let (job, pod) = (Uuid::new_v4(), Uuid::new_v4());
     assert!(queue
         .find_claim_binding_by_writer_job_uid(job)
@@ -301,6 +312,18 @@ fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
         cluster: RunningWriter { lease, job, pod },
     };
     assert_eq!(grant_task.run(()).unwrap().delivered, 1);
+    let restarted_queue = WorkQueueService::new(
+        owner,
+        [project.to_string()].into_iter().collect(),
+        PgWorkQueueStore::new(agent_pg.clone(), VisibilityBoundary::Internal),
+    )
+    .unwrap();
+    assert!(restarted_queue
+        .workspace_pvc_claim_completed(&pvc_ready)
+        .unwrap());
+    assert!(restarted_queue
+        .workspace_pvc_claim_completed(&pvc_ready)
+        .unwrap());
     let binding = queue
         .find_claim_binding_by_workspace_order(lease)
         .unwrap()
@@ -485,6 +508,26 @@ fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
         unit_test_run: references[0].clone(),
         component_test_report: references[1].clone(),
     };
+    let event_id = ready.clone().into_event().unwrap().event_id;
+    let guardian = PgGuardianStore::new(pg("forge_coding_reconciler"), project);
+    let MergeAdmission::Pending(admitted_policy) =
+        guardian.admit_feature_merge(event_id, &ready).unwrap()
+    else {
+        panic!("expected the frozen policy for the unmerged candidate");
+    };
+    assert_eq!(
+        frozen_feature_merge_policy_json(&admitted_policy)
+            .unwrap()
+            .0,
+        stage_digest
+    );
+    let mut different_lease = ready.clone();
+    different_lease.workspace.lease = Uuid::new_v4();
+    let different_event = different_lease.clone().into_event().unwrap().event_id;
+    assert!(matches!(
+        guardian.admit_feature_merge(different_event, &different_lease),
+        Err(forge_work::branch_guardian::GuardianError::InvalidEvent)
+    ));
     let remote = RemotePullRequest {
         number: 101,
         head_branch: "feature/codex".into(),
@@ -504,4 +547,43 @@ fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
             .pr_number(),
         101
     );
+    let denial = match policy.check(&ready, &remote, None, component.as_ref()) {
+        Err(denial) => denial,
+        Ok(_) => panic!("a single report must not authorize merge"),
+    };
+    guardian
+        .record_feature_merge_block(event_id, &ready, &denial)
+        .unwrap();
+    guardian
+        .record_feature_merge_block(event_id, &ready, &denial)
+        .unwrap();
+    assert!(guardian
+        .pending_merged_main(event_id, &ready)
+        .unwrap()
+        .is_none());
+
+    let landed = MergedMain {
+        previous_oid: "1".repeat(40),
+        revision: Revision {
+            oid: "4".repeat(40),
+            tree: remote.head.tree.clone(),
+        },
+    };
+    guardian
+        .record_feature_merge(event_id, &ready, &policy.version, &landed)
+        .unwrap();
+    let restarted = PgGuardianStore::new(pg("forge_coding_reconciler"), project);
+    assert!(matches!(
+        restarted.admit_feature_merge(event_id, &ready),
+        Ok(MergeAdmission::Settled)
+    ));
+    let pending = restarted
+        .pending_merged_main(event_id, &ready)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.revision, landed.revision);
+    assert_eq!(pending.previous_oid, landed.previous_oid);
+    restarted
+        .record_feature_merge(event_id, &ready, &policy.version, &landed)
+        .unwrap();
 }

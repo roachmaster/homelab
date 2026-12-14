@@ -13,6 +13,7 @@ use super::types::{
     WorkDependencyEdge, WorkItemRecord, WorkQueueError, WorkState, DEFAULT_LEASE_TTL_SECS,
 };
 use crate::drive_packet::DrivePacketSettled;
+use crate::event_delivery::WorkspacePvcReady;
 use crate::kernel::VisibilityBoundary;
 use forge_core::io_client::IoClient;
 use std::collections::BTreeSet;
@@ -510,6 +511,38 @@ where
                 "unexpected store response for FindClaimBindingByWorkspaceOrder".into(),
             )),
         }
+    }
+
+    /// Verify that the supervisor has completed the exact lease announced by
+    /// the proxy. The broker notification carries no authority to bind a Job.
+    pub fn workspace_pvc_claim_completed(
+        &self,
+        ready: &WorkspacePvcReady,
+    ) -> Result<bool, WorkQueueError> {
+        ready
+            .validate()
+            .map_err(|error| WorkQueueError::Validation(error.to_string()))?;
+        self.ensure_project_allowed(&ready.project)?;
+        if ready.owner != self.owner_id {
+            return Err(WorkQueueError::Unauthorized(
+                "PVC-ready owner mismatch".into(),
+            ));
+        }
+        let Some(binding) = self.find_claim_binding_by_workspace_order(ready.lease)? else {
+            return Ok(false);
+        };
+        if binding.owner_id != ready.owner
+            || binding.project_alias != ready.project
+            || binding.visibility_boundary != VisibilityBoundary::Internal
+            || binding.workspace_order_lease != ready.lease
+            || !matches!(binding.claimed_by.as_str(), "forge_coding_worker")
+                && binding.claimed_by != format!("forge_coding_worker:{}", ready.agent)
+        {
+            return Err(WorkQueueError::Unauthorized(
+                "PVC-ready binding mismatch".into(),
+            ));
+        }
+        Ok(binding.writer_job_uid.is_some_and(|job| !job.is_nil()))
     }
 
     pub fn find_claim_binding_by_writer_job_uid(

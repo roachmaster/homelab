@@ -4,8 +4,10 @@ use forge_core::task::Task;
 use forge_host::workspace_wake::{CoordinatorHealth, Request, SOCKET};
 use forge_postgres::{
     boot::{installed_workspace_proxy_with_verifier, installed_workspace_publish_handoff},
-    PgConfig,
+    PgConfig, PgWorkQueueStore,
 };
+use forge_work::kernel::VisibilityBoundary;
+use forge_work::work_queue::WorkQueueService;
 use forge_work::worker::workspace_sync::{
     Assignment, BundleVerificationCompletion, FsVerificationReceiptReader, PublishOrderObservation,
     SyncScope,
@@ -127,7 +129,7 @@ fn run() -> Result<(), String> {
     if !args.is_empty() {
         return Err("unsupported workspace coordinator operation".into());
     }
-    let (agent, assignment) = configured_assignment()?;
+    let (_, assignment) = configured_assignment()?;
     // A stable logical observer can resume an existing lease after replacement.
     // Every writer is a distinct immutable Job, fenced by its recorded lease and Pod UID.
     // Passing verifier receipts mounted read-only at FORGE_VERIFICATION_RESULTS_DIR
@@ -136,16 +138,19 @@ fn run() -> Result<(), String> {
     let results_dir = env::var("FORGE_VERIFICATION_RESULTS_DIR")
         .unwrap_or_else(|_| "/run/forge-verification-results".into());
     let verifier = FsVerificationReceiptReader::new(PathBuf::from(results_dir))?;
-    let proxy = installed_workspace_proxy_with_verifier(
-        PgConfig {
-            host: "/database-socket".into(),
-            user: "forge_agent".into(),
-            ..PgConfig::new("mission-control")
-        },
-        assignment,
-        holder,
-        verifier,
-    )?;
+    let pg = PgConfig {
+        host: "/database-socket".into(),
+        user: "forge_agent".into(),
+        ..PgConfig::new("mission-control")
+    };
+    let proxy =
+        installed_workspace_proxy_with_verifier(pg.clone(), assignment.clone(), holder, verifier)?;
+    let queue = WorkQueueService::new(
+        assignment.scope.owner.clone(),
+        [assignment.scope.project.clone()].into_iter().collect(),
+        PgWorkQueueStore::new(pg, VisibilityBoundary::Internal),
+    )
+    .map_err(|error| error.to_string())?;
     let path = Path::new(SOCKET);
     if let Ok(meta) = fs::symlink_metadata(path) {
         if !meta.file_type().is_socket() {
@@ -158,7 +163,18 @@ fn run() -> Result<(), String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let (subscription_stop, subscription_stopped) = mpsc::channel();
     let subscription = std::thread::spawn(move || {
-        forge_host::workspace_subscription::listen(&agent, subscription_stopped)
+        forge_host::workspace_subscription::listen(&assignment, subscription_stopped, |ready| {
+            if queue
+                .workspace_pvc_claim_completed(&ready)
+                .map_err(|error| error.to_string())?
+            {
+                Request::Turn
+                    .send(SOCKET.as_ref())
+                    .map_err(|error| error.to_string())
+            } else {
+                Ok(false)
+            }
+        })
     });
     let (stop, stopped) = mpsc::sync_channel(1);
     ctrlc::set_handler(move || {
