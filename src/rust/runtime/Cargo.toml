@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "forge-ci-service",
     "forge-jobs",
     "forge-postgres",
     "forge-usage",

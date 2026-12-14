@@ -296,7 +296,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0b1fab2ae45819af2d0731d60f2afe17227ebb1a1538a236da84c93e9a60162"
 dependencies = [
  "dispatch2",
- "nix",
+ "nix 0.31.3",
  "windows-sys 0.61.2",
 ]
 
@@ -398,6 +398,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "forge-ci"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "forge-ci-common",
+ "forge-clients",
+ "forge-core",
+ "nix 0.30.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "uuid",
+]
+
+[[package]]
 name = "forge-ci-common"
 version = "0.1.0"
 dependencies = [
@@ -409,6 +424,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-ci-service"
+version = "0.1.0"
+dependencies = [
+ "ctrlc",
+ "forge-ci",
+ "forge-ci-common",
+ "forge-clients",
+ "forge-core",
+ "forge-postgres",
+ "forge-scene",
+ "forge-work",
+ "nix 0.30.1",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "forge-clients"
 version = "0.1.0"
 dependencies = [
@@ -416,7 +448,7 @@ dependencies = [
  "forge-core",
  "forge-macros",
  "futures-util",
- "nix",
+ "nix 0.31.3",
  "tokio",
 ]
 
@@ -459,12 +491,22 @@ dependencies = [
  "forge-usage",
  "forge-work",
  "futures-util",
- "nix",
+ "nix 0.31.3",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
  "tokio-postgres",
  "uuid",
+]
+
+[[package]]
+name = "forge-scene"
+version = "0.1.0"
+dependencies = [
+ "forge-template",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
 ]
 
 [[package]]
@@ -494,7 +536,7 @@ dependencies = [
  "forge-core",
  "forge-macros",
  "forge-usage",
- "nix",
+ "nix 0.31.3",
  "rustpython-parser",
  "serde",
  "serde_json",
@@ -930,6 +972,18 @@ dependencies = [
  "libc",
  "wasi 0.11.1+wasi-snapshot-preview1",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "nix"
+version = "0.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
 ]
 
 [[package]]

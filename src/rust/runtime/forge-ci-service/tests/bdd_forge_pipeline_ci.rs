@@ -17,7 +17,7 @@ use forge_scene::bdd::{ensure, verify, Steps};
 use std::sync::Arc;
 
 const FEATURE: &str = include_str!(
-    "../../../../../authoring/forge-scene/features/forge_pipeline_ci_execution.feature"
+    "../../../authoring/forge-scene/features/forge_pipeline_ci_execution.feature"
 );
 
 #[derive(Default)]

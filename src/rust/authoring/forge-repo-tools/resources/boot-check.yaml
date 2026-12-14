@@ -2,6 +2,7 @@ unit_packages:
   - forge-agent
   - forge-asset-pipeline
   - forge-ci
+  - forge-ci-service
   - forge-doc-tools
   - forge-host
   - forge-portal-web
@@ -28,7 +29,7 @@ integration_suites:
   - { package: forge-ide, target: project_catalog }
   - { package: forge-portal-web, target: bdd_boot }
   - { package: forge-host, target: portal_release_actor_bdd_boot }
-  - { package: forge-ci, target: bdd_forge_ci_service }
+  - { package: forge-ci-service, target: bdd_forge_ci_service }
   - { package: forge-scene, target: bdd_forge_jobs_boot }
   - { package: forge-scene, target: bdd_forge_k8s_helm }
   - { package: forge-scene, target: bdd_forge_mcp_boot }
@@ -134,6 +135,7 @@ reachability:
     - { kind: destination, name: "defect.dlq.settle", caller_hint: "forge-runner" }
     - { kind: destination, name: "guardian.rc_smoke.run", caller_hint: "forge-runner" }
     - { kind: destination, name: "guardian.order2.verify", caller_hint: "forge-ci-service" }
+    - { kind: registrar, name: "ci/forge-ci/src/service/boot/registration.rs::register", caller_hint: "forge-ci-service" }
     - { kind: consumer, name: "FORGE_TASK_ADVISORIES/forge-relay", caller_hint: "forge-event-relay" }
     - { kind: consumer, name: "FORGE_ORCHESTRATOR/forge-release-orchestrator", caller_hint: "forge-release-orchestrator" }
     - { kind: consumer, name: "FORGE_GUARDIANS/main", caller_hint: "forge-branch-guardian" }

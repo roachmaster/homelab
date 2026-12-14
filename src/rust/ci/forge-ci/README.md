@@ -2,6 +2,7 @@
 
 The `forge-ci` package contains the loopback service in `forge_ci::service` and
 the [native verifier](VERIFIER.md) in `forge_ci::verifier`.
+The daemon executable is built by the runtime workspace’s `forge-ci-service` package.
 
 Loopback-only Rust CI/CD verifier microservice replacing Jenkins queueing,
 monotonic run numbers, subprocess supervision around `forge-native-ci-check`,
