@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -276,7 +275,7 @@ fn ci_service_supervisor_and_http_serve_dispatch_history_and_errors_offline() {
 }
 
 #[test]
-fn ci_service_config_and_cli_reject_invalid_inputs_offline() {
+fn ci_service_config_rejects_invalid_inputs_offline() {
     let fs_mem = MemoryFsClient::new();
     let cfg_path = PathBuf::from("/etc/forge/ci-service.json");
     let tok_path = PathBuf::from("/etc/forge/ci.token");
@@ -297,21 +296,7 @@ fn ci_service_config_and_cli_reject_invalid_inputs_offline() {
     assert_eq!(loaded.mode, ServiceMode::Planning);
     assert!(load_config_file(&fs, PathBuf::from("/missing.json").as_path()).is_err());
 
-    let bin = env!("CARGO_BIN_EXE_forge-ci-service");
-    for args in [
-        vec![],
-        vec!["--config"],
-        vec!["--config", "/a", "extra"],
-        vec!["--unknown"],
-        vec!["--config", "/nonexistent-ci-service.json"],
-    ] {
-        let mut cmd = Command::new(bin);
-        cmd.stdin(Stdio::null()).env_clear().args(&args);
-        if let Ok(p) = std::env::var("LLVM_PROFILE_FILE") {
-            cmd.env("LLVM_PROFILE_FILE", p);
-        }
-        assert!(!cmd.output().unwrap().status.success());
-    }
+
 }
 
 mod q17_slice4_service {

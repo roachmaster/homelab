@@ -10,3 +10,5 @@ pub mod release_inputs;
 pub mod stage1_evidence;
 pub mod strict_json;
 pub mod workspace_coverage;
+
+pub use stage1_evidence::ActionRequest;

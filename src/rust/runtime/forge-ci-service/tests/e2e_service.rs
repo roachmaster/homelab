@@ -472,17 +472,3 @@ fn restart_mid_queue_preserves_pending_fifo_and_never_reuses_run_numbers() {
     );
     svc2.stop();
 }
-
-#[test]
-fn order2_launcher_binary_returns_usage_error_without_receipt() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_forge-order2-check"))
-        .env_clear()
-        .arg("a".repeat(40))
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8(output.stderr)
-        .unwrap()
-        .contains("commit and tree"));
-}

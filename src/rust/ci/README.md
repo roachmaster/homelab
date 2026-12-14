@@ -424,7 +424,7 @@ binary under `src/bin`:
 
 | Binary | Interface and purpose |
 | --- | --- |
-| [`forge-ci-service`](forge-ci/src/service/bin/forge-ci-service.rs) | `--config <path>`, or `FORGE_CI_SERVICE_CONFIG` when no arguments are supplied. Loads configuration and serves until SIGINT/SIGTERM. |
+| [`forge-ci-service`](../runtime/forge-ci-service/src/main.rs) | `--config <path>`, or `FORGE_CI_SERVICE_CONFIG` when no arguments are supplied. Loads configuration and serves until SIGINT/SIGTERM. |
 | [`forge-ci-check`](forge-ci/src/verifier/bin/forge-ci-check.rs) | Installed general launcher for one canonical action UUID; fixed `/etc/forge-ci/pipeline.json`. |
 | [`forge-native-ci-check`](forge-ci/src/verifier/bin/forge-native-ci-check.rs) | Same host entry point with native launcher identity and `/etc/forge-ci/native-pipeline.json`. |
 | [`forge-ci-build-child`](forge-ci/src/verifier/bin/forge-ci-build-child.rs) | Private privileged setup helper selected by the verifier; not an independent candidate-command CLI. |
@@ -469,12 +469,12 @@ cargo test --manifest-path src/rust/ci/Cargo.toml --locked \
   -p forge-ci --features test-doubles --test bdd_boot
 
 # Service and planning acceptance scenarios.
-cargo test --manifest-path src/rust/ci/Cargo.toml --locked \
-  -p forge-ci --test bdd_forge_ci_service --test bdd_forge_pipeline_ci
+cargo test --manifest-path src/rust/runtime/Cargo.toml --locked \
+  -p forge-ci-service --test bdd_forge_ci_service --test bdd_forge_pipeline_ci
 
 # Real loopback/process service fixtures and supervisor checks.
-cargo test --manifest-path src/rust/ci/Cargo.toml --locked \
-  -p forge-ci --test e2e_service --test offline_cli_and_supervisor
+cargo test --manifest-path src/rust/runtime/Cargo.toml --locked \
+  -p forge-ci-service --test e2e_service --test offline_cli_and_supervisor
 
 # Verifier boundary and host/profile fixtures.
 cargo test --manifest-path src/rust/ci/Cargo.toml --locked \
@@ -486,8 +486,8 @@ cargo run --manifest-path src/rust/ci/Cargo.toml --locked \
 ```
 
 Useful source evidence includes
-[service end-to-end fixtures](forge-ci/src/service/tests/e2e_service.rs),
-[planning BDD](forge-ci/src/service/tests/bdd_forge_pipeline_ci.rs),
+[service end-to-end fixtures](../runtime/forge-ci-service/tests/e2e_service.rs),
+[planning BDD](../runtime/forge-ci-service/tests/bdd_forge_pipeline_ci.rs),
 [boot BDD](forge-ci/src/verifier/tests/bdd_boot.rs),
 [host boundary tests](forge-ci/src/verifier/tests/host_boundaries.rs),
 [receipt round trips](forge-ci/src/verifier/host/tests/receipt_roundtrip.rs),

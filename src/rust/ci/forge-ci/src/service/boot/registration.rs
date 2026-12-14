@@ -4,6 +4,7 @@ use crate::service::config::{ConfigError, ServiceConfig, ServiceMode};
 use crate::service::http::{bind_loopback, serve};
 use crate::service::ledger::LedgerError;
 use crate::service::supervisor::SupervisorEngine;
+use crate::verifier::Stage1EvidenceRecorder;
 use forge_clients::boot::{
     FacadeProvider, FACADE_BINDING, FS_BINDING, PROCESS_BINDING, PROCESS_STREAMING_BINDING,
 };
@@ -53,6 +54,7 @@ impl CiServiceRecipe {
         CiServiceFactory {
             config: self.config,
             facade,
+            stage1_evidence: None,
         }
     }
 }
@@ -62,6 +64,14 @@ impl CiServiceRecipe {
 pub struct CiServiceFactory {
     config: ServiceConfig,
     facade: FacadeProvider,
+    stage1_evidence: Option<Stage1EvidenceRecorder>,
+}
+
+impl CiServiceFactory {
+    pub fn with_stage1_evidence(mut self, recorder: Stage1EvidenceRecorder) -> Self {
+        self.stage1_evidence = Some(recorder);
+        self
+    }
 }
 
 impl std::fmt::Debug for CiServiceFactory {
@@ -97,6 +107,7 @@ impl Factory<RunningCiService> for CiServiceFactory {
             engine,
             stop,
             http_thread: Some(http_thread),
+            stage1_evidence: self.stage1_evidence.clone(),
         })
     }
 }
@@ -107,9 +118,14 @@ pub struct RunningCiService {
     engine: Arc<SupervisorEngine>,
     stop: Arc<AtomicBool>,
     http_thread: Option<JoinHandle<()>>,
+    stage1_evidence: Option<Stage1EvidenceRecorder>,
 }
 
 impl RunningCiService {
+    pub fn stage1_evidence(&self) -> Option<&Stage1EvidenceRecorder> {
+        self.stage1_evidence.as_ref()
+    }
+
     pub fn bound_addr(&self) -> SocketAddr {
         self.bound_addr
     }

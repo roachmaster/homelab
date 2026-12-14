@@ -1,7 +1,23 @@
 //! Port for recording verifier-produced Stage-1 evidence against admitted orchestration state.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
+
+/// Authority-stamped request for Stage-1 evidence. The legacy native verifier
+/// spool request does not carry dispatch authority and is a separate contract.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionRequest {
+    pub action_id: String,
+    pub orchestration_correlation_id: String,
+    pub candidate_commit: String,
+    pub candidate_tree_sha: String,
+    pub policy_version: String,
+    pub expected_version: i64,
+    pub expected_last_seq: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_policy_digest: Option<String>,
+}
 
 /// Snapshot issued by the admitting authority for one evidence append.
 /// Consumers must obtain this from trusted dispatch state.
@@ -11,9 +27,10 @@ pub struct Stage1RunBinding {
     pub orchestration_correlation_id: String,
     pub candidate_commit: String,
     pub candidate_tree_sha: String,
+    pub policy_version: String,
     pub expected_version: i64,
     pub expected_last_seq: i64,
-    pub frozen_policy_digest: String,
+    pub expected_policy_digest: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +74,7 @@ pub struct Stage1AppendReceipt {
     pub seq: i64,
     pub authenticated_verifier: String,
     pub artifact_sha256: String,
+    pub frozen_policy_digest: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +83,7 @@ pub enum Stage1AppendError {
     MissingBinding,
     BindingMismatch,
     DuplicateDelivery,
+    HeadConflict,
     Transport,
 }
 
@@ -75,6 +94,7 @@ impl fmt::Display for Stage1AppendError {
             Self::MissingBinding => "Stage-1 run has no admitted orchestration binding",
             Self::BindingMismatch => "Stage-1 evidence does not match the admitted binding",
             Self::DuplicateDelivery => "Stage-1 evidence delivery was already recorded",
+            Self::HeadConflict => "Stage-1 orchestration head has changed",
             Self::Transport => "Stage-1 evidence store could not complete the request",
         })
     }

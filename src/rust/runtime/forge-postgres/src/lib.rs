@@ -59,6 +59,14 @@ pub use kernel_store::PgKernelStore;
 pub use manager::{PgWorkStore, ReviewPolicy};
 pub use reconciler::{ReconcilerApi, RecoveryLease};
 pub use stage1_evidence::PgStage1EvidenceStore;
+
+/// Types accepted and returned by the Stage-1 evidence DAO.
+pub mod stage1_append {
+    pub use forge_work::kernel::{
+        ArtifactBlob, KernelError, Stage1EvidenceAppendInput, Stage1EvidenceReceipt,
+        Stage1EvidenceRule,
+    };
+}
 pub use tx::Tx;
 pub use work_queue::{PgWorkQueueStore, CLAIM_NEXT_WORK_ITEM_SQL};
 pub use worker::{

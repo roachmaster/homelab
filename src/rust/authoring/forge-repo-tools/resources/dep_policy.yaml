@@ -21,6 +21,14 @@ allowed_edges:
   - { source: forge-ci, target: forge-work, kind: dev }
   - { source: forge-ci-common, target: forge-core, kind: normal }
   - { source: forge-ci-common, target: forge-macros, kind: normal }
+  - { source: forge-ci-service, target: forge-ci, kind: normal }
+  - { source: forge-ci-service, target: forge-ci-common, kind: normal }
+  - { source: forge-ci-service, target: forge-clients, kind: dev }
+  - { source: forge-ci-service, target: forge-clients, kind: normal }
+  - { source: forge-ci-service, target: forge-core, kind: normal }
+  - { source: forge-ci-service, target: forge-postgres, kind: normal }
+  - { source: forge-ci-service, target: forge-scene, kind: dev }
+  - { source: forge-ci-service, target: forge-work, kind: dev }
   - { source: forge-clients, target: forge-core, kind: normal }
   - { source: forge-clients, target: forge-macros, kind: normal }
   - { source: forge-doc-tools, target: forge-clients, kind: dev }
@@ -146,6 +154,7 @@ workspace_members:
   - forge-asset-pipeline
   - forge-ci
   - forge-ci-common
+  - forge-ci-service
   - forge-clients
   - forge-core
   - forge-doc-tools
@@ -190,6 +199,12 @@ external_allowed:
   - kind: normal
     package: forge-ci
     crates: [ctrlc, nix, serde, serde_json, sha2, uuid]
+  - kind: dev
+    package: forge-ci-service
+    crates: [nix]
+  - kind: normal
+    package: forge-ci-service
+    crates: [ctrlc, serde_json, uuid]
   - kind: normal
     package: forge-ci-common
     crates: [serde, serde_json, sha2]

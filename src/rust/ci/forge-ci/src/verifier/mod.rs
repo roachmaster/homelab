@@ -29,7 +29,7 @@ pub use process::{
     private_child_main, ExecutionRequest, ExecutionResult, NativeProcess, ProcessAuthority,
 };
 pub use release_inputs::{capture_for_policy, capture_release_artifacts};
-pub use stage::StageRequest;
+pub use stage::{Stage1EvidenceDelivery, Stage1EvidenceRecorder, StageRequest};
 
 #[cfg(test)]
 pub(crate) use host::order2_fixture_receipt;

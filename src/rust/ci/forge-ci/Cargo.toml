@@ -29,26 +29,6 @@ forge-scene = { path = "../../authoring/forge-scene" }
 forge-work = { workspace = true, features = ["publication", "test-doubles"] }
 
 [[bin]]
-name = "forge-ci-service"
-path = "src/service/bin/forge-ci-service.rs"
-
-[[test]]
-name = "bdd_forge_ci_service"
-path = "src/service/tests/bdd_forge_ci_service.rs"
-
-[[test]]
-name = "bdd_forge_pipeline_ci"
-path = "src/service/tests/bdd_forge_pipeline_ci.rs"
-
-[[test]]
-name = "e2e_service"
-path = "src/service/tests/e2e_service.rs"
-
-[[test]]
-name = "offline_cli_and_supervisor"
-path = "src/service/tests/offline_cli_and_supervisor.rs"
-
-[[bin]]
 name = "forge-ci-build-child"
 path = "src/verifier/bin/forge-ci-build-child.rs"
 

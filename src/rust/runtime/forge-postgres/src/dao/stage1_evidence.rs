@@ -286,7 +286,16 @@ impl PgStage1EvidenceStore {
         input: &Stage1EvidenceAppendInput,
     ) -> Result<Stage1EvidenceReceipt, KernelError> {
         input.validate()?;
-        self.run_tx(|tx| append_stage1_evidence_tx(tx, input))
+        self.append_evidence_checked(input, Ok)
+    }
+
+    /// Check the authoritative receipt inside the transaction before committing.
+    pub fn append_evidence_checked<T>(
+        &self,
+        input: &Stage1EvidenceAppendInput,
+        check: impl FnOnce(Stage1EvidenceReceipt) -> Result<T, KernelError>,
+    ) -> Result<T, KernelError> {
+        self.run_tx(|tx| check(append_stage1_evidence_tx(tx, input)?))
     }
 
     /// Load and strictly decode a frozen `stage1_feature_merge` policy from `forge_kernel.frozen_policies`.

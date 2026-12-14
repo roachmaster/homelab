@@ -260,7 +260,7 @@ node-runtime-mount-test:
 	FORGE_SCENE_BDD_EVIDENCE=1 cargo test --manifest-path $(call manifest_for,forge-scene) --offline --locked -p forge-scene --test bdd_node_runtime_mounts -- --ignored --nocapture
 
 # Group each backend invocation under its owning workspace lockfile.
-backend_packages = cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked "$$@" -p forge-work --features forge-work/publication -p forge-postgres -p forge-usage && \
+backend_packages = cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked "$$@" -p forge-work --features forge-work/publication -p forge-postgres -p forge-usage -p forge-ci-service && \
 	cargo test --manifest-path $(call manifest_for,forge-ci) --offline --locked "$$@" -p forge-ci-common -p forge-ci && \
 	cargo test --manifest-path $(call manifest_for,forge-studio) --offline --locked "$$@" -p forge-studio && \
 	cargo test --manifest-path $(call manifest_for,forge-mcp) --offline --locked "$$@" -p forge-mcp --features forge-mcp/db
@@ -324,7 +324,7 @@ backend-suites:
 	$(forge_repo) check-test-summary --file "$$log" --min-passed 2 --max-ignored 0
 
 ci-preflight:
-	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked --lib -p forge-work --features forge-work/publication
+	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-work) --offline --locked --lib -p forge-work --features forge-work/publication -p forge-ci-service
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-ci) --offline --locked --lib -p forge-ci-common -p forge-ci
 	@FORGE_DISABLE_DISPOSABLE_POSTGRES=1 cargo test --manifest-path $(call manifest_for,forge-host) --offline --locked --lib \
 		-p forge-host --no-default-features --features portal-release-actor
@@ -386,6 +386,6 @@ ci-game-tests:
 
 ci-runtime-binaries:
 	@cargo build --manifest-path $(call manifest_for,forge-postgres) --locked --release -p forge-postgres --no-default-features --bin forge-pg-proxy
-	@cargo build --manifest-path $(call manifest_for,forge-ci) --locked --release -p forge-ci --no-default-features --bin forge-ci-service
+	@cargo build --manifest-path $(call manifest_for,forge-ci-service) --locked --release -p forge-ci-service --no-default-features --bin forge-ci-service
 	@cargo build --manifest-path $(call manifest_for,forge-postgres) --locked --release -p forge-postgres --no-default-features --features jetstream --bin forge-event-relay
 	@cargo build --manifest-path $(call manifest_for,forge-host) --locked --release -p forge-host --no-default-features --features jetstream --bin forge-coding-worker

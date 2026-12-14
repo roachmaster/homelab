@@ -11,3 +11,6 @@ mod tests;
 
 pub use emit::StageRequest;
 pub(crate) use emit::{StageEmitter, StageTransport};
+
+mod evidence;
+pub use evidence::{Stage1EvidenceDelivery, Stage1EvidenceRecorder};
