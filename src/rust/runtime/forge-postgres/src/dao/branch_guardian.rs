@@ -63,7 +63,7 @@ fn valid_hex(value: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn decode_anchor(row: &DatabaseRow) -> Result<BranchAnchorState, GuardianError> {
+pub(super) fn decode_anchor(row: &DatabaseRow) -> Result<BranchAnchorState, GuardianError> {
     let tier: String = row
         .try_get("branch_tier")
         .map_err(|_| GuardianError::Contract)?;
@@ -606,7 +606,7 @@ impl PgGuardianStore {
         }
     }
 
-    fn lookup_open_defect_tx(
+    pub(super) fn lookup_open_defect_tx(
         tx: &mut Tx<'_, '_>,
         owner_id: &str,
         project_alias: &str,

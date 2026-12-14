@@ -1,0 +1,13 @@
+requirement_ids: [Q13c-09]
+interpreted_behavior: Pull each installed durable and settle only after its scoped durable effect. The workspace supervisor owns writer_grant_with_claim, and the native CI service owns verifier session configuration.
+production_entrypoints_wired: [forge-branch-guardian, forge-workspace-control, forge-ci-service]
+invariants_preserved:
+  - SHA-checked GitHub merge and frozen per-orchestration evidence policy.
+  - PostgreSQL writer grant CAS and session-user authentication.
+  - Existing Order-2 verification path.
+out_of_scope_confirmed: [migrations, charts, Order-2 guard]
+planned_evidence_by_stage:
+  stage1: Package suites, strict reachability and boot composition.
+  stage2: Disposable PostgreSQL 16 production entrypoint seam.
+  stage3: Installed runtime smoke at the protected transition.
+  stage4: Live QA at the protected transition.

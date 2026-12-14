@@ -47,15 +47,7 @@ integration_suites:
   - { package: forge-studio, target: bdd_boot }
   - { package: forge-work, target: native_pass_proof }
 reachability:
-  deferred_consumers:
-    - stream: FORGE_GUARDIANS
-      consumer: main-pr-ready
-      owner_slice: Q13b
-      reason: "Q13 stream source consumer wired in Q13b branch_guardian consumer slice"
-    - stream: FORGE_WORKSPACES
-      consumer: "pvc-ready-*"
-      owner_slice: Q13b
-      reason: "Q13 per-agent PVC-ready durable wired in Q13b workspace_sync slice"
+  deferred_consumers: []
   deferred_registrars:
     - registrar: "authoring/forge-agent/src/driver/boot/registration.rs::register"
       owner_slice: wave5-conformance
@@ -147,3 +139,8 @@ reachability:
     - { kind: consumer, name: "FORGE_GUARDIANS/main", caller_hint: "forge-branch-guardian" }
     - { kind: consumer, name: "FORGE_GUARDIANS/rc", caller_hint: "forge-branch-guardian" }
     - { kind: consumer, name: "FORGE_GUARDIANS/release", caller_hint: "forge-branch-guardian" }
+    - { kind: consumer, name: "FORGE_GUARDIANS/main-pr-ready", caller_hint: "forge-branch-guardian" }
+    - { kind: consumer, name: "FORGE_WORKSPACES/pvc-ready-agy", caller_hint: "forge-workspace-control" }
+    - { kind: consumer, name: "FORGE_WORKSPACES/pvc-ready-codex", caller_hint: "forge-workspace-control" }
+    - { kind: consumer, name: "FORGE_WORKSPACES/pvc-ready-grok", caller_hint: "forge-workspace-control" }
+    - { kind: consumer, name: "FORGE_WORKSPACES/pvc-ready-muse", caller_hint: "forge-workspace-control" }

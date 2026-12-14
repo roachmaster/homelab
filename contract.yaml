@@ -1,0 +1,13 @@
+id: Q13c-09
+version: 1
+statement: Run the installed Stage 1 guardian, workspace PVC and evidence consumer paths.
+touched_compartments: [forge-host, forge-work, forge-postgres, forge-ci]
+production_entrypoints: [forge-branch-guardian, forge-workspace-control, forge-ci-service]
+invariants:
+  - Stage 1 requires both trusted reports for the exact candidate tree.
+  - Workspace completion uses the admitted lease and immutable Job identity.
+  - PostgreSQL authenticates the verifier session.
+failure_behavior: Retry unsettled deliveries and persist eligible policy denials. Preserve the Order-2 guard.
+scenario_obligations:
+  - scenario: A reserved workspace claim completes through the writer grant and trusted evidence reaches the guardian.
+  - scenario: Replay is idempotent and a conflicting Job or unauthorized verifier fails closed.

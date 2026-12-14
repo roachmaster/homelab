@@ -492,6 +492,59 @@ impl<'a> BranchGuardian<'a> {
         Ok(decision)
     }
 
+    /// Verify a checked, already landed main revision through the same Order-2
+    /// guard used by the main guardian. The exact merged head is the CAS fence.
+    pub fn verify_landed_main(
+        &self,
+        ready: &crate::event_delivery::WorkspacePrReady,
+        main: &feature_merge::MergedMain,
+        claim: impl FnOnce(&BranchPublished) -> Result<Turn, GuardianError>,
+    ) -> Result<(), GuardianError> {
+        if self.config != BranchGuardianConfig::Main
+            || ready.validate().is_err()
+            || ready.workspace.project != self.project_alias
+            || !valid_oid(&main.previous_oid)
+            || !valid_oid(&main.revision.oid)
+            || !valid_oid(&main.revision.tree)
+        {
+            return Err(GuardianError::InvalidEvent);
+        }
+        let source = BranchPublished {
+            repository: self.repository.to_owned(),
+            ref_name: format!("refs/heads/{}", ready.workspace.branch),
+            before_oid: main.previous_oid.clone(),
+            after_oid: main.revision.oid.clone(),
+        };
+        let turn = claim(&source)?;
+        let author = &ready.workspace.agent;
+        if &turn.author != author
+            || turn.source_branch.as_deref() != Some(source.ref_name.as_str())
+            || turn.healthy.oid != main.previous_oid
+            || turn
+                .open_defect
+                .as_ref()
+                .is_some_and(|defect| defect.required_order.rank() > self.config.order().rank())
+        {
+            return Err(GuardianError::Contract);
+        }
+        let staged = Staged {
+            source_oid: source.after_oid.clone(),
+            head: main.revision.clone(),
+            candidate: main.revision.clone(),
+        };
+        let (decision, notifications) = self.decide(&turn, staged, author, &source)?;
+        if let Decision::Quarantined { restored, .. } = &decision {
+            let observed = self.observe(GitRequest::Promote {
+                expected: main.revision.clone(),
+                candidate: restored.clone(),
+            })?;
+            if &observed != restored {
+                return Err(GuardianError::Contract);
+            }
+        }
+        self.settle(turn, source, decision, notifications)
+    }
+
     /// Release promotion: no suite runs at this tier. The promoter advances
     /// `refs/heads/release` only when the store's claim carries a qualifying
     /// H_rc receipt for exactly the staged rc candidate, and emits

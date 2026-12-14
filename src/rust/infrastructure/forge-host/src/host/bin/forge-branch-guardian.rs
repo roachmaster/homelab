@@ -10,13 +10,16 @@
 
 #[path = "branch_guardian/github_feature_merge.rs"]
 mod github_feature_merge;
+#[path = "branch_guardian/stage1.rs"]
+mod stage1;
 
 use forge_ci_common::order2::{Candidate, Outcome, Receipt, DESTINATION, KIND};
 use forge_clients::jetstream::{
-    AcknowledgeClient, Credentials, JetStreamSession, PullClient, PullRequest, GUARDIAN_STREAM,
+    AcknowledgeClient, Credentials, JetStreamSession, PullClient, PullRequest,
+    GUARDIAN_PR_READY_CONSUMER, GUARDIAN_STREAM,
 };
 use forge_core::io_client::IoClient;
-use forge_postgres::{PgConfig, PgGuardianStore};
+use forge_postgres::{PgConfig, PgGuardianStore, PgStage1EvidenceStore};
 use forge_work::branch_guardian::dlq::Uuid;
 use forge_work::branch_guardian::git_ref::{
     GitHubRefApiRequest, GitHubRefApiResponse, GitHubRefPort,
@@ -549,7 +552,13 @@ fn run() -> Result<(), String> {
     let mut pg = PgConfig::new(&owner);
     pg.host = env_or("FORGE_PG_HOST", "/run/postgresql");
     pg.user = env_or("FORGE_PG_USER", "forge_coding_reconciler");
+    let evidence = PgStage1EvidenceStore::new(pg.clone(), &project_alias);
     let store = PgGuardianStore::new(pg, &project_alias);
+    let merge_api = UreqGitHubRefApiClient::new(github_api_url.clone(), github_token.clone());
+    let merge_remote = github_feature_merge::GitHubFeatureMerge {
+        api: &merge_api,
+        repository: &repository,
+    };
 
     let stopped = Arc::new(AtomicBool::new(false));
     let signal_stop = Arc::clone(&stopped);
@@ -574,6 +583,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| format!("cannot write guardian readiness file: {e}"))?;
 
     let tiers = [
+        (GUARDIAN_PR_READY_CONSUMER, BranchGuardianConfig::Main),
         ("main", BranchGuardianConfig::Main),
         ("rc", BranchGuardianConfig::Rc),
         ("release", BranchGuardianConfig::Release),
@@ -636,8 +646,19 @@ fn run() -> Result<(), String> {
                 &suite_runner,
                 &store,
             );
-            let outcome =
-                dispatch_guardian_message(&guardian, tier_cfg, msg.subject(), msg.payload());
+            let outcome = if consumer_name == GUARDIAN_PR_READY_CONSUMER {
+                stage1::handle(
+                    &guardian,
+                    &store,
+                    &evidence,
+                    &merge_remote,
+                    msg.subject(),
+                    msg.payload(),
+                )
+                .map_err(|err| format!("Stage 1 delivery failed: {err:?}"))
+            } else {
+                dispatch_guardian_message(&guardian, tier_cfg, msg.subject(), msg.payload())
+            };
             match outcome {
                 Ok(()) => {
                     let _ = ack.execute(());

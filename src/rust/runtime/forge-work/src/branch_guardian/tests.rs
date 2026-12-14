@@ -717,3 +717,119 @@ fn defect_consumer_claims_on_agent_branch_and_escalates_spent_budget_to_unclaime
         Some("d".repeat(40).as_str())
     );
 }
+
+#[test]
+fn landed_pr_failure_verifies_the_merge_sha_and_restores_main_before_settlement() {
+    use crate::event_delivery::{StageOneArtifactRef, WorkspacePrReady, WorkspacePvcReady};
+    use std::cell::RefCell;
+
+    let rev = |oid: &str, tree: &str| Revision {
+        oid: oid.repeat(40),
+        tree: tree.repeat(40),
+    };
+    let healthy = rev("a", "1");
+    let landed = rev("b", "2");
+    let restored = rev("c", "1");
+    let ready = WorkspacePrReady {
+        workspace: WorkspacePvcReady {
+            owner: "mission-control".into(),
+            project: "homelab".into(),
+            agent: "codex".into(),
+            namespace: "cicd".into(),
+            claim: "forge-codex-proxy-smoke-workspace".into(),
+            lease: uuid::Uuid::new_v4(),
+            branch: "feature/codex".into(),
+            head_sha: "d".repeat(40),
+        },
+        work_item_id: uuid::Uuid::new_v4(),
+        pr_number: 12,
+        candidate_tree_sha: "3".repeat(40),
+        unit_test_run: StageOneArtifactRef {
+            locator: "unit".into(),
+            sha256: "e".repeat(64),
+        },
+        component_test_report: StageOneArtifactRef {
+            locator: "component".into(),
+            sha256: "f".repeat(64),
+        },
+    };
+    let turn = Turn {
+        id: uuid::Uuid::new_v4(),
+        healthy: healthy.clone(),
+        author: "codex".into(),
+        source_branch: Some("refs/heads/feature/codex".into()),
+        defect_anchor: None,
+        qualified: None,
+        open_defect: None,
+    };
+    let effects = RefCell::new(vec![]);
+    let suites = Double::new(|verified: Verify| {
+        assert_eq!(verified.order, VerificationOrder::MainEmbeddedE2e);
+        assert_eq!(verified.candidate, landed);
+        effects.borrow_mut().push("verify");
+        Ok(Receipt {
+            verified,
+            outcome: Err(GateFailure {
+                repro_target: "embedded-saga".into(),
+                summary: "the exact merged tree failed verification".into(),
+                artifact_sha256: "0".repeat(64),
+            }),
+        })
+    });
+    let git = Double::new(|request| match request {
+        GitRequest::TreeExactRevertCommit { head, healthy_tree } => {
+            assert_eq!(head, landed);
+            assert_eq!(healthy_tree, healthy.tree);
+            effects.borrow_mut().push("restore");
+            Ok(GitResponse::Observed(restored.clone()))
+        }
+        GitRequest::Promote {
+            expected,
+            candidate,
+        } => {
+            assert_eq!(expected, landed);
+            assert_eq!(candidate, restored);
+            effects.borrow_mut().push("cas");
+            Ok(GitResponse::Observed(candidate))
+        }
+        _ => panic!("unexpected mutation while handling the failed merge"),
+    });
+    let store = Double::new(|request| {
+        let StoreRequest::Settle {
+            decision: Decision::Quarantined {
+                restored: observed, ..
+            },
+            notifications,
+            ..
+        } = request
+        else {
+            panic!("expected quarantined settlement");
+        };
+        assert_eq!(observed, restored);
+        assert_eq!(notifications[0].stream, "FORGE_DEFECTS");
+        effects.borrow_mut().push("settle");
+        Ok(StoreResponse::Settled)
+    });
+    BranchGuardian::new(
+        "forge/homelab",
+        "homelab",
+        BranchGuardianConfig::Main,
+        &git,
+        &suites,
+        &store,
+    )
+    .verify_landed_main(
+        &ready,
+        &feature_merge::MergedMain {
+            previous_oid: healthy.oid.clone(),
+            revision: landed.clone(),
+        },
+        |source| {
+            assert_eq!(source.before_oid, healthy.oid);
+            assert_eq!(source.after_oid, landed.oid);
+            Ok(turn)
+        },
+    )
+    .unwrap();
+    assert_eq!(*effects.borrow(), ["verify", "restore", "cas", "settle"]);
+}
