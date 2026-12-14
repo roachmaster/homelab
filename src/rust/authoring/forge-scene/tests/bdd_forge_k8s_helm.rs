@@ -321,6 +321,8 @@ fn steps() -> Steps<K8sWorld> {
                 );
                 w.mem_proc.push_exit(0, b"created", b"");
                 w.mem_proc.push_exit(0, b"dry-run ok", b"");
+                // CliHelmClient inspects rendered manifests for Recreate prepatch before live apply
+                w.mem_proc.push_exit(0, br#"{"manifest":""}"#, b"");
                 w.mem_proc.push_exit(0, b"deployed", b"");
                 w.mem_proc.push_exit(0, b"condition met", b"");
                 // cleanup after /healthz probe failure fails namespace deletion -> CleanupFailed
@@ -368,8 +370,18 @@ fn steps() -> Steps<K8sWorld> {
         .then(
             "Helm uninstall and namespace deletion still execute and fail closed if cleanup fails",
             |w, _| {
+                let reqs = w.mem_proc.recorded_requests();
                 ensure(
-                    w.smoke_cleanup_failed_err && w.mem_proc.recorded_requests().len() == 9,
+                    w.smoke_cleanup_failed_err
+                        && reqs.len() == 10
+                        && reqs[5].argv.ends_with(&["--output".into(), "json".into()])
+                        && reqs[8].argv.first().map(String::as_str) == Some("helm")
+                        && reqs[8].argv.iter().any(|arg| arg == "uninstall")
+                        && reqs[9].argv.first().map(String::as_str) == Some("kubectl")
+                        && reqs[9]
+                            .argv
+                            .windows(2)
+                            .any(|pair| pair == ["delete", "namespace"]),
                     "uninstall and delete namespace must both execute and fail closed",
                 )
             },
