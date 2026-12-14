@@ -4,14 +4,15 @@
 use crate::check_reachability::ast_scan::{attrs_are_test_only, is_non_production_rust_file};
 use crate::error::RepoToolError;
 use crate::ports::{RepoFsRequest, RepoFsResponse};
+use crate::rust_syntax::{module_dir_of_file, normalize_path, resolve_mod_file};
 use forge_core::io_client::IoClient;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprCall, ExprLit, ExprMacro, ExprMethodCall, ImplItem, Item, ItemFn, Lit,
-    ReturnType, TraitItem, Type,
+    Attribute, Expr, ExprCall, ExprLit, ExprMacro, ExprMethodCall, ImplItem, Item, ItemFn, ItemMod,
+    Lit, ReturnType, TraitItem, Type,
 };
 
 /// One static credential name loaded by production Rust code from `CREDENTIALS_DIRECTORY`.
@@ -54,6 +55,8 @@ pub struct BinaryCredentialSurface {
     pub bin_file: String,
     pub loaded: Vec<LoadedCredential>,
     pub dynamic_patterns: Vec<DynamicCredentialPattern>,
+    pub(super) package_loaded: BTreeSet<String>,
+    pub(super) package_patterns: BTreeSet<DynamicCredentialPattern>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -107,9 +110,13 @@ pub fn scan_binary_credentials<F>(
 where
     F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
 {
+    let rust_root = normalize_path(rust_root);
+    let rust_root = rust_root.as_path();
     let all_paths = walk_files(fs, rust_root)?;
     let mut files_scanned = 0usize;
     let mut bin_to_file: BTreeMap<String, String> = BTreeMap::new();
+    let mut lib_roots = BTreeMap::new();
+    let mut module_decls = BTreeMap::new();
     let mut fns_by_file: BTreeMap<String, Vec<FnCredentialFacts>> = BTreeMap::new();
     let mut fns_by_name: BTreeMap<String, Vec<FnCredentialFacts>> = BTreeMap::new();
 
@@ -129,22 +136,28 @@ where
         let Ok(doc) = toml::from_str::<toml::Value>(&raw) else {
             continue;
         };
-        let crate_dir = rel_manifest
-            .parent()
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_default();
+        if doc.get("package").is_none() {
+            continue;
+        }
+        let crate_dir = rel_manifest.parent().unwrap_or_else(|| Path::new(""));
+        let lib_path = doc
+            .get("lib")
+            .and_then(|lib| lib.get("path"))
+            .and_then(toml::Value::as_str);
+        lib_roots.insert(
+            crate_dir.to_path_buf(),
+            normalize_path(&crate_dir.join(lib_path.unwrap_or("src/lib.rs"))),
+        );
         if let Some(bins) = doc.get("bin").and_then(|b| b.as_array()) {
             for bin in bins {
                 if let (Some(name), Some(p)) = (
                     bin.get("name").and_then(|n| n.as_str()),
                     bin.get("path").and_then(|p| p.as_str()),
                 ) {
-                    let full = if crate_dir.is_empty() {
-                        p.to_string()
-                    } else {
-                        format!("{crate_dir}/{p}")
-                    };
-                    bin_to_file.insert(name.to_string(), full.replace('\\', "/"));
+                    bin_to_file.insert(
+                        name.to_string(),
+                        path_string(&normalize_path(&crate_dir.join(p))),
+                    );
                 }
             }
         }
@@ -170,6 +183,20 @@ where
             continue;
         };
         files_scanned += 1;
+        if attrs_are_test_only(&parsed.attrs) {
+            continue;
+        }
+        let module_items: Vec<_> = parsed
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Mod(module) if !attrs_are_test_only(&module.attrs) => Some(module.clone()),
+                _ => None,
+            })
+            .collect();
+        if !module_items.is_empty() {
+            module_decls.insert(rel.clone(), module_items);
+        }
         let mut visitor = CredFileVisitor {
             file: rel.clone(),
             fns: Vec::new(),
@@ -189,8 +216,7 @@ where
         let mut surface = BinaryCredentialSurface {
             binary: bin_name.clone(),
             bin_file: bin_file.clone(),
-            loaded: Vec::new(),
-            dynamic_patterns: Vec::new(),
+            ..BinaryCredentialSurface::default()
         };
         let Some(root_fns) = fns_by_file.get(bin_file) else {
             surfaces.insert(bin_name.clone(), surface);
@@ -211,29 +237,7 @@ where
 
         let bin_file_set: BTreeSet<&str> = bin_to_file.values().map(String::as_str).collect();
         while let Some(cur) = queue.pop_front() {
-            let required = !cur.returns_option;
-            if cur.uses_credentials_dir {
-                for lit in &cur.direct_literals {
-                    record_loaded(&mut loaded_map, lit, &cur.file, &cur.name, required);
-                }
-                for pfx in &cur.dynamic_prefixes {
-                    for sfx in &cur.dynamic_suffixes {
-                        dynamic_set.insert(DynamicCredentialPattern {
-                            prefix: pfx.clone(),
-                            suffix: sfx.clone(),
-                            source_file: cur.file.clone(),
-                            loader_fn: cur.name.clone(),
-                        });
-                    }
-                }
-            }
-            for tok in &cur.scoped_token_calls {
-                record_loaded(&mut loaded_map, tok, &cur.file, &cur.name, required);
-            }
-            for (tok, hmac) in &cur.paired_hmac_calls {
-                record_loaded(&mut loaded_map, tok, &cur.file, &cur.name, required);
-                record_loaded(&mut loaded_map, hmac, &cur.file, &cur.name, required);
-            }
+            record_function_credentials(&cur, &mut loaded_map, &mut dynamic_set);
 
             // Follow calls to named loader functions:
             // - Generic entrypoints (`run`, `main`) only resolve within the SAME file.
@@ -259,12 +263,141 @@ where
             }
         }
 
+        // Package evidence answers only whether a unit's declaration is unused. A
+        // shared library may serve several binaries with different required credentials.
+        let mut package_loaded = BTreeMap::new();
+        let bin_path = Path::new(bin_file);
+        let owner = package_owner(bin_path, &lib_roots);
+        let mut roots = vec![bin_path];
+        if let Some(owner) = owner {
+            roots.push(&lib_roots[owner]);
+        }
+        let mut visited = BTreeSet::new();
+        let mut modules: VecDeque<_> = roots
+            .into_iter()
+            .map(|root| (root.to_path_buf(), true))
+            .collect();
+        while let Some((file, is_root)) = modules.pop_front() {
+            if package_owner(&file, &lib_roots) != owner || !visited.insert(file.clone()) {
+                continue;
+            }
+            let rel = path_string(&file);
+            let Some(functions) = fns_by_file.get(&rel) else {
+                continue;
+            };
+            for facts in functions {
+                record_function_credentials(
+                    facts,
+                    &mut package_loaded,
+                    &mut surface.package_patterns,
+                );
+            }
+            if let Some(decls) = module_decls.get(&rel) {
+                let full = rust_root.join(&file);
+                let file_dir = full.parent().expect("Rust source has a parent directory");
+                let module_dir = if is_root {
+                    file_dir.to_path_buf()
+                } else {
+                    module_dir_of_file(&full)
+                };
+                enqueue_child_modules(fs, rust_root, decls, &module_dir, file_dir, &mut modules)?;
+            }
+        }
+        surface.package_loaded = package_loaded.into_keys().collect();
         surface.loaded = loaded_map.into_values().collect();
         surface.dynamic_patterns = dynamic_set.into_iter().collect();
         surfaces.insert(bin_name.clone(), surface);
     }
 
     Ok((files_scanned, surfaces))
+}
+
+fn path_string(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn package_owner<'a>(path: &'a Path, packages: &BTreeMap<PathBuf, PathBuf>) -> Option<&'a Path> {
+    path.ancestors().find(|dir| packages.contains_key(*dir))
+}
+
+fn enqueue_child_modules<F>(
+    fs: &F,
+    rust_root: &Path,
+    decls: &[ItemMod],
+    module_dir: &Path,
+    path_attr_dir: &Path,
+    queue: &mut VecDeque<(PathBuf, bool)>,
+) -> Result<(), RepoToolError>
+where
+    F: IoClient<Request = RepoFsRequest, Response = RepoFsResponse, Error = RepoToolError>,
+{
+    for module in decls {
+        if attrs_are_test_only(&module.attrs) {
+            continue;
+        }
+        let name = module.ident.to_string();
+        let path_override = module.attrs.iter().find_map(|attr| {
+            if !attr.path().is_ident("path") {
+                return None;
+            }
+            extract_str_literal(&attr.meta.require_name_value().ok()?.value)
+        });
+        if let Some((_, items)) = &module.content {
+            let child_dir = match path_override {
+                Some(path) => path_attr_dir.join(path),
+                None => module_dir.join(name),
+            };
+            let children: Vec<_> = items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Mod(module) => Some(module.clone()),
+                    _ => None,
+                })
+                .collect();
+            enqueue_child_modules(fs, rust_root, &children, &child_dir, &child_dir, queue)?;
+        } else if let Some(file) = resolve_mod_file(
+            fs,
+            module_dir,
+            path_attr_dir,
+            &name,
+            path_override.as_deref(),
+        )? {
+            if let Ok(relative) = file.strip_prefix(rust_root) {
+                queue.push_back((relative.to_path_buf(), path_override.is_some()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_function_credentials(
+    facts: &FnCredentialFacts,
+    loaded: &mut BTreeMap<String, LoadedCredential>,
+    patterns: &mut BTreeSet<DynamicCredentialPattern>,
+) {
+    let required = !facts.returns_option;
+    if facts.uses_credentials_dir {
+        for lit in &facts.direct_literals {
+            record_loaded(loaded, lit, &facts.file, &facts.name, required);
+        }
+        for pfx in &facts.dynamic_prefixes {
+            for sfx in &facts.dynamic_suffixes {
+                patterns.insert(DynamicCredentialPattern {
+                    prefix: pfx.clone(),
+                    suffix: sfx.clone(),
+                    source_file: facts.file.clone(),
+                    loader_fn: facts.name.clone(),
+                });
+            }
+        }
+    }
+    for tok in &facts.scoped_token_calls {
+        record_loaded(loaded, tok, &facts.file, &facts.name, required);
+    }
+    for (tok, hmac) in &facts.paired_hmac_calls {
+        record_loaded(loaded, tok, &facts.file, &facts.name, required);
+        record_loaded(loaded, hmac, &facts.file, &facts.name, required);
+    }
 }
 
 fn record_loaded(
@@ -412,6 +545,12 @@ impl<'ast> Visit<'ast> for FnBodyVisitor {
         visit::visit_item(self, item);
     }
 
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if !attrs_are_test_only(&local.attrs) {
+            visit::visit_local(self, local);
+        }
+    }
+
     fn visit_expr(&mut self, expr: &'ast Expr) {
         if attrs_are_test_only(expr_attrs(expr)) {
             return;
@@ -516,6 +655,7 @@ fn is_credential_filename(s: &str) -> bool {
             || s.ends_with(".hmac")
             || s.ends_with(".secret")
             || s.ends_with(".key")
+            || s.ends_with(".password")
             || s == "token")
 }
 

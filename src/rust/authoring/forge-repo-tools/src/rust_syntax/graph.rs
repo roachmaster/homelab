@@ -56,7 +56,7 @@ impl Manifest {
     }
 }
 
-fn normalize_path(path: &Path) -> PathBuf {
+pub(crate) fn normalize_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
@@ -70,7 +70,7 @@ fn normalize_path(path: &Path) -> PathBuf {
     out
 }
 
-fn module_dir_of_file(path: &Path) -> PathBuf {
+pub(crate) fn module_dir_of_file(path: &Path) -> PathBuf {
     let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     if matches!(name, "lib.rs" | "main.rs" | "mod.rs") {
@@ -81,7 +81,7 @@ fn module_dir_of_file(path: &Path) -> PathBuf {
     }
 }
 
-fn resolve_mod_file<F>(
+pub(crate) fn resolve_mod_file<F>(
     fs: &F,
     decl_dir: &Path,
     file_dir: &Path,
