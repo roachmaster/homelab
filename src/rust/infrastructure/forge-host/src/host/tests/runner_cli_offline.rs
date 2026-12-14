@@ -108,7 +108,28 @@ fn installed_runner_requires_and_registers_both_defect_routes() {
     let worker = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
     std::fs::write(credentials.0.join("coding-worker.token"), worker).unwrap();
     drop(listener);
-    let mut runner = Runner(command().spawn().unwrap());
+    let Some(endpoint) = std::env::var_os("FORGE_TEST_RELEASE_RECOVERY_URL") else {
+        let no_broker = command().output().unwrap();
+        assert!(!no_broker.status.success());
+        assert!(String::from_utf8_lossy(&no_broker.stderr)
+            .contains("missing release recovery broker URL"));
+        return;
+    };
+    let password_file = std::env::var_os("FORGE_TEST_RELEASE_RECOVERY_CREDENTIAL_FILE")
+        .expect("the scoped broker fixture supplies its responder credential");
+    std::fs::copy(
+        password_file,
+        credentials
+            .0
+            .join("jetstream-release-recovery-responder.password"),
+    )
+    .unwrap();
+    let mut runner = Runner(
+        command()
+            .env("FORGE_RELEASE_RECOVERY_NATS_URL", endpoint)
+            .spawn()
+            .unwrap(),
+    );
     let deadline = Instant::now() + Duration::from_secs(5);
     for destination in ["defect.dlq.claim", "defect.dlq.settle"] {
         let mut stream = loop {

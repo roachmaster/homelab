@@ -12,9 +12,10 @@ use forge_host::runner_http::{
     load_coding_worker_token, load_drive_packet_token, load_github_ingress_credentials,
     load_github_observer_credentials, load_release_publish_token, load_service_stager_token,
     load_task_control_token, load_task_submit_token, load_token, load_work_config,
-    serve_with_scoped_credentials, CliRcSmokeJobLauncher, CliReleasePublisherJobLauncher,
-    DefectDlqIngress, GitHubObserverIngress, RcSmokeIngress, ReleaseArtifactFetchIngress,
-    ReleaseBuildSubscription, ReleasePublisher, ServiceStagerIngress, Services,
+    recovery_subscription, serve_recovery, serve_with_scoped_credentials, CliRcSmokeJobLauncher,
+    CliReleasePublisherJobLauncher, DefectDlqIngress, GitHubObserverIngress, RcSmokeIngress,
+    ReleaseArtifactFetchIngress, ReleaseBuildSubscription, ReleasePublisher, ServiceStagerIngress,
+    Services,
 };
 use forge_postgres::runner_composition::{
     create_drive_packet_service, create_usage_service, create_work_service, runner_pg_config,
@@ -233,8 +234,17 @@ fn main() {
             .unwrap_or_else(|error| fail(&error)),
         )
     };
-    let service_stager = service_stager_token
-        .map(|credential| ServiceStagerIngress::for_postgres(workspace.clone(), credential));
+    let recovery_store = forge_postgres::PgKernelStore::new(
+        workspace.clone(),
+        forge_work::kernel::VisibilityBoundary::Internal,
+    );
+    let service_stager = service_stager_token.map(|credential| {
+        ServiceStagerIngress::with_store(
+            Arc::new(recovery_store.clone()),
+            workspace.owner.clone(),
+            credential,
+        )
+    });
     let global_release_root = environ
         .get("FORGE_RELEASE_GLOBAL_ROOT")
         .cloned()
@@ -333,8 +343,23 @@ fn main() {
         Err(error) => fail(&format!("unable to bind 127.0.0.1:{port}: {error}")),
     };
 
+    let recovery = recovery_subscription(&environ).unwrap_or_else(|error| fail(&error));
+    let recovery_failed = Arc::new(AtomicBool::new(false));
     let ready = Arc::new(AtomicBool::new(true));
     let mut background: Vec<std::thread::JoinHandle<()>> = Vec::new();
+    {
+        let stop = Arc::clone(&stop);
+        let ready = Arc::clone(&ready);
+        let recovery_failed = Arc::clone(&recovery_failed);
+        background.push(std::thread::spawn(move || {
+            if let Err(error) = serve_recovery(recovery, recovery_store, &stop) {
+                eprintln!("forge-runner: release recovery responder stopped: {error}");
+                recovery_failed.store(true, Ordering::SeqCst);
+                ready.store(false, Ordering::SeqCst);
+                stop.store(true, Ordering::SeqCst);
+            }
+        }));
+    }
     if !api_only {
         if let (Some(start), Some(service)) = (workflow_thread, &work_service) {
             background.push(start.spawn(Arc::clone(service), Arc::clone(&stop)));
@@ -371,5 +396,8 @@ fn main() {
     stop.store(true, Ordering::SeqCst);
     for handle in background {
         let _ = handle.join();
+    }
+    if recovery_failed.load(Ordering::SeqCst) {
+        fail("release recovery responder did not remain available");
     }
 }

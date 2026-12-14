@@ -57,8 +57,8 @@ pub use rc_smoke::{
 pub use release_build::{CliReleasePublisherJobLauncher, ReleaseBuildSubscription};
 pub use release_publish::{load_release_publish_token, ReleasePublisher};
 pub use release_staging::{
-    load_artifact_fetch_role_tokens, load_service_stager_token, GlobalReleaseDirReader,
-    ReleaseArtifactFetchIngress, ServiceStagerIngress,
+    load_artifact_fetch_role_tokens, load_service_stager_token, recovery_subscription,
+    serve_recovery, GlobalReleaseDirReader, ReleaseArtifactFetchIngress, ServiceStagerIngress,
 };
 
 pub struct Services {

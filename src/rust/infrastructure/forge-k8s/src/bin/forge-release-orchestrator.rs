@@ -11,7 +11,7 @@ mod orchestrator_bin {
     use forge_k8s::runtime_release::orchestrator::{
         consume_orchestrator_batch, ensure_orchestrator_consumer_policy, parse_max_deliver,
         parse_readiness_bound, ConsumerBatchConfig, DeliveryDisposition, DeployRequest,
-        DeployResponse, FsOwnedPointer, JetStreamDefectSink, ReleaseOrchestrator,
+        DeployResponse, FsOwnedPointer, JetStreamDefectSink, ReleaseOrchestrator, RestartRecovery,
         ORCHESTRATOR_MAX_DELIVER_ENV, ORCHESTRATOR_READY_TIMEOUT_ENV, RESTART_ORDER,
     };
     use std::collections::BTreeMap;
@@ -232,7 +232,7 @@ mod orchestrator_bin {
         let password = std::fs::read_to_string(PathBuf::from(&creds_dir).join("password"))
             .map(|value| value.trim().to_string())
             .map_err(|err| format!("nats password: {err}"))?;
-        let session = JetStreamSession::connect(
+        let session = JetStreamSession::connect_with_core(
             &nats_url,
             Credentials { username, password },
             "_INBOX.orchestrator",
@@ -260,6 +260,27 @@ mod orchestrator_bin {
             JetStreamDefectSink::new(&session),
             readiness_bound,
         );
+        const RECOVERY_REPLY_TIMEOUT: Duration = Duration::from_secs(5);
+        let recovery = RestartRecovery::new(&session, RECOVERY_REPLY_TIMEOUT);
+        orchestrator
+            .recover_on_boot(&recovery, std::thread::sleep)
+            .map_err(|error| format!("boot recovery retries exhausted: {error}"))?;
+        if !once {
+            // Bind only after the recovery gate has passed. The readiness
+            // probe uses TCP and makes no application request.
+            let listener = std::net::TcpListener::bind(("0.0.0.0", 10082))
+                .map_err(|error| format!("cannot bind recovery readiness probe: {error}"))?;
+            std::thread::Builder::new()
+                .name("restart-readiness".into())
+                .spawn(move || {
+                    for connection in listener.incoming() {
+                        if connection.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .map_err(|error| format!("cannot start readiness probe: {error}"))?;
+        }
         loop {
             let now_unix_secs = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -268,6 +289,7 @@ mod orchestrator_bin {
             let report = consume_orchestrator_batch(
                 &session,
                 &mut orchestrator,
+                &recovery,
                 &batch_config,
                 now_unix_secs,
             )

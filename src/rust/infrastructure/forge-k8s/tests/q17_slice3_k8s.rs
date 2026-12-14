@@ -1344,14 +1344,33 @@ impl MockNatsServer {
     /// Serves one JetStream pull session: answers CONNECT/PING, replies to CONSUMER.INFO,
     /// and returns scripted MSG payloads (or 408 timeout) on CONSUMER.MSG.NEXT.
     fn start(deliveries: Vec<Option<(String, Vec<u8>)>>) -> Self {
+        Self::with_connections(deliveries, 1)
+    }
+
+    fn with_connections(deliveries: Vec<Option<(String, Vec<u8>)>>, connections: usize) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock nats");
         let port = listener.local_addr().unwrap().port();
-        listener.set_nonblocking(false).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let queue = Arc::new(Mutex::new(VecDeque::from(deliveries)));
         let handle = thread::spawn(move || {
-            let _ = listener.set_nonblocking(false);
-            if let Ok((mut stream, _)) = listener.accept() {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            thread::scope(|scope| {
+                for _ in 0..connections {
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(error)
+                                if error.kind() == std::io::ErrorKind::WouldBlock
+                                    && std::time::Instant::now() < deadline =>
+                            {
+                                thread::sleep(Duration::from_millis(10));
+                            }
+                            Err(_) => return,
+                        }
+                    };
+                    let queue = Arc::clone(&queue);
+                    scope.spawn(move || {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                 let _ = stream.write_all(
                     b"INFO {\"server_id\":\"MOCK\",\"version\":\"2.10.0\",\"proto\":1,\"max_payload\":1048576,\"headers\":true}\r\n",
                 );
@@ -1444,7 +1463,9 @@ impl MockNatsServer {
                         }
                     }
                 }
-            }
+                    });
+                }
+            });
         });
         Self {
             url: format!("nats://127.0.0.1:{port}"),
@@ -1936,7 +1957,7 @@ fn forge_release_publisher_and_orchestrator_binaries_enforce_startup_contracts()
     fs::create_dir_all(&creds).unwrap();
     fs::write(creds.join("username"), "orch\n").unwrap();
     fs::write(creds.join("password"), "pass\n").unwrap();
-    let nats = MockNatsServer::start(vec![]);
+    let nats = MockNatsServer::with_connections(vec![], 2);
     let mut oenv = BTreeMap::new();
     oenv.insert("FORGE_ORCHESTRATOR_NATS_URL".into(), nats.url.clone());
     oenv.insert("FORGE_ORCHESTRATOR_NATS_CREDS_DIR".into(), creds.display().to_string());
@@ -1949,7 +1970,7 @@ fn forge_release_publisher_and_orchestrator_binaries_enforce_startup_contracts()
     );
     // If service account files are mounted (as in a K8s pod), also exercise --once with KUBERNETES_SERVICE_HOST
     if Path::new("/var/run/secrets/kubernetes.io/serviceaccount/token").exists() {
-        let nats2 = MockNatsServer::start(vec![None]);
+        let nats2 = MockNatsServer::with_connections(vec![None], 2);
         let mut oenv2 = oenv;
         oenv2.insert("FORGE_ORCHESTRATOR_NATS_URL".into(), nats2.url.clone());
         oenv2.insert("KUBERNETES_SERVICE_HOST".into(), "127.0.0.1".into());

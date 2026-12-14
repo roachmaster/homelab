@@ -1,13 +1,13 @@
 use super::{
-    classify_delivery_error, consume_orchestrator_batch, ensure_orchestrator_consumer_policy,
-    list_dead_letters, parse_dead_letter_record, parse_max_deliver, parse_readiness_bound,
-    parse_restart_payload, payload_sha256_hex, validate_request, ConsumerBatchConfig,
-    DeadLetterReasonKind, DefectRecord, DeliveryDisposition, DeliveryFailureClass, DeployRequest,
-    DeployResponse, FsOwnedPointer, JetStreamDefectSink, OrchestratorOutcome, PointerRequest,
-    PointerResponse, ReleaseOrchestrator, RestartRequest, Settlement, DEFECT_STREAM,
-    ORCHESTRATOR_CONSUMER, ORCHESTRATOR_DLQ_KIND, ORCHESTRATOR_DLQ_SUBJECT,
-    ORCHESTRATOR_MAX_DELIVER, ORCHESTRATOR_READY_TIMEOUT_ENV, ORCHESTRATOR_RETRY_BACKOFF,
-    RELEASE_RESTART_BOUND,
+    classify_delivery_error, consume_orchestrator_batch_inner as consume_orchestrator_batch,
+    ensure_orchestrator_consumer_policy, list_dead_letters, parse_dead_letter_record,
+    parse_max_deliver, parse_readiness_bound, parse_restart_payload, payload_sha256_hex,
+    validate_request, ConsumerBatchConfig, DeadLetterReasonKind, DefectRecord, DeliveryDisposition,
+    DeliveryFailureClass, DeployRequest, DeployResponse, FsOwnedPointer, JetStreamDefectSink,
+    OrchestratorOutcome, PointerRequest, PointerResponse, ReleaseOrchestrator, RestartRequest,
+    Settlement, DEFECT_STREAM, ORCHESTRATOR_CONSUMER, ORCHESTRATOR_DLQ_KIND,
+    ORCHESTRATOR_DLQ_SUBJECT, ORCHESTRATOR_MAX_DELIVER, ORCHESTRATOR_READY_TIMEOUT_ENV,
+    ORCHESTRATOR_RETRY_BACKOFF, RELEASE_RESTART_BOUND,
 };
 use crate::error::K8sError;
 use forge_clients::fs::{
@@ -921,7 +921,6 @@ impl IoClient for FlakyDeploy {
     }
 }
 
-
 #[test]
 fn delivery_event_envelope_payload_is_accepted() {
     // The kernel outbox relay publishes the forge-work DeliveryEvent
@@ -1004,6 +1003,7 @@ fn malformed_restart_payload_dead_letters_immediately_and_does_not_head_block_va
     let report = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         now,
     )
@@ -1054,8 +1054,7 @@ fn malformed_restart_payload_dead_letters_immediately_and_does_not_head_block_va
         DeadLetterReasonKind::DeterministicValidation
     );
     assert!(
-        dlq.failure_reason
-            .contains("missing abi_epoch"),
+        dlq.failure_reason.contains("missing abi_epoch"),
         "unexpected failure reason: {}",
         dlq.failure_reason
     );
@@ -1082,6 +1081,7 @@ fn malformed_restart_payload_dead_letters_immediately_and_does_not_head_block_va
     let second = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         now + 10,
     )
@@ -1185,6 +1185,7 @@ fn error_classification_distinguishes_deterministic_validation_from_transient_fa
     let report = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         1_765_600_100,
     )
@@ -1248,6 +1249,7 @@ fn transient_k8s_api_failure_retries_without_dead_lettering_then_succeeds_on_rec
     let first = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         1_765_600_200,
     )
@@ -1285,6 +1287,7 @@ fn transient_k8s_api_failure_retries_without_dead_lettering_then_succeeds_on_rec
     let second = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         1_765_600_205,
     )
@@ -1341,6 +1344,7 @@ fn transient_failure_exhausting_max_deliver_dead_letters_and_unblocks_subsequent
         let report = consume_orchestrator_batch(
             &session,
             &mut orchestrator,
+            None,
             &fast_batch_config(max_deliver),
             1_765_600_300 + attempt as u64,
         )
@@ -1369,6 +1373,7 @@ fn transient_failure_exhausting_max_deliver_dead_letters_and_unblocks_subsequent
     let final_report = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(max_deliver),
         1_765_600_310,
     )
@@ -1434,6 +1439,7 @@ fn dlq_publish_failure_retries_without_terminating_until_durable() {
     let first = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         1_765_600_400,
     )
@@ -1459,6 +1465,7 @@ fn dlq_publish_failure_retries_without_terminating_until_durable() {
     let second = consume_orchestrator_batch(
         &session,
         &mut orchestrator,
+        None,
         &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
         1_765_600_405,
     )
@@ -1628,4 +1635,43 @@ fn jetstream_operator_dlq_list_validates_limit_and_resolves_broker_records() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].defect_sequence, 7);
     assert_eq!(listed[0].record.stream_sequence, 41);
+}
+
+#[test]
+fn normal_delivery_cannot_drive_without_the_kernel_claim() {
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let log = Log::default();
+    let mut orchestrator = ReleaseOrchestrator::with_readiness_bound(
+        ScriptedDeploy {
+            log: log.clone(),
+            ready: true,
+            expected_bound: TEST_RESTART_BOUND,
+        },
+        ScriptedPointer { log: log.clone() },
+        JetStreamDefectSink::new(&session),
+        TEST_RESTART_BOUND,
+    );
+    let request = request("mcp", "mission-control", "forge-mcp", 3, 4);
+    driver.push_pull(Ok(Some(delivery_spec(
+        "forge.orchestrator.restart.mcp",
+        valid_payload_bytes(&request),
+        1,
+        1,
+    ))));
+    let recovery = super::RestartRecovery::new(&session, Duration::from_millis(100));
+    let report = super::consume_orchestrator_batch(
+        &session,
+        &mut orchestrator,
+        &recovery,
+        &fast_batch_config(ORCHESTRATOR_MAX_DELIVER),
+        1,
+    )
+    .unwrap();
+    assert!(matches!(
+        report.dispositions.as_slice(),
+        [DeliveryDisposition::Retried { .. }]
+    ));
+    assert!(report.outcomes.is_empty());
+    assert!(log.entries().is_empty());
 }
