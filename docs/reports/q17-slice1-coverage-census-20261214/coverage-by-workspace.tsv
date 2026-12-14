@@ -1,0 +1,11 @@
+workspace	crate_count	files	covered	total	uncovered	percent	lines_short_of_85pct	meets_strict_85
+runtime	4	677	107560	129508	21948	83.0528	2522	false
+infrastructure	2	148	24325	31386	7061	77.5027	2354	false
+authoring	4	182	23841	28226	4385	84.4647	152	false
+applications	3	136	18719	21417	2698	87.4025	0	true
+ci	2	67	9344	11900	2556	78.521	772	false
+interfaces	2	99	10149	12064	1915	84.1263	106	false
+game	3	38	4396	5939	1543	74.0192	653	false
+kernel	5	113	7514	8603	1089	87.3416	0	true
+ide	3	55	4530	5104	574	88.7539	0	true
+ui	3	20	3562	3963	401	89.8814	0	true

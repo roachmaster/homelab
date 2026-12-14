@@ -1,0 +1,191 @@
+{
+  "mode": "selective",
+  "planner": "forge-repo affected (e9c84419 compilation graph)",
+  "commit": "1680ea9fa2dc50b48c9cada4815d01650e351314",
+  "verified_at_utc": "2026-12-14T03:45:41Z",
+  "changed_files": [
+    "src/rust/game/forge-game-engine/src/lib.rs"
+  ],
+  "changed_modules": [
+    "crate:forge-game-engine"
+  ],
+  "direct_dependents": [
+    "crate:forge-game-scout",
+    "crate:forge-playtest-web"
+  ],
+  "selected_rust_crates": [
+    "forge-game-engine",
+    "forge-game-scout",
+    "forge-playtest-web"
+  ],
+  "skipped_transitive": [
+    "crate:forge-agent",
+    "crate:forge-portal-web",
+    "portal:ui-assets"
+  ],
+  "selected_workspaces": [
+    "applications",
+    "game"
+  ],
+  "total_repo_workspaces": 10,
+  "total_repo_crates": 31,
+  "test_totals": {
+    "targets_executed": 11,
+    "libtest_passed": 59,
+    "effective_passed": 59,
+    "libtest_failed": 0,
+    "libtest_ignored": 0,
+    "runtime_skipped_tests": 0
+  },
+  "selected_crates_coverage": {
+    "covered": 2982,
+    "total": 4262,
+    "uncovered": 1280,
+    "percent": 69.9672,
+    "lines_short_of_85pct": 641,
+    "crates": [
+      {
+        "crate": "forge-playtest-web",
+        "workspace": "game",
+        "covered": 732,
+        "total": 1715,
+        "uncovered": 983,
+        "files": 12,
+        "percent": 42.6822,
+        "lines_short_of_85pct": 726,
+        "meets_strict_85": false
+      },
+      {
+        "crate": "forge-game-scout",
+        "workspace": "applications",
+        "covered": 1556,
+        "total": 1829,
+        "uncovered": 273,
+        "files": 18,
+        "percent": 85.0738,
+        "lines_short_of_85pct": 0,
+        "meets_strict_85": true
+      },
+      {
+        "crate": "forge-game-engine",
+        "workspace": "game",
+        "covered": 694,
+        "total": 718,
+        "uncovered": 24,
+        "files": 8,
+        "percent": 96.6574,
+        "lines_short_of_85pct": 0,
+        "meets_strict_85": true
+      }
+    ]
+  },
+  "bdd_receipts_captured": [
+    {
+      "workspace": "applications",
+      "test_name": "cook_bdd::bdd_forge_asset_cook",
+      "feature": "Game asset cooker validates recipes, rasterizes sprites, and publishes atomically",
+      "scenario": "Registrar rejects out-of-range atlas scale before any I/O",
+      "line": 3,
+      "assertions": [
+        "registration fails and zero ports are called"
+      ],
+      "log_ref": "selective-applications.log:96"
+    },
+    {
+      "workspace": "applications",
+      "test_name": "cook_bdd::bdd_forge_asset_cook",
+      "feature": "Game asset cooker validates recipes, rasterizes sprites, and publishes atomically",
+      "scenario": "Recipe parser rejects duplicate JSON keys and part parent cycles",
+      "line": 8,
+      "assertions": [
+        "recipe validation fails with a cycle diagnostic"
+      ],
+      "log_ref": "selective-applications.log:97"
+    },
+    {
+      "workspace": "applications",
+      "test_name": "cook_bdd::bdd_forge_asset_cook",
+      "feature": "Game asset cooker validates recipes, rasterizes sprites, and publishes atomically",
+      "scenario": "Sprite exporter rasterizes rotated and mirrored poses cleanly",
+      "line": 13,
+      "assertions": [
+        "a valid RGBA PNG sheet and version-1 manifest are produced"
+      ],
+      "log_ref": "selective-applications.log:98"
+    },
+    {
+      "workspace": "applications",
+      "test_name": "cook_bdd::bdd_forge_asset_cook",
+      "feature": "Game asset cooker validates recipes, rasterizes sprites, and publishes atomically",
+      "scenario": "Level validator enforces open patrol segments and sorted tables",
+      "line": 18,
+      "assertions": [
+        "level validation rejects the blocked patrol segment"
+      ],
+      "log_ref": "selective-applications.log:99"
+    },
+    {
+      "workspace": "applications",
+      "test_name": "cook_bdd::bdd_forge_asset_cook",
+      "feature": "Game asset cooker validates recipes, rasterizes sprites, and publishes atomically",
+      "scenario": "Full cook caches intact atlases and publishes a generation symlink",
+      "line": 23,
+      "assertions": [
+        "the second cook reuses the cached atlas and publishes a valid manifest"
+      ],
+      "log_ref": "selective-applications.log:100"
+    },
+    {
+      "workspace": "game",
+      "test_name": "runtime::replay::second_game_saga::second_game_saga",
+      "feature": "A second test game ticks, cooks, and replays on the shared engine without Scout",
+      "scenario": "Fixed 60 Hz stepping advances test entities deterministically",
+      "line": 9,
+      "assertions": [
+        "the engine reports exactly 120 completed ticks for the run",
+        "the test entity stands at the deterministic position for tick 120",
+        "the active clip shows the frame expected at tick 120"
+      ],
+      "log_ref": "selective-game.log:69"
+    },
+    {
+      "workspace": "game",
+      "test_name": "runtime::replay::second_game_saga::second_game_saga",
+      "feature": "A second test game ticks, cooks, and replays on the shared engine without Scout",
+      "scenario": "Cooking publishes a string-ID manifest for the test game",
+      "line": 17,
+      "assertions": [
+        "the published manifest lists each asset under its string identifier",
+        "every listed identifier resolves to cooked bytes in the manifest",
+        "no Scout identifier appears in the published manifest"
+      ],
+      "log_ref": "selective-game.log:70"
+    },
+    {
+      "workspace": "game",
+      "test_name": "runtime::replay::second_game_saga::second_game_saga",
+      "feature": "A second test game ticks, cooks, and replays on the shared engine without Scout",
+      "scenario": "FGR1 replay reproduces the recorded test session tick for tick",
+      "line": 25,
+      "assertions": [
+        "replay finishes at exactly tick 120 with the recorded final position",
+        "the replayed clip frame matches the recorded frame at every checked tick",
+        "the replay outcome matches the live outcome without new cooked assets"
+      ],
+      "log_ref": "selective-game.log:71"
+    },
+    {
+      "workspace": "game",
+      "test_name": "runtime::replay::second_game_saga::second_game_saga",
+      "feature": "A second test game ticks, cooks, and replays on the shared engine without Scout",
+      "scenario": "The test game runs on game/ with no Scout dependency",
+      "line": 33,
+      "assertions": [
+        "the dependency list holds the shared engine and test doubles with no forge-game-scout entry",
+        "the running game shows only test entities with no Scout entity present",
+        "the completed replay holds no Scout clip identifier in its manifest"
+      ],
+      "log_ref": "selective-game.log:72"
+    }
+  ]
+}
