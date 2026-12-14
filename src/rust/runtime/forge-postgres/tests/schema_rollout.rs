@@ -127,15 +127,17 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=91 AND name='work_queue_claiming'), \
                     bool_or(version=92 AND name='stage1_evidence_authority'), \
                     bool_or(version=94 AND name='claim_workspace_order_binding'), \
-                    bool_or(version=96 AND name='stage_scoped_policy_binding') \
+                    bool_or(version=96 AND name='stage_scoped_policy_binding'), \
+                    bool_or(version=97 AND name='workspace_claim_reservation') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
             .await
             .unwrap();
+        assert!(row.get::<_, bool>(16));
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert_eq!(row.get::<_, i32>(3), 96);
+        assert_eq!(row.get::<_, i32>(3), 97);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -2640,7 +2642,8 @@ fn migration_0094_claim_binding_survives_stage_advance_and_joins_workspace_order
             workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease,
-                writer_job_uid,
+                correlation_id: None,
+                writer_job_uid: Some(writer_job_uid),
             }),
         }))
         .unwrap()
@@ -2654,7 +2657,7 @@ fn migration_0094_claim_binding_survives_stage_advance_and_joins_workspace_order
         .expect("claim transaction must persist and return workspace binding");
     assert_eq!(binding.claim_id, claim_lease_token);
     assert_eq!(binding.workspace_order_lease, workspace_order_lease);
-    assert_eq!(binding.writer_job_uid, writer_job_uid);
+    assert_eq!(binding.writer_job_uid, Some(writer_job_uid));
 
     // 5. Stage advance clears lease_token and lease_expires_at on work_items.
     let tree = "d".repeat(40);
@@ -2818,7 +2821,8 @@ fn migration_0094_claim_binding_survives_stage_advance_and_joins_workspace_order
             workspace_binding: Some(ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease,
-                writer_job_uid: uuid::Uuid::new_v4(),
+                correlation_id: None,
+                writer_job_uid: Some(uuid::Uuid::new_v4()),
             }),
         }))
         .unwrap_err();

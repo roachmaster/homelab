@@ -163,7 +163,7 @@ impl PgWriterGrants {
             GrantStoreRequest::Bind { lease, job, pod } => {
                 let mut db = self.0.create()?;
                 db.call_json(
-                    "SELECT forge_workspace_supervisor_api.writer_grant($1,$2,$3)",
+                    "SELECT forge_workspace_supervisor_api.writer_grant_with_claim($1,$2,$3)",
                     &[&lease, &job, &pod],
                 )
                 .map(GrantStoreResult::Bound)

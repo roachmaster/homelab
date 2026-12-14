@@ -571,18 +571,47 @@ impl PgWorkQueueStore {
         self.run_tx(TransactionMode::Default, |tx| {
             let current_claim_seq =
                 Self::ensure_and_read_claim_seq_tx(tx, &owner_id, &input.project_alias, boundary)?;
+            let mut selected_sql = None;
+            let selected_id;
+            let mut assigned_agent = None;
+            let candidate_params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[
+                &owner_id, &input.project_alias, &current_claim_seq, &input.principal_id,
+                &now_dt, &boundary_str,
+            ];
+            let mut params = candidate_params.to_vec();
+            if let Some(binding) = &input.workspace_binding {
+                if let Some(correlation_id) = binding.correlation_id {
+                    let matches = tx.query_rows(
+                        "SELECT work_item_id FROM forge_kernel.work_items
+                          WHERE owner_id = $1 AND project_alias = $2 AND correlation_id = $3
+                            AND work_state IN ('queued', 'in_progress')
+                          ORDER BY work_item_id LIMIT 2",
+                        &[&owner_id, &input.project_alias, &correlation_id],
+                    ).map_err(map_adapter_err)?;
+                    let [matched] = matches.as_slice() else {
+                        return Err(WorkQueueError::ClaimSelection {
+                            correlation_id,
+                            matches: matches.len(),
+                        });
+                    };
+                    selected_id = matched.try_get::<_, Uuid>("work_item_id").map_err(|e| WorkQueueError::Store(e.to_string()))?;
+                    assigned_agent = tx.call_text(
+                        "SELECT forge_kernel.lock_workspace_claim_order($1,$2,$3,$4)",
+                        &[&binding.workspace_order_lease, &owner_id, &input.project_alias, &input.principal_id],
+                    ).map_err(map_adapter_err)?;
+                    if assigned_agent.is_none() {
+                        return Err(WorkQueueError::Conflict("workspace order is outside the claim scope or already bound".into()));
+                    }
+                    selected_sql = Some(CLAIM_NEXT_WORK_ITEM_SQL.replace(
+                        "wi.work_state = 'queued'",
+                        "wi.work_item_id = $7 AND (wi.work_state = 'queued' OR
+                         (wi.work_state = 'in_progress' AND wi.lease_expires_at <= $5))",
+                    ));
+                    params.push(&selected_id);
+                }
+            }
             let candidates = tx
-                .query_rows(
-                    CLAIM_NEXT_WORK_ITEM_SQL,
-                    &[
-                        &owner_id,
-                        &input.project_alias,
-                        &current_claim_seq,
-                        &input.principal_id,
-                        &now_dt,
-                        &boundary_str,
-                    ],
-                )
+                .query_rows(selected_sql.as_deref().unwrap_or(CLAIM_NEXT_WORK_ITEM_SQL), &params)
                 .map_err(map_adapter_err)?;
             let Some(cand) = candidates.first() else {
                 return Ok(None);
@@ -597,9 +626,20 @@ impl PgWorkQueueStore {
                 .try_get("dynamic_rank")
                 .map_err(|e| WorkQueueError::Store(e.to_string()))?;
 
+            let workspace_update = if assigned_agent.is_some() {
+                "owner_agent = $7,"
+            } else {
+                ""
+            };
+            let claimable_state = if assigned_agent.is_some() {
+                "(work_state = 'queued' OR (work_state = 'in_progress' AND lease_expires_at <= $4))
+                 AND (owner_agent IS NULL OR owner_agent = $7)"
+            } else {
+                "work_state = 'queued'"
+            };
             let update_sql = format!(
                 "UPDATE forge_kernel.work_items \
-                    SET work_state = 'in_progress', \
+                    SET work_state = 'in_progress', {workspace_update} \
                         claimed_by = $3, \
                         claimed_at = $4, \
                         lease_token = $5, \
@@ -609,22 +649,17 @@ impl PgWorkQueueStore {
                         version = version + 1 \
                   WHERE work_item_id = $1 \
                     AND version = $2 \
-                    AND work_state = 'queued' \
+                    AND {claimable_state} \
                   RETURNING {WORK_ITEM_COLUMNS}"
             );
-            let updated_rows = tx
-                .query_rows(
-                    &update_sql,
-                    &[
-                        &work_item_id,
-                        &version,
-                        &input.principal_id,
-                        &now_dt,
-                        &input.lease_token,
-                        &lease_expires_dt,
-                    ],
-                )
-                .map_err(map_adapter_err)?;
+            let mut update_params: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = vec![
+                &work_item_id, &version, &input.principal_id, &now_dt, &input.lease_token,
+                &lease_expires_dt,
+            ];
+            if let Some(agent) = &assigned_agent {
+                update_params.push(agent);
+            }
+            let updated_rows = tx.query_rows(&update_sql, &update_params).map_err(map_adapter_err)?;
             let Some(item_row) = updated_rows.first() else {
                 return Err(WorkQueueError::Conflict(format!(
                     "claim update lost CAS race for work_item `{work_item_id}`"
@@ -656,6 +691,21 @@ impl PgWorkQueueStore {
             let workspace_binding = if let Some(binding_input) = &input.workspace_binding {
                 let claim_id = binding_input.resolved_claim_id(input.lease_token);
                 let item_boundary_str = item.visibility_boundary.as_str();
+                if binding_input.correlation_id.is_some() {
+                    tx.execute_count(
+                        "UPDATE forge_kernel.work_claim_workspace_bindings b
+                            SET superseded_at = $2
+                          WHERE b.workspace_order_lease = $1 AND b.superseded_at IS NULL
+                            AND b.writer_job_uid IS NULL
+                            AND NOT EXISTS (
+                                SELECT 1 FROM forge_kernel.work_items wi
+                                 WHERE wi.work_item_id = b.work_item_id
+                                   AND wi.lease_token = b.claim_id
+                                   AND wi.work_state = 'in_progress' AND wi.lease_expires_at > $2
+                            )",
+                        &[&binding_input.workspace_order_lease, &now_dt],
+                    ).map_err(map_adapter_err)?;
+                }
                 let insert_binding_sql = format!(
                     "INSERT INTO forge_kernel.work_claim_workspace_bindings ( \
                         claim_id, owner_id, project_alias, visibility_boundary, \
@@ -1338,7 +1388,7 @@ impl IoClient for PgWorkQueueStore {
                     let sql = format!(
                         "SELECT {CLAIM_WORKSPACE_BINDING_COLUMNS} \
                            FROM forge_kernel.work_claim_workspace_bindings \
-                          WHERE workspace_order_lease = $1"
+                          WHERE workspace_order_lease = $1 AND writer_job_uid IS NOT NULL"
                     );
                     let rows = tx
                         .query_rows(&sql, &[&workspace_order_lease])

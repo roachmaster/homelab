@@ -1,11 +1,16 @@
 //! Disposable PG16 coverage for production enrollment and the Stage-1 data path.
 #![cfg(feature = "test-support")]
 
-use forge_postgres::boot::DatabaseSessionFactory;
+use forge_core::{io_client::IoClient, provider::Factory, task::Task};
+use forge_postgres::boot::{
+    installed_workspace_proxy, installed_workspace_publish_handoff, register_workspace_store,
+    DatabaseSessionFactory, PgWriterGrants,
+};
 use forge_postgres::pg_fixture::{pg16_available, DisposablePostgresCluster};
 use forge_postgres::{
     PgConfig, PgStage1EvidenceStore, PgWorkQueueStore, PgWorkStore, ReviewPolicy,
 };
+use forge_work::branch_guardian::feature_merge::EvidenceResolver;
 use forge_work::branch_guardian::feature_merge::RemotePullRequest;
 use forge_work::branch_guardian::Revision;
 use forge_work::event_delivery::{StageOneArtifactRef, WorkspacePrReady, WorkspacePvcReady};
@@ -16,14 +21,55 @@ use forge_work::kernel::{
 use forge_work::work_actors::{Actor, ActorKind};
 use forge_work::work_config::{native_policy_matches, parse_work_config};
 use forge_work::work_queue::{
-    empty_metadata, AdvanceStageInput, BacklogEnqueueInput, ClaimWorkspaceOrderBindingInput,
-    WorkItemKind, WorkQueueService, WorkState,
+    empty_metadata, BacklogEnqueueInput, ClaimWorkspaceOrderBindingInput, TerminalOutcome,
+    WorkItemKind, WorkQueueError, WorkQueueService,
 };
 use forge_work::work_requests::SubmitRequest;
+use forge_work::worker::workspace_sync::{
+    Assignment, BundleVerificationCompletion, GrantClusterRequest, GrantClusterResult,
+    GrantStoreRequest, GrantStoreResult, SyncScope, Target, WorkspaceGrantTask,
+};
 use forge_work::WorkAdmissionPort;
 use serde_json::json;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicI64, Ordering},
+    Arc,
+};
 use uuid::Uuid;
+
+struct RunningWriter {
+    lease: Uuid,
+    job: Uuid,
+    pod: Uuid,
+}
+
+impl IoClient for RunningWriter {
+    type Request = GrantClusterRequest;
+    type Response = GrantClusterResult;
+    type Error = String;
+
+    fn execute(&self, request: Self::Request) -> Result<Self::Response, String> {
+        match request {
+            GrantClusterRequest::EnsureJob { intent, .. } if intent.lease == self.lease => {
+                Ok(GrantClusterResult::Job(self.job))
+            }
+            GrantClusterRequest::ObservePods { intent, job }
+                if (intent.lease, job) == (self.lease, self.job) =>
+            {
+                Ok(GrantClusterResult::Pods(vec![(
+                    self.pod,
+                    json!({"status": {"phase": "Running"}}),
+                )]))
+            }
+            GrantClusterRequest::Deliver {
+                intent, job, pod, ..
+            } if (intent.lease, job, pod) == (self.lease, self.job, self.pod) => {
+                Ok(GrantClusterResult::Delivered)
+            }
+            _ => Err("unexpected cluster request".into()),
+        }
+    }
+}
 
 #[test]
 fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
@@ -128,70 +174,244 @@ fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
     });
     assert_ne!(root_policy, stage_digest);
 
-    let queue = WorkQueueService::new(
-        owner,
-        [project.to_string()].into_iter().collect(),
-        PgWorkQueueStore::new(pg("forge_agent"), VisibilityBoundary::Internal),
-    )
-    .unwrap();
-    let enqueued = queue
-        .enqueue_backlog(BacklogEnqueueInput {
-            work_item_id: None,
-            project_alias: project.into(),
-            visibility_boundary: VisibilityBoundary::Internal,
-            correlation_id: Some(correlation),
-            parent_work_item_id: None,
-            work_key: Some("Q13C-STAGE-PIN".into()),
-            work_kind: WorkItemKind::Feature,
-            title: "Admitted Stage-1 task".into(),
-            base_rank: 10,
-            required_capability: "coding.task.execute".into(),
-            touched_files: vec![],
-            explicit_dependencies: vec![],
-            policy_digest: Some(root_policy),
-            idempotency_key: Some("enqueue-stage-scoped-policy".into()),
-            metadata: empty_metadata(),
-            now_unix_ms: 0,
+    let agent_pg = pg("forge_agent");
+    let assignment = Assignment {
+        scope: SyncScope {
+            owner: owner.into(),
+            project: project.into(),
+            agent: "codex".into(),
+        },
+        namespace: "cicd".into(),
+        claim: "forge-codex-proxy-smoke-workspace".into(),
+        branch: "feature/codex".into(),
+    };
+    let holder = Uuid::new_v4();
+    let workspace = forge_core::bootstrap::Registry::new()
+        .register(register_workspace_store(agent_pg.clone(), assignment.clone(), holder).unwrap())
+        .unwrap()
+        .freeze()
+        .unwrap()
+        .into_factories()
+        .1
+        .create()
+        .unwrap();
+    let main = "1".repeat(40);
+    workspace
+        .desire(Target {
+            sequence: 1,
+            revision: main.clone(),
         })
         .unwrap();
-    // Exercise the existing claim API with fixture Kubernetes identities. The coding
-    // worker and workspace supervisor do not yet pass these identities between them.
-    let lease = Uuid::new_v4();
-    let job = Uuid::new_v4();
-    let token = Uuid::new_v4();
-    let claim = queue
-        .claim_next_with_workspace_binding(
+    installed_workspace_proxy(agent_pg.clone(), assignment.clone(), holder)
+        .unwrap()
+        .run(())
+        .unwrap();
+    let lease = workspace.active_sync().unwrap().unwrap().lease;
+
+    let now = chrono::Utc::now().timestamp_millis();
+    let clock = Arc::new(AtomicI64::new(now - 10_000));
+    let queue = WorkQueueService::with_clock(
+        owner,
+        [project.to_string()].into_iter().collect(),
+        PgWorkQueueStore::new(agent_pg.clone(), VisibilityBoundary::Internal),
+        Arc::new({
+            let clock = clock.clone();
+            move || clock.load(Ordering::Relaxed)
+        }),
+    )
+    .unwrap();
+    let enqueue = |title: &str| {
+        queue
+            .enqueue_backlog(BacklogEnqueueInput {
+                work_item_id: None,
+                project_alias: project.into(),
+                visibility_boundary: VisibilityBoundary::Internal,
+                correlation_id: Some(correlation),
+                parent_work_item_id: None,
+                work_key: None,
+                work_kind: WorkItemKind::Feature,
+                title: title.into(),
+                base_rank: 10,
+                required_capability: "coding.task.execute".into(),
+                touched_files: vec![],
+                explicit_dependencies: vec![],
+                policy_digest: Some(root_policy.clone()),
+                idempotency_key: None,
+                metadata: empty_metadata(),
+                now_unix_ms: 0,
+            })
+            .unwrap()
+            .item
+    };
+    let previous = enqueue("Cancelled Stage-1 attempt");
+    let current = enqueue("Admitted Stage-1 task");
+    let reserve = |token, ttl| {
+        queue.claim_next_with_workspace_binding(
             project,
             "forge_coding_worker",
             token,
-            None,
-            ClaimWorkspaceOrderBindingInput {
-                claim_id: None,
-                workspace_order_lease: lease,
-                writer_job_uid: job,
-            },
+            Some(ttl),
+            ClaimWorkspaceOrderBindingInput::reserve(correlation, lease),
         )
+    };
+    assert!(matches!(
+        reserve(Uuid::new_v4(), 5),
+        Err(WorkQueueError::ClaimSelection { matches: 2, .. })
+    ));
+    queue
+        .settle_terminal(
+            previous.work_item_id,
+            previous.version,
+            TerminalOutcome::Cancelled,
+        )
+        .unwrap();
+
+    let old_token = Uuid::new_v4();
+    let old = reserve(old_token, 5).unwrap().unwrap();
+    assert_eq!(old.item.work_item_id, current.work_item_id);
+    assert_eq!(old.workspace_binding.unwrap().writer_job_uid, None);
+    assert!(queue
+        .find_claim_binding_by_workspace_order(lease)
+        .unwrap()
+        .is_none());
+
+    assert!(matches!(
+        queue.advance_workspace_claim(lease, "3".repeat(40), "2".repeat(40)),
+        Err(WorkQueueError::NotFound(_))
+    ));
+
+    clock.store(now, Ordering::Relaxed);
+    let token = Uuid::new_v4();
+    let claim = reserve(token, 900).unwrap().unwrap();
+    assert_eq!(claim.item.work_item_id, current.work_item_id);
+    assert_eq!(claim.workspace_binding.as_ref().unwrap().claim_id, token);
+    assert!(queue
+        .find_claim_binding_by_workspace_order(lease)
+        .unwrap()
+        .is_none());
+
+    let (job, pod) = (Uuid::new_v4(), Uuid::new_v4());
+    assert!(queue
+        .find_claim_binding_by_writer_job_uid(job)
+        .unwrap()
+        .is_none());
+    let supervisor = pg("forge_workspace_supervisor");
+    let grant_task = WorkspaceGrantTask {
+        store: PgWriterGrants::new(DatabaseSessionFactory::new(supervisor.clone())),
+        cluster: RunningWriter { lease, job, pod },
+    };
+    assert_eq!(grant_task.run(()).unwrap().delivered, 1);
+    let binding = queue
+        .find_claim_binding_by_workspace_order(lease)
         .unwrap()
         .unwrap();
-    assert_eq!(claim.item.work_item_id, enqueued.item.work_item_id);
-    let tree = "2".repeat(40);
-    let head = "3".repeat(40);
-    let advanced = queue
-        .advance_stage(AdvanceStageInput {
-            work_item_id: claim.item.work_item_id,
-            expected_version: claim.item.version,
-            target_state: WorkState::Stage1Verify,
-            candidate_tree_sha: Some(tree.clone()),
-            candidate_commit_oid: Some(head.clone()),
-            now_unix_ms: 0,
+    assert_eq!(binding.claim_id, token);
+    assert_eq!(binding.writer_job_uid, Some(job));
+    assert_eq!(
+        queue.find_claim_binding_by_writer_job_uid(job).unwrap(),
+        Some(binding.clone())
+    );
+    assert_eq!(grant_task.run(()).unwrap().delivered, 1);
+    assert_eq!(
+        queue.find_claim_binding_by_workspace_order(lease).unwrap(),
+        Some(binding.clone())
+    );
+    assert!(grant_task
+        .store
+        .execute(GrantStoreRequest::Bind {
+            lease,
+            job: Uuid::new_v4(),
+            pod
         })
+        .err()
+        .unwrap()
+        .contains("conflicting writer Job UID"));
+
+    let candidate = BundleVerificationCompletion {
+        source_lease: lease,
+        verification_digest: "a".repeat(64),
+        verified_by: "forge-ci-verifier".into(),
+        candidate_commit: "3".repeat(40),
+        candidate_tree: "2".repeat(40),
+    };
+    let outcome = json!({
+        "status": "prepared",
+        "checkout": {
+            "attempt": {"scope": assignment.scope, "lease": lease, "main_revision": main},
+            "assigned_branch": assignment.branch,
+            "fetched_feature": "4".repeat(40),
+            "checkpoint": "5".repeat(40),
+            "candidate": candidate.candidate_commit,
+            "candidate_tree": candidate.candidate_tree,
+            "bundle": {"bytes": 4096, "sha256": "b".repeat(64)}
+        }
+    });
+    let evidence = json!({
+        "pod": {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {
+                "namespace": "cicd", "uid": pod,
+                "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "uid": job, "controller": true}]
+            },
+            "spec": {"containers": [{"name": "writer"}]},
+            "status": {"phase": "Succeeded", "containerStatuses": [{
+                "name": "writer", "state": {"terminated": {
+                    "exitCode": 0, "finishedAt": "2026-12-11T12:00:00Z", "message": outcome.to_string()
+                }}
+            }]}
+        },
+        "outcome": outcome,
+    });
+    assert!(matches!(
+        grant_task
+            .store
+            .execute(GrantStoreRequest::Record {
+                lease,
+                job,
+                pod,
+                evidence
+            })
+            .unwrap(),
+        GrantStoreResult::Recorded(true)
+    ));
+    let handoff = installed_workspace_publish_handoff(agent_pg, assignment, holder)
+        .unwrap()
+        .run(candidate)
+        .unwrap();
+    let publish_uid = Uuid::new_v4();
+    let publish_task = WorkspaceGrantTask {
+        store: PgWriterGrants::new(DatabaseSessionFactory::new(supervisor)),
+        cluster: RunningWriter {
+            lease: handoff.lease.lease,
+            job: publish_uid,
+            pod: Uuid::new_v4(),
+        },
+    };
+    assert_eq!(publish_task.run(()).unwrap().delivered, 1);
+    let GrantStoreResult::VerifiedPublishReceipt(Some(receipt)) = publish_task
+        .store
+        .execute(GrantStoreRequest::VerifiedPublishReceipt {
+            lease: handoff.lease.lease,
+            job: publish_uid,
+            pod: publish_task.cluster.pod,
+        })
+        .unwrap()
+    else {
+        panic!("publish order must carry the independently verified candidate");
+    };
+    let receipt: forge_work::worker::workspace_sync::VerifiedPublishReceipt =
+        serde_json::from_value(receipt).unwrap();
+    let tree = receipt.receipt.candidate_tree;
+    let head = receipt.receipt.candidate;
+    let advanced = queue
+        .advance_workspace_claim(lease, head.clone(), tree.clone())
         .unwrap();
     let binding = queue
         .find_claim_binding_by_workspace_order(lease)
         .unwrap()
         .unwrap();
     assert_eq!(binding.claim_id, token);
-    assert_eq!(binding.writer_job_uid, job);
+    assert_eq!(binding.writer_job_uid, Some(job));
     assert_eq!(binding.work_item_id, advanced.work_item_id);
     assert!(advanced.lease_token.is_none());
 
@@ -271,16 +491,12 @@ fn enrolled_policy_follows_coding_admission_through_stage1_decision() {
         base_branch: "main".into(),
         head: Revision { oid: head, tree },
     };
-    let unit = guard
+    assert!(guard
         .resolve_for_orchestration(correlation, &ready.candidate_tree_sha, &ready.unit_test_run)
-        .unwrap();
-    let component = guard
-        .resolve_for_orchestration(
-            correlation,
-            &ready.candidate_tree_sha,
-            &ready.component_test_report,
-        )
-        .unwrap();
+        .unwrap()
+        .is_some());
+    let unit = guard.resolve(&ready, &ready.unit_test_run).unwrap();
+    let component = guard.resolve(&ready, &ready.component_test_report).unwrap();
     assert_eq!(
         policy
             .check(&ready, &remote, unit.as_ref(), component.as_ref())

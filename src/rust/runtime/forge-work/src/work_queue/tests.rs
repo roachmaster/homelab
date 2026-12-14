@@ -1079,7 +1079,8 @@ fn claim_workspace_binding_input_validates_non_nil_uuids_and_defaults_claim_id()
     let default_id = ClaimWorkspaceOrderBindingInput {
         claim_id: None,
         workspace_order_lease: order_lease,
-        writer_job_uid: job_uid,
+        correlation_id: None,
+        writer_job_uid: Some(job_uid),
     };
     default_id.validate().unwrap();
     assert_eq!(default_id.resolved_claim_id(lease_token), lease_token);
@@ -1088,7 +1089,8 @@ fn claim_workspace_binding_input_validates_non_nil_uuids_and_defaults_claim_id()
     let explicit = ClaimWorkspaceOrderBindingInput {
         claim_id: Some(explicit_id),
         workspace_order_lease: order_lease,
-        writer_job_uid: job_uid,
+        correlation_id: None,
+        writer_job_uid: Some(job_uid),
     };
     explicit.validate().unwrap();
     assert_eq!(explicit.resolved_claim_id(lease_token), explicit_id);
@@ -1096,21 +1098,24 @@ fn claim_workspace_binding_input_validates_non_nil_uuids_and_defaults_claim_id()
     assert!(ClaimWorkspaceOrderBindingInput {
         claim_id: Some(Uuid::nil()),
         workspace_order_lease: order_lease,
-        writer_job_uid: job_uid,
+        correlation_id: None,
+        writer_job_uid: Some(job_uid),
     }
     .validate()
     .is_err());
     assert!(ClaimWorkspaceOrderBindingInput {
         claim_id: None,
         workspace_order_lease: Uuid::nil(),
-        writer_job_uid: job_uid,
+        correlation_id: None,
+        writer_job_uid: Some(job_uid),
     }
     .validate()
     .is_err());
     assert!(ClaimWorkspaceOrderBindingInput {
         claim_id: None,
         workspace_order_lease: order_lease,
-        writer_job_uid: Uuid::nil(),
+        correlation_id: None,
+        writer_job_uid: Some(Uuid::nil()),
     }
     .validate()
     .is_err());
@@ -1143,7 +1148,8 @@ fn claim_writes_immutable_workspace_binding_that_survives_stage_advance_lease_re
             ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease,
-                writer_job_uid,
+                correlation_id: None,
+                writer_job_uid: Some(writer_job_uid),
             },
         )
         .unwrap()
@@ -1158,7 +1164,7 @@ fn claim_writes_immutable_workspace_binding_that_survives_stage_advance_lease_re
     assert_eq!(binding.work_item_id, enq.item.work_item_id);
     assert_eq!(binding.claimed_by, "forge_coding_worker:agy");
     assert_eq!(binding.workspace_order_lease, workspace_order_lease);
-    assert_eq!(binding.writer_job_uid, writer_job_uid);
+    assert_eq!(binding.writer_job_uid, Some(writer_job_uid));
     assert_eq!(binding.claimed_at_ms, 1_797_000_000_000);
 
     // Stage advance clears the active claim lease on work_items.
@@ -1242,7 +1248,8 @@ fn claim_writes_immutable_workspace_binding_that_survives_stage_advance_lease_re
             ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease,
-                writer_job_uid: Uuid::new_v4(),
+                correlation_id: None,
+                writer_job_uid: Some(Uuid::new_v4()),
             },
         )
         .unwrap_err();
@@ -1256,7 +1263,8 @@ fn claim_writes_immutable_workspace_binding_that_survives_stage_advance_lease_re
             ClaimWorkspaceOrderBindingInput {
                 claim_id: None,
                 workspace_order_lease: Uuid::new_v4(),
-                writer_job_uid,
+                correlation_id: None,
+                writer_job_uid: Some(writer_job_uid),
             },
         )
         .unwrap_err();
