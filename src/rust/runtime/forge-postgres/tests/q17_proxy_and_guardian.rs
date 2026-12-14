@@ -1,3 +1,4 @@
+#![cfg(feature = "test-doubles")]
 //! Q17 Slice 2 scripted behavioral tests for `forge-postgres`:
 //! - `task/proxy` (`OperationPlan::prepare`, `Proxy` with `register_proxy_with` + mock `ProxyQuery`)
 //! - `dao/branch_guardian.rs` and `dao/branch_guardian_settle.rs` (`PgGuardianStore` via `ScriptedTx`)
