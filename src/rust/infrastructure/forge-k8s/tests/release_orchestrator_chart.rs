@@ -475,6 +475,30 @@ fn jetstream_chart_renders_orchestrator_user_secret_and_minimal_grants() {
         );
     }
 
+    let recovery_subject = "forge.kernel.release.recovery";
+    assert!(user_block.contains(&format!("\"{recovery_subject}\"")));
+    assert!(user_block.contains(r#"subscribe: ["_INBOX.orchestrator.>"]"#));
+    let responder_block = nats_conf
+        .split_once("user: \"release-recovery-responder\"")
+        .and_then(|(_, tail)| tail.split_once("\n    }"))
+        .map(|(block, _)| block)
+        .expect("missing release recovery responder user block");
+    assert_eq!(
+        responder_block
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        [
+            "password: $FORGE_JS_RELEASE_RECOVERY_RESPONDER_PASSWORD",
+            "permissions: {",
+            r#"publish: ["_INBOX.orchestrator.>"]"#,
+            r#"subscribe: ["forge.kernel.release.recovery"]"#,
+            "}",
+        ]
+    );
+    assert_eq!(nats_conf.matches(recovery_subject).count(), 2);
+
     let secret = docs
         .iter()
         .find(|d| {
@@ -518,6 +542,34 @@ fn jetstream_chart_renders_orchestrator_user_secret_and_minimal_grants() {
         })),
         "forge-jetstream StatefulSet must wire FORGE_JS_ORCHESTRATOR_PASSWORD from forge-jetstream-orchestrator Secret"
     );
+
+    let responder_secret = "forge-jetstream-release-recovery-responder";
+    assert!(env.contains(&serde_json::json!({
+        "name": "FORGE_JS_RELEASE_RECOVERY_RESPONDER_PASSWORD",
+        "valueFrom": {
+            "secretKeyRef": {"name": responder_secret, "key": "password"}
+        }
+    })));
+    assert!(!docs
+        .iter()
+        .any(|doc| doc["kind"] == "Secret" && doc["metadata"]["name"] == responder_secret));
+
+    let runner_dir = repo_root().join("src/resources/deploy/mission-control/agent-runner");
+    let setup = fs::read_to_string(runner_dir.join("setup-runner.sh")).unwrap();
+    assert!(setup.contains(&format!("recovery_secret={responder_secret}")));
+    assert!(setup.contains("FORGE_RELEASE_RECOVERY_NATS_URL=nats://%s:4222"));
+    for name in [
+        "forge-agent-runner.service",
+        "forge-agent-runner-dispatch.service",
+    ] {
+        let unit = fs::read_to_string(runner_dir.join(name)).unwrap();
+        assert!(
+            unit.contains("EnvironmentFile=/etc/homelab-forge/agent-runner/release-recovery.env")
+        );
+        assert!(unit.contains(
+            "LoadCredential=jetstream-release-recovery-responder.password:/etc/homelab-forge/agent-runner/jetstream-release-recovery-responder.password"
+        ));
+    }
 }
 
 #[test]
