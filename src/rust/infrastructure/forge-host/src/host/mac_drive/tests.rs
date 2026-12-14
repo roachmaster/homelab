@@ -439,3 +439,261 @@ fn checked_in_mac_drive_iac_templates_validate_and_enforce_loopback_tunnel_bound
     assert!(installer_src.contains("--validate-config"));
     assert!(!installer_src.contains("192.168."));
 }
+
+#[test]
+fn q17_slice4_http_drive_client_and_worker_cover_error_mappings_and_idle_poll() {
+    use super::client::DrivePacketClientPort;
+    use forge_work::drive_packet::{
+        DrivePacketClaimDisposition, DrivePacketClaimInput, DrivePacketError,
+        DrivePacketSettleInput, MAC_DRIVE_INGEST_SUBJECT,
+    };
+    use forge_work::event_delivery::DELIVERY_SCHEMA_VERSION;
+    use std::io::{Read, Write};
+
+    let tmp = std::env::temp_dir().join(format!("forge-mac-drive-s4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    // 1. HttpDrivePacketClient: missing cred file, invalid token, unreachable, and 400/401/403/404/409/500 responses
+    let missing_client = HttpDrivePacketClient::new("http://127.0.0.1:1/forge/v1/dispatch", &tmp.join("missing.token"));
+    let claim_input = DrivePacketClaimInput {
+        request_id: fresh_drive_uuid().to_string(),
+        worker_id: "mac-s4".into(),
+        lease_token: fresh_drive_uuid(),
+        lease_ttl_secs: 30,
+        target_correlation_id: None,
+        idempotency_key: "idem-s4-1".into(),
+    };
+    assert!(matches!(
+        missing_client.claim(claim_input.clone()),
+        Err(DrivePacketError::Unavailable(_))
+    ));
+
+    let bad_tok_path = tmp.join("bad.token");
+    std::fs::write(&bad_tok_path, "not-valid-hex").unwrap();
+    let bad_tok_client = HttpDrivePacketClient::new("http://127.0.0.1:1/forge/v1/dispatch", &bad_tok_path);
+    assert!(matches!(
+        bad_tok_client.claim(claim_input.clone()),
+        Err(DrivePacketError::Rejected { status: 401, .. })
+    ));
+
+    let good_tok_path = tmp.join("good.token");
+    std::fs::write(&good_tok_path, DRIVE_TOKEN).unwrap();
+    let unreachable_client = HttpDrivePacketClient::new("http://127.0.0.1:1/forge/v1/dispatch", &good_tok_path);
+    assert!(matches!(
+        unreachable_client.claim(claim_input.clone()),
+        Err(DrivePacketError::Unavailable(_))
+    ));
+
+    // Loopback server returning each mapped HTTP error status
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let statuses = [400u16, 401, 403, 404, 409, 502];
+    let server = std::thread::spawn(move || {
+        for status in statuses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = format!(r#"{{"event":{{"reason":"err-{status}"}}}}"#);
+            let resp = format!(
+                "HTTP/1.1 {status} Err\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    });
+    let http_client = HttpDrivePacketClient::new(
+        format!("http://127.0.0.1:{port}/forge/v1/dispatch"),
+        &good_tok_path,
+    );
+    assert!(matches!(http_client.claim(claim_input.clone()), Err(DrivePacketError::Rejected { status: 400, .. })));
+    assert!(matches!(http_client.claim(claim_input.clone()), Err(DrivePacketError::Rejected { status: 401, .. })));
+    assert!(matches!(http_client.claim(claim_input.clone()), Err(DrivePacketError::Rejected { status: 403, .. })));
+    assert!(matches!(http_client.claim(claim_input.clone()), Err(DrivePacketError::Rejected { status: 404, .. })));
+    assert!(matches!(http_client.claim(claim_input.clone()), Err(DrivePacketError::Rejected { status: 409, .. })));
+    assert!(matches!(http_client.claim(claim_input.clone()), Err(DrivePacketError::Unavailable(_))));
+    server.join().unwrap();
+
+    // 2. Arc<T>: DrivePacketClientPort delegation & MacDriveIngestWorker error/idle/active-elsewhere/empty paths
+    struct ScriptedClient(Mutex<VecDeque<Result<DrivePacketClaimDisposition, DrivePacketError>>>);
+    impl DrivePacketClientPort for ScriptedClient {
+        fn claim(
+            &self,
+            _input: DrivePacketClaimInput,
+        ) -> Result<DrivePacketClaimDisposition, DrivePacketError> {
+            self.0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Ok(DrivePacketClaimDisposition::Empty))
+        }
+        fn settle(
+            &self,
+            _input: DrivePacketSettleInput,
+        ) -> Result<forge_work::drive_packet::DrivePacketSettled, DrivePacketError> {
+            Err(DrivePacketError::Unavailable("settle failed".into()))
+        }
+    }
+
+    let store = MemoryKernelStore::new("mission-control", VisibilityBoundary::Internal);
+    let svc: Arc<dyn DrivePacketDispatchPort> = Arc::new(
+        DrivePacketService::new(
+            "mission-control",
+            BTreeSet::from(["homelab".into()]),
+            store,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        DrivePacketClientPort::claim(&svc, claim_input.clone()).unwrap(),
+        DrivePacketClaimDisposition::Empty
+    );
+
+    let broker = FakeMacDriveBroker::default();
+    let scripted_client = ScriptedClient(Mutex::new(VecDeque::from([
+        // 1. claim error -> NAK 5s
+        Err(DrivePacketError::Unavailable("db down".into())),
+        // 2. ActiveElsewhere -> NAK 10s
+        Ok(DrivePacketClaimDisposition::ActiveElsewhere {
+            correlation_id: fresh_drive_uuid(),
+        }),
+        // 3. Empty -> ACK + Idle
+        Ok(DrivePacketClaimDisposition::Empty),
+        // 4. idle_poll with poll_when_idle=true -> Empty -> Idle
+        Ok(DrivePacketClaimDisposition::Empty),
+    ])));
+    let exec_cfg = DriveIngestExecutorConfig {
+        worker_id: "mac-s4".into(),
+        drive_mount_root: tmp.join("mount"),
+        repo_mirror_dir: tmp.join("mirror.git"),
+        scratch_worktree_root: tmp.join("scratch"),
+        git_binary: "git".into(),
+        git_remote: "origin".into(),
+        git_author_name: "Forge Mac Bot".into(),
+        git_author_email: "bot@homelab.local".into(),
+        git_ssh_command: None,
+        plan_commit_subdir: "docs/plans".into(),
+        candidate_test_argv: vec!["cargo".into(), "test".into()],
+        pull_request_verify_argv: None,
+        git_timeout_secs: 60,
+        verify_timeout_secs: 300,
+    };
+    let executor = DrivePacketPodExecutor::new(
+        exec_cfg,
+        FsService::from_io(MemoryFsClient::new()),
+        ScriptedProcess::default(),
+    )
+    .expect("executor");
+    let mut worker = MacDriveIngestWorker::new(
+        broker.clone(),
+        scripted_client,
+        executor,
+        30,
+        Duration::from_millis(50),
+        true,
+    );
+    let _ = worker.broker_mut();
+
+    // Bad subject -> NAK 30s + Err
+    broker
+        .queue
+        .lock()
+        .unwrap()
+        .push_back(("wrong.subject".into(), b"{}".to_vec()));
+    assert!(worker.run_once().is_err());
+
+    // Invalid JSON payload -> NAK 30s + Err
+    broker
+        .queue
+        .lock()
+        .unwrap()
+        .push_back((MAC_DRIVE_INGEST_SUBJECT.into(), b"{bad".to_vec()));
+    assert!(worker.run_once().is_err());
+
+    // Wrong DeliveryKind -> NAK 30s + Err
+    let wrong_kind = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: fresh_drive_uuid(),
+        kind: DeliveryKind::WorkspaceWake {
+            project: "homelab".into(),
+        },
+    };
+    broker
+        .queue
+        .lock()
+        .unwrap()
+        .push_back((MAC_DRIVE_INGEST_SUBJECT.into(), wrong_kind.to_payload().unwrap()));
+    assert!(worker.run_once().is_err());
+
+    // Wrong profile -> NAK 30s + Err
+    let wrong_prof = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: fresh_drive_uuid(),
+        kind: DeliveryKind::TaskDispatch {
+            task_id: fresh_drive_uuid(),
+            profile: "other-profile".into(),
+        },
+    };
+    broker
+        .queue
+        .lock()
+        .unwrap()
+        .push_back((MAC_DRIVE_INGEST_SUBJECT.into(), wrong_prof.to_payload().unwrap()));
+    assert!(worker.run_once().is_err());
+
+    // Valid dispatch -> claim Err, ActiveElsewhere, Empty
+    let valid_ev = DeliveryEvent {
+        schema_version: DELIVERY_SCHEMA_VERSION,
+        event_id: fresh_drive_uuid(),
+        kind: DeliveryKind::TaskDispatch {
+            task_id: fresh_drive_uuid(),
+            profile: MAC_DRIVE_INGEST_PROFILE.into(),
+        },
+    };
+    broker.enqueue_event(&valid_ev);
+    assert!(worker.run_once().is_err());
+    broker.enqueue_event(&valid_ev);
+    assert!(matches!(
+        worker.run_once().unwrap(),
+        MacDriveTurnOutcome::DeferredActiveLease { .. }
+    ));
+    broker.enqueue_event(&valid_ev);
+    assert_eq!(worker.run_once().unwrap(), MacDriveTurnOutcome::Idle);
+    // Idle poll when queue is empty and poll_when_idle=true -> Idle
+    assert_eq!(worker.run_once().unwrap(), MacDriveTurnOutcome::Idle);
+
+    // Worker with poll_when_idle=false immediately returns Idle without claiming
+    let exec_cfg2 = DriveIngestExecutorConfig {
+        worker_id: "mac-s4-nopoll".into(),
+        drive_mount_root: tmp.join("mount"),
+        repo_mirror_dir: tmp.join("mirror.git"),
+        scratch_worktree_root: tmp.join("scratch"),
+        git_binary: "git".into(),
+        git_remote: "origin".into(),
+        git_author_name: "Forge Mac Bot".into(),
+        git_author_email: "bot@homelab.local".into(),
+        git_ssh_command: None,
+        plan_commit_subdir: "docs/plans".into(),
+        candidate_test_argv: vec!["cargo".into(), "test".into()],
+        pull_request_verify_argv: None,
+        git_timeout_secs: 60,
+        verify_timeout_secs: 300,
+    };
+    let mut no_poll_worker = MacDriveIngestWorker::new(
+        FakeMacDriveBroker::default(),
+        ScriptedClient(Mutex::new(VecDeque::new())),
+        DrivePacketPodExecutor::new(
+            exec_cfg2,
+            FsService::from_io(MemoryFsClient::new()),
+            ScriptedProcess::default(),
+        )
+        .expect("executor2"),
+        30,
+        Duration::from_millis(50),
+        false,
+    );
+    assert_eq!(no_poll_worker.run_once().unwrap(), MacDriveTurnOutcome::Idle);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}

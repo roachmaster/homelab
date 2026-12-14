@@ -252,3 +252,37 @@ fn portal_actor_config_validators_and_cli_cover_edge_cases() {
         assert!(String::from_utf8_lossy(&out.stdout).contains("unavailable"));
     }
 }
+
+#[test]
+fn q17_slice4_subprocess_system_fail_closed_without_privileged_host() {
+    use forge_host::portal_release_actor::system::SubprocessSystem;
+
+    let sys = SubprocessSystem;
+    let echo = sys
+        .call(&["/bin/echo".into(), "ok".into()], 5.0, None)
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&echo).trim(), "ok");
+    assert!(sys.call(&["/bin/false".into()], 5.0, None).is_err());
+
+    assert!(sys.show("MainPID").is_err());
+    assert!(sys.current().is_err());
+    assert!(sys.reload().is_err());
+    assert!(sys.restart().is_err());
+    assert!(sys.restart_pending().is_err());
+    assert!(sys.ensure_entry_bridge().is_err());
+    assert!(sys.candidate_stop("rel-1").is_err());
+    assert!(sys
+        .authorize(&json!({"release_id": "r1"}), &json!({}), true, None)
+        .is_err());
+
+    let cfg = ActorConfig::parse(&valid_actor_config_json()).unwrap();
+    assert!(sys.main_head(&cfg).is_err());
+    assert!(sys
+        .candidate_start(
+            &cfg,
+            "rel-1",
+            Path::new("/nonexistent/bin"),
+            Path::new("/nonexistent/cfg")
+        )
+        .is_err());
+}

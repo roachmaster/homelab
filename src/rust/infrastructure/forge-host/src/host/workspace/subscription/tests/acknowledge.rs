@@ -98,3 +98,125 @@ fn broker_redelivery_reaches_the_installed_coordinator_and_settles_after_job_adm
     std::fs::remove_file(socket).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }
+
+#[test]
+fn q17_slice4_scripted_jetstream_observe_and_observe_pvc_cover_all_settlement_paths() {
+    use forge_clients::jetstream::memory::{AckAction, ScriptedDeliverySpec, ScriptedJetStreamDriver};
+    use forge_postgres::io_client::workspace_fixture::assignment;
+    use std::sync::mpsc;
+
+    let driver = ScriptedJetStreamDriver::new();
+    let session = JetStreamSession::from_scripted(driver.clone());
+    let mut assign = assignment();
+    assign.claim = format!("forge-{}-proxy-smoke-workspace", assign.scope.agent);
+    let agent = assign.scope.agent.clone();
+
+    // 1. Empty pulls return Ok(()) with zero acks
+    observe(&session, &agent).unwrap();
+    observe_pvc(&session, &assign, &|_| Ok(true)).unwrap();
+    assert!(driver.ack_actions().is_empty());
+
+    // 2. observe(): unrelated project wake -> ACK; matching project wake with no socket -> NAK(5s); invalid subject -> NAK(30s) + Err
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &agent,
+        WORKSPACE_SUBJECT,
+        hint("other-project"),
+    ))));
+    observe(&session, &agent).unwrap();
+
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &agent,
+        WORKSPACE_SUBJECT,
+        hint("homelab"),
+    ))));
+    observe(&session, &agent).unwrap();
+
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &agent,
+        "forge.wrong.subject",
+        hint("homelab"),
+    ))));
+    assert!(observe(&session, &agent).is_err());
+
+    // 3. observe_pvc(): Ok(true) -> ACK, Ok(false) -> NAK(5s), Err -> NAK(30s), invalid payload -> NAK(30s)
+    let pvc_subject = workspace_pvc_ready_subject(&agent);
+    let pvc_consumer = workspace_pvc_ready_consumer(&agent);
+    let pvc_event = DeliveryEvent {
+        schema_version: forge_work::event_delivery::DELIVERY_SCHEMA_VERSION,
+        event_id: "ee9990ba-a143-4807-9fa3-c8c0302bc602".parse().unwrap(),
+        kind: DeliveryKind::WorkspacePvcReady(WorkspacePvcReady {
+            owner: assign.scope.owner.clone(),
+            project: assign.scope.project.clone(),
+            agent: assign.scope.agent.clone(),
+            namespace: assign.namespace.clone(),
+            claim: assign.claim.clone(),
+            branch: assign.branch.clone(),
+            lease: "ee9990ba-a143-4807-9fa3-c8c0302bc603".parse().unwrap(),
+            head_sha: "d".repeat(40),
+        }),
+    };
+    let pvc_bytes = pvc_event.to_payload().unwrap();
+
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &pvc_consumer,
+        &pvc_subject,
+        pvc_bytes.clone(),
+    ))));
+    observe_pvc(&session, &assign, &|ready| {
+        assert_eq!(ready.head_sha, "d".repeat(40));
+        Ok(true)
+    })
+    .unwrap();
+
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &pvc_consumer,
+        &pvc_subject,
+        pvc_bytes.clone(),
+    ))));
+    observe_pvc(&session, &assign, &|_| Ok(false)).unwrap();
+
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &pvc_consumer,
+        &pvc_subject,
+        pvc_bytes,
+    ))));
+    observe_pvc(&session, &assign, &|_| Err("not ready".into())).unwrap();
+
+    driver.push_pull(Ok(Some(ScriptedDeliverySpec::simple(
+        WORKSPACE_STREAM,
+        &pvc_consumer,
+        &pvc_subject,
+        b"not-json".to_vec(),
+    ))));
+    observe_pvc(&session, &assign, &|_| Ok(true)).unwrap();
+
+    assert_eq!(
+        driver.ack_actions(),
+        vec![
+            AckAction::DoubleAck,
+            AckAction::Nak(Some(Duration::from_secs(5))),
+            AckAction::Nak(Some(Duration::from_secs(30))),
+            AckAction::DoubleAck,
+            AckAction::Nak(Some(Duration::from_secs(5))),
+            AckAction::Nak(Some(Duration::from_secs(30))),
+            AckAction::Nak(Some(Duration::from_secs(30))),
+        ]
+    );
+
+    // 4. connect() fails closed without /run/forge-workspace-nats, and listen() exits cleanly on stop signal
+    assert!(connect(&agent).is_err());
+    let (tx, rx) = mpsc::channel();
+    let assign_clone = assign.clone();
+    let handle = std::thread::spawn(move || {
+        listen(&assign_clone, rx, |_| Ok(true));
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    tx.send(()).unwrap();
+    handle.join().unwrap();
+}

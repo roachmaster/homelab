@@ -585,3 +585,145 @@ fn independent_observer_and_edge_ingress_callers_cannot_substitute_paired_hmac_s
     stop.store(true, Ordering::SeqCst);
     let _ = handle.join();
 }
+
+#[test]
+fn q17_slice4_github_ingest_and_release_publish_cover_builders_and_error_branches() {
+    use super::super::ReleasePublisher;
+
+    let mut pg = forge_postgres::PgConfig::new("mission-control");
+    pg.host = "/nonexistent/gh-pub-s4".into();
+
+    // 1. GitHubObserverIngress::for_postgres & for_postgres_callers empty-callers rejection
+    assert!(GitHubObserverIngress::for_postgres_callers(
+        pg.clone(),
+        BTreeSet::from(["homelab".into()]),
+        BTreeSet::from(["roachmaster/homelab".into()]),
+        Vec::new(),
+    )
+    .is_err());
+    let pg_ingress = GitHubObserverIngress::for_postgres(
+        pg.clone(),
+        BTreeSet::from(["homelab".into()]),
+        BTreeSet::from(["roachmaster/homelab".into()]),
+        OBSERVER_TOKEN.into(),
+        OBSERVER_HMAC.to_vec(),
+    )
+    .unwrap();
+
+    const PUB_TOKEN: &str = "44444444444444444444444444444444";
+    let services = Arc::new(Services {
+        release_publisher: Some(ReleasePublisher::new(pg.clone(), PUB_TOKEN.into())),
+        service_stager: None,
+        artifact_fetch: None,
+        github_observer: Some(pg_ingress),
+        defect_dlq: None,
+        rc_smoke: None,
+        workspace: pg,
+        work: None,
+        usage: None,
+        drive_packets: None,
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let stop = Arc::new(AtomicBool::new(false));
+    let srv_stop = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        serve_with_scoped_credentials(
+            listener,
+            services,
+            Arc::new(OPERATOR_TOKEN.into()),
+            None,
+            None,
+            None,
+            Arc::new(AtomicBool::new(true)),
+            srv_stop,
+        );
+    });
+
+    // GitHub ingest dispatch error paths: bad headers, bad content-type, invalid JSON, decode error
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "POST {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {OBSERVER_TOKEN}\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {GITHUB_EVENT_INGEST_DESTINATION}\r\nForge-Request-Id: gh-e1\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    );
+    assert_eq!(s, 400, "{b}");
+    let bad_json_raw = b"{not-json";
+    let bad_json_sig = compute_hmac_sha256_header(OBSERVER_HMAC, bad_json_raw).unwrap();
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "POST {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {OBSERVER_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {GITHUB_EVENT_INGEST_DESTINATION}\r\nForge-Request-Id: gh-e2\r\n{SIGNATURE_HEADER}: {bad_json_sig}\r\nConnection: close\r\n\r\n{{not-json",
+            bad_json_raw.len()
+        ),
+    );
+    assert_eq!(s, 400, "{b}");
+    let bad_decode = json!({"kind": GITHUB_EVENT_INGEST_KIND});
+    let bad_decode_sig =
+        compute_hmac_sha256_header(OBSERVER_HMAC, bad_decode.to_string().as_bytes()).unwrap();
+    let (s, _, b) = post_github_ingest(
+        port,
+        "POST",
+        CANONICAL_DISPATCH,
+        OBSERVER_TOKEN,
+        "gh-e3",
+        &bad_decode,
+        Some(&bad_decode_sig),
+    );
+    assert_eq!(s, 400, "{b}");
+    // Valid GitHub ingest against unreachable PG -> 503
+    let ok_body = sample_ingest_body("gh-e4", "refs/heads/main", &"1".repeat(40), &"2".repeat(40));
+    let ok_sig =
+        compute_hmac_sha256_header(OBSERVER_HMAC, ok_body.to_string().as_bytes()).unwrap();
+    let (s, _, b) = post_github_ingest(
+        port,
+        "POST",
+        CANONICAL_DISPATCH,
+        OBSERVER_TOKEN,
+        "gh-e4",
+        &ok_body,
+        Some(&ok_sig),
+    );
+    assert_eq!(s, 503, "{b}");
+
+    // ReleasePublisher HTTP dispatch paths: wrong bearer 403, wrong method 404, bad envelope 400, missing req_id 400, bad body 400
+    let pub_dest = forge_work::release_publication::DESTINATION;
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "POST {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer wrong-token\r\nForge-Destination: {pub_dest}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(s, 403, "{b}");
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "GET {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {PUB_TOKEN}\r\nForge-Destination: {pub_dest}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert_eq!(s, 404, "{b}");
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "POST {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {PUB_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nForge-Envelope-Version: 2\r\nForge-Contract-Version: 1\r\nForge-Destination: {pub_dest}\r\nForge-Request-Id: p1\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    );
+    assert_eq!(s, 400, "{b}");
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "POST {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {PUB_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {pub_dest}\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    );
+    assert_eq!(s, 400, "{b}");
+    let (s, _, b) = send_raw(
+        port,
+        &format!(
+            "POST {CANONICAL_DISPATCH} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {PUB_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nForge-Envelope-Version: 1\r\nForge-Contract-Version: 1\r\nForge-Destination: {pub_dest}\r\nForge-Request-Id: p2\r\nConnection: close\r\n\r\n{{}}"
+        ),
+    );
+    assert_eq!(s, 400, "{b}");
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = handle.join();
+}
