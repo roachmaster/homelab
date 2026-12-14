@@ -341,6 +341,41 @@ if command -v k3s >/dev/null 2>&1; then
 else
     die 'k3s is required to provision runner Secrets in namespace cicd.'
 fi
+# Provision the broker's setup-owned responder Secret, then project its current
+# password to systemd. Create is atomic if two provisioners race.
+recovery_role=release-recovery-responder
+recovery_secret=forge-jetstream-release-recovery-responder
+if ! k3s kubectl get secret "$recovery_secret" --namespace cicd >/dev/null 2>&1; then
+    recovery_tmp=$(mktemp -d "$secrets/.js-recovery.XXXXXXXX")
+    trap 'rm -rf -- "$recovery_tmp"' EXIT
+    printf '%s' "$recovery_role" > "$recovery_tmp/username"
+    printf 'f%s' "$(openssl rand -hex 31)" > "$recovery_tmp/password"
+    k3s kubectl create secret generic "$recovery_secret" --namespace cicd \
+        --from-file="username=$recovery_tmp/username" \
+        --from-file="password=$recovery_tmp/password" >/dev/null 2>&1 ||
+        k3s kubectl get secret "$recovery_secret" --namespace cicd >/dev/null 2>&1 ||
+        die 'Could not provision the release recovery responder Secret in namespace cicd.'
+    rm -rf -- "$recovery_tmp"
+    trap - EXIT
+    unset recovery_tmp
+fi
+recovery_user=$(k3s kubectl get secret "$recovery_secret" --namespace cicd \
+    -o jsonpath='{.data.username}' | base64 -d)
+recovery_password=$(k3s kubectl get secret "$recovery_secret" --namespace cicd \
+    -o jsonpath='{.data.password}' | base64 -d)
+[[ "$recovery_user" == "$recovery_role" && "$recovery_password" =~ ^[A-Za-z][A-Za-z0-9]+$ ]] ||
+    die 'Invalid release recovery responder Secret in namespace cicd.'
+# Mission Control is already admitted by the broker NetworkPolicy. A native
+# service uses the K3s ClusterIP because its resolver is outside cluster DNS.
+recovery_ip=$(k3s kubectl get service forge-jetstream --namespace cicd -o jsonpath='{.spec.clusterIP}')
+[[ "$recovery_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+    die 'Missing IPv4 ClusterIP for the forge-jetstream Service in namespace cicd.'
+printf '%s' "$recovery_password" |
+    install -m 0600 -o root -g root /dev/stdin "$secrets/jetstream-release-recovery-responder.password"
+printf 'FORGE_RELEASE_RECOVERY_NATS_URL=nats://%s:4222\n' "$recovery_ip" |
+    install -m 0600 -o root -g root /dev/stdin "$secrets/release-recovery.env"
+unset recovery_user recovery_password
+
 "$directory/provision-git-writer-secrets.sh" \
     --source-dir "${FORGE_GIT_WRITERS_DIR:-/etc/homelab-forge/git-writers}" \
     --namespace cicd

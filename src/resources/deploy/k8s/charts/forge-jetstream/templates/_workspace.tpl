@@ -32,6 +32,7 @@
 {{- end }}
 {{- define "forge-jetstream.roles" -}}
 {{- $roles := list "admin" "publisher" "worker" "guardian" "orchestrator" -}}
+{{- $roles = append $roles "release-recovery-responder" -}}
 {{- range $agent := (.Files.Get "files/workspace-agents.json" | fromJsonArray) -}}
 {{- $roles = append $roles (printf "workspace-%s" $agent) -}}
 {{- end -}}
