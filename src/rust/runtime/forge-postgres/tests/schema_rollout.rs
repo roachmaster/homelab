@@ -129,7 +129,8 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
                     bool_or(version=94 AND name='claim_workspace_order_binding'), \
                     bool_or(version=96 AND name='stage_scoped_policy_binding'), \
                     bool_or(version=97 AND name='workspace_claim_reservation'), \
-                    bool_or(version=98 AND name='atomic_workspace_claim') \
+                    bool_or(version=98 AND name='atomic_workspace_claim'), \
+                    bool_or(version=99 AND name='workspace_stage1_evidence_observer') \
              FROM forge_agent.schema_migrations",
                 &[],
             )
@@ -137,9 +138,10 @@ fn preflight_rolls_back_and_concurrent_migration_runners_share_one_committed_his
             .unwrap();
         assert!(row.get::<_, bool>(16));
         assert!(row.get::<_, bool>(17));
+        assert!(row.get::<_, bool>(18));
         assert_eq!(row.get::<_, i64>(0), row.get::<_, i64>(1));
         assert!(!row.get::<_, bool>(2), "separately gated proxy cutover ran");
-        assert_eq!(row.get::<_, i32>(3), 98);
+        assert_eq!(row.get::<_, i32>(3), 99);
         assert!(
             row.get::<_, bool>(4),
             "migration 0083 (fsm_event_kernel) must be recorded"
@@ -2878,4 +2880,97 @@ fn migration_0094_claim_binding_survives_stage_advance_and_joins_workspace_order
         );
         tx.rollback().await.unwrap();
     });
+}
+
+/// Offline M0099 SQL rollout & role-boundary contract verifier.
+fn verify_m0099_sql_contract(
+    m0099_sql: &str,
+    apply_sql: &str,
+    verify_sql: &str,
+) -> Result<(), String> {
+    let compact: String = m0099_sql.split_whitespace().collect::<Vec<_>>().join(" ");
+    let pos_98 = apply_sql
+        .find("\\ir migrations/0098_atomic_workspace_claim.sql")
+        .ok_or("apply.sql must register migration 98 before 99")?;
+    let pos_99 = apply_sql
+        .find("\\ir migrations/0099_workspace_stage1_evidence_observer.sql")
+        .ok_or("apply.sql must register migration 99 (workspace_stage1_evidence_observer)")?;
+    if pos_99 <= pos_98 || !apply_sql.contains("(99,'workspace_stage1_evidence_observer')") {
+        return Err("apply.sql must register migration 99 strictly after migration 98".into());
+    }
+    if !verify_sql.contains("version = 99 AND name = 'workspace_stage1_evidence_observer'")
+        || !verify_sql.contains(
+            "forge_kernel.observe_active_workspace_stage1_evidence(text,text,text,uuid,text)",
+        )
+    {
+        return Err("verify.sql must enforce M0099 observer lookup contract".into());
+    }
+    if !compact.contains("SET LOCAL ROLE forge_agent_owner;") {
+        return Err("0099 must execute under SET LOCAL ROLE forge_agent_owner".into());
+    }
+    if !compact.contains("CREATE FUNCTION forge_kernel.observe_active_workspace_stage1_evidence(")
+        || !compact.contains("STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp")
+        || !compact.contains("IF session_user <> 'forge_agent'")
+    {
+        return Err("0099 must define STABLE SECURITY DEFINER lookup locked to forge_agent".into());
+    }
+    if !compact.contains(
+        "REVOKE ALL ON FUNCTION forge_kernel.observe_active_workspace_stage1_evidence(text, text, text, uuid, text) FROM PUBLIC;",
+    ) || !compact.contains(
+        "GRANT EXECUTE ON FUNCTION forge_kernel.observe_active_workspace_stage1_evidence(text, text, text, uuid, text) TO forge_agent;",
+    ) {
+        return Err("0099 must REVOKE ALL FROM PUBLIC and GRANT EXECUTE solely to forge_agent".into());
+    }
+    if compact.to_ascii_uppercase().contains("GRANT SELECT") {
+        return Err("0099 must NOT add any raw GRANT SELECT on tables".into());
+    }
+    for required in [
+        "b.superseded_at IS NULL",
+        "b.writer_job_uid IS NOT NULL",
+        "wi.work_state = 'in_progress'",
+        "wi.terminal_outcome IS NULL",
+        "wi.lease_token = b.claim_id",
+        "wi.lease_expires_at > pg_catalog.clock_timestamp()",
+        "i.input_state = 'bundle_ready'",
+        "att.candidate_tree_sha = (i.checkout ->> 'candidate_tree')",
+        "att.policy_digest = spb.policy_digest",
+        "pg_catalog.encode(pg_catalog.sha256(a.body), 'hex') = att.artifact_sha256",
+    ] {
+        if !compact.contains(required) {
+            return Err(format!(
+                "0099 missing required active-claim/attestation predicate: {required}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn migration_0099_offline_rollout_contract_and_fail_first_mutations() {
+    let dir = sql_dir();
+    let m0099 =
+        std::fs::read_to_string(dir.join("migrations/0099_workspace_stage1_evidence_observer.sql"))
+            .unwrap();
+    let apply = std::fs::read_to_string(dir.join("apply.sql")).unwrap();
+    let verify = std::fs::read_to_string(dir.join("management/verify.sql")).unwrap();
+
+    verify_m0099_sql_contract(&m0099, &apply, &verify)
+        .expect("checked-in M0099 must satisfy full rollout and role-boundary contract");
+
+    let with_raw_select = format!(
+        "{m0099}\nGRANT SELECT ON forge_kernel.stage1_evidence_attestations TO forge_agent;"
+    );
+    assert!(verify_m0099_sql_contract(&with_raw_select, &apply, &verify)
+        .unwrap_err()
+        .contains("GRANT SELECT"));
+
+    let no_search_path = m0099.replace("SET search_path = pg_catalog, pg_temp", "");
+    assert!(verify_m0099_sql_contract(&no_search_path, &apply, &verify)
+        .unwrap_err()
+        .contains("SECURITY DEFINER"));
+
+    let no_active_claim = m0099.replace("AND b.superseded_at IS NULL", "");
+    assert!(verify_m0099_sql_contract(&no_active_claim, &apply, &verify)
+        .unwrap_err()
+        .contains("b.superseded_at IS NULL"));
 }

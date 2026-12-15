@@ -15,8 +15,8 @@ pub(crate) use dao::projection::{work_projection, work_projection_cicd, work_pro
 pub use dao::{
     branch, branch_guardian, defect_dlq, external_adapter, gpu_worker, jetstream_outbox,
     kernel_branch_publish, kernel_outbox, kernel_store, reconciler, retry_evidence,
-    stage1_evidence, tx, work_queue, work_read_scope, work_rows, worker, worker_context,
-    workflow_adapter,
+    stage1_evidence, stage1_evidence_observer, tx, work_queue, work_read_scope, work_rows, worker,
+    worker_context, workflow_adapter,
 };
 pub(crate) use dao::{work_receipt_replay, work_transition};
 pub use io_client::error;
@@ -59,6 +59,7 @@ pub use kernel_store::PgKernelStore;
 pub use manager::{PgWorkStore, ReviewPolicy};
 pub use reconciler::{ReconcilerApi, RecoveryLease};
 pub use stage1_evidence::PgStage1EvidenceStore;
+pub use stage1_evidence_observer::PgStage1EvidenceObserver;
 
 /// Types accepted and returned by the Stage-1 evidence DAO.
 pub mod stage1_append {

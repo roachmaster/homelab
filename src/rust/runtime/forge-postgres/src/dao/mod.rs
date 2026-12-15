@@ -62,6 +62,9 @@ pub(crate) mod projection;
 pub mod reconciler;
 pub mod retry_evidence;
 pub mod stage1_evidence;
+pub mod stage1_evidence_observer;
+#[cfg(test)]
+mod stage1_evidence_observer_tests;
 #[cfg(test)]
 mod stage1_evidence_test_double;
 #[cfg(test)]

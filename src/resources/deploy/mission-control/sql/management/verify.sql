@@ -27,6 +27,36 @@ BEGIN
 END;
 $verify$;
 
+DO $verify$
+DECLARE
+    fn_sig constant text := 'forge_kernel.observe_active_workspace_stage1_evidence(text,text,text,uuid,text)';
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM forge_agent.schema_migrations
+         WHERE version = 99 AND name = 'workspace_stage1_evidence_observer'
+    ) THEN
+        RETURN;
+    END IF;
+    IF NOT EXISTS (
+        SELECT FROM pg_proc p
+         WHERE p.oid = to_regprocedure(fn_sig)
+           AND p.proowner = 'forge_agent_owner'::regrole
+           AND p.prosecdef
+           AND p.proretset
+           AND p.provolatile = 's'
+           AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
+           AND NOT EXISTS (
+               SELECT FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+                WHERE a.grantee NOT IN (p.proowner, 'forge_agent'::regrole)
+                   OR (a.grantee = 'forge_agent'::regrole AND a.is_grantable)
+           )
+    ) OR NOT has_function_privilege('forge_agent', fn_sig, 'EXECUTE')
+      OR has_function_privilege('public', fn_sig, 'EXECUTE') THEN
+        RAISE EXCEPTION 'workspace Stage-1 evidence observer lookup contract drift';
+    END IF;
+END;
+$verify$;
+
 \ir verify-hosted-cleanup-confirmed.sql
 \ir verify-native-ci-v4-script-tests.sql
 \ir verify-native-ci-v4.sql
