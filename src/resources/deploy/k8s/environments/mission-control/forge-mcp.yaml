@@ -1,3 +1,4 @@
+accessPolicyEnabled: false
 image: localhost/forge-base:latest
 role: mcp
 release:

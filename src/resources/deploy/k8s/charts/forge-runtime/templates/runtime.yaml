@@ -23,6 +23,10 @@
 {{- $portal := eq .Values.role "portal" -}}
 {{- $ci := eq .Values.role "ci" -}}
 {{- $mcp := eq .Values.role "mcp" -}}
+{{- $accessPolicy := or $mcp $portal }}
+{{- if hasKey .Values "accessPolicyEnabled" }}
+{{- $accessPolicy = and $accessPolicy .Values.accessPolicyEnabled }}
+{{- end }}
 {{- $agent := eq .Values.role "source-agent" -}}
 {{- $relay := eq .Values.role "event-relay" -}}
 {{- $guardian := eq .Values.role "branch-guardian" -}}
@@ -470,7 +474,7 @@ spec:
             {{- else }}
             - {name: FORGE_ROLE_CONFIG, value: {{ if $portal }}{{ .Values.portal.configPath | quote }}{{ else if $endpoint }}{{ $endpointConfig | quote }}{{ else }}"/opt/forge/private/config.json"{{ end }}}
             {{- end }}
-            {{- if or $mcp $portal }}
+            {{- if $accessPolicy }}
             - {name: FORGE_ACCESS_POLICY_FILE, value: /run/forge-access/policy.json}
             {{- end }}
             {{- if $artifact.commit }}
@@ -504,7 +508,7 @@ spec:
             {{- if or $ownedBoot $stagerEnabled }}
             - {name: owned-release, mountPath: /owned, readOnly: true}
             {{- end }}
-            {{- if or $mcp $portal }}
+            {{- if $accessPolicy }}
             - {name: access, mountPath: /run/forge-access, readOnly: true}
             {{- end }}
             {{- if $portal }}
@@ -647,7 +651,7 @@ spec:
         {{- end }}
         - name: runtime
           emptyDir: {}
-        {{- if or $mcp $portal }}
+        {{- if $accessPolicy }}
         - name: access
           configMap:
             name: {{ ternary .Release.Name (printf "forge-%s-access" .Values.role) (not (empty .Values.accessPolicy)) | quote }}
