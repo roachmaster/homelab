@@ -1,9 +1,37 @@
 # Mission Control overlay declaring per-service forge-<role>-owned PVCs for all
-# nine consuming services (including github-observer and github-ingress) plus the
-# read-only database PV projection and ValidatingAdmissionPolicy for forge-pg-proxy.
+# nine consuming services (including github-observer and github-ingress), the
+# read-only database PV projection and ValidatingAdmissionPolicy for forge-pg-proxy,
+# and the read-only mission-control global-release (binaries + web) projections.
 image: localhost/forge-base:latest
 role: owned-release-claims
 ownedRelease:
   manageOwnedClaims: true
+  services:
+    portal:
+      globalBinariesClaim: forge-release-binaries-ro
+    mcp:
+      globalBinariesClaim: forge-release-binaries-ro
+    source-agent:
+      globalBinariesClaim: forge-release-binaries-ro
   databaseProjection:
     enabled: true
+  projections:
+    - pvName: forge-mission-control-global-release-ro
+      pvcName: forge-release-binaries-ro
+      namespace: mission-control
+      storageClass: forge-release-readonly
+      hostPath: /var/lib/forge-release/global-release
+      nodeName: mission-control
+      storageSize: 8Gi
+      topologyLabel: mission-control-ro-projection
+      enabled: true
+    - pvName: forge-mission-control-global-release-web-ro
+      pvcName: forge-release-web
+      namespace: mission-control
+      storageClass: forge-release-readonly
+      hostPath: /var/lib/forge-release/global-release-web
+      nodeName: mission-control
+      storageSize: 2Gi
+      topologyLabel: mission-control-ro-projection
+      roleLabel: portal
+      enabled: true

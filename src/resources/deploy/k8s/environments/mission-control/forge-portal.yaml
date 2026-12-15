@@ -4,10 +4,14 @@ release:
   sourceRef: refs/heads/main
   owned: true
 ownedRelease:
+  services:
+    portal:
+      globalBinariesClaim: forge-release-binaries-ro
   stager:
     enabled: true
     image: localhost/forge-base:latest
     binarySubPath: latest/bin/forge-service-stager
+    distributionClaim: forge-release-binaries-ro
     sourceMode: local-pvc
     natsUrl: nats://forge-jetstream.cicd.svc.cluster.local:4222
     dispatchOrigin: http://192.168.4.162:18083
