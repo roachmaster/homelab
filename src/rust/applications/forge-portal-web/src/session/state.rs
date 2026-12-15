@@ -42,6 +42,7 @@ impl Session {
                         label: n.label.clone(),
                         node: n.target().node().into(),
                         incarnation: n.target().incarnation().into(),
+                        write_projects: n.write_projects.clone(),
                         projects: n
                             .projects
                             .iter()

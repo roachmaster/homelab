@@ -19,6 +19,7 @@ fn two_project_catalog() -> Catalog {
         session_epoch: "ep-7d".into(),
         timeout_ms: 5000,
         nodes: vec![NodeChoice {
+            write_projects: vec![],
             key: "node-a".into(),
             label: "Mission Control".into(),
             node: "mc".into(),

@@ -58,6 +58,9 @@ impl UiModel {
     pub(super) fn document_action(&self) -> Option<RowAction> {
         let text = &self.source.as_ref()?.document.text;
         if !self.workbench
+            || !self
+                .selected_node()
+                .is_some_and(|node| node.write_projects.contains(&self.project))
             || self.editor.is_some()
             || self.write_pending()
             || text.is_empty()

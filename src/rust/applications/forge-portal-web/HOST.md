@@ -96,6 +96,16 @@ and independent optional Work and Usage relays. The host factory opens the confi
 and reads relay credentials after registry freeze. Each assembled host owns
 one of each configured resource and shares the ready instances with its handlers.
 
+### Managed writes
+
+On a Portal node, set `"write_projects": ["workspace"]` to grant managed
+editing for that readable alias. Omission means read-only. The paired or
+resumed session advertises the aliases under `ide.managed_write@1` on that
+node. The agent must separately enable `managed_writes` on the project
+and grant the Portal peer both read access and `write_projects`.
+The browser submits `ide.edit_write` and the host verifies source before
+sending the managed command to the agent.
+
 ### Studio
 
 Configure the optional `studio` block with the private Studio API `endpoint`,
@@ -104,8 +114,8 @@ the browser session, CSRF token, and configured project grants before dispatch.
 Open **Forge Studio** from the Game Engine design page or go to `/studio`.
 [Studio service setup](../../../../src/resources/deploy/mission-control/studio/README.md)
 
-The last qualified live `95651a5` host had no `studio` block. A launcher or static
-Studio page does not establish that its build service is enabled.
+With the `studio-mount` build feature, the same optional block enables the
+page and its assets. Without it, `/studio` and its subpaths return 404.
 
 ### Optional MCP connection presence
 

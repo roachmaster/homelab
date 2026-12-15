@@ -195,12 +195,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         None
     } else if managed {
+        host_config["nodes"][0]["write_projects"] = json!(["workspace"]);
         let (config, relay) = start_managed_chat(&fixture.root, Arc::clone(&stop))?;
         host_config["chat"] = config;
         Some(relay)
     } else {
         None
     };
+    // The single-project browser journey intercepts Studio dispatch in the browser.
+    if single_project && !managed {
+        let token = fixture.root.join("studio.token");
+        fs::write(&token, "0123456789abcdef".repeat(4))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&token, fs::Permissions::from_mode(0o600))?;
+        }
+        host_config["studio"] = json!({"endpoint":"127.0.0.1:1","token_file":token,"preview_origin":"https://preview.example.invalid"});
+    }
     if let Some((relay, token, preview)) = studio {
         host_config["studio"] = json!({
             "endpoint": relay.to_str().ok_or("invalid Studio relay address")?,

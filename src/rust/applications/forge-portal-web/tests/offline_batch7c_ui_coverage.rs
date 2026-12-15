@@ -37,6 +37,7 @@ fn paired_catalog() -> Catalog {
         session_epoch: "ep-1".into(),
         timeout_ms: 5000,
         nodes: vec![NodeChoice {
+            write_projects: vec!["homelab".into()],
             key: "node-a".into(),
             label: "Mission Control".into(),
             node: "mc".into(),

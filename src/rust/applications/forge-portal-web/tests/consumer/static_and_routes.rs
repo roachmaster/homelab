@@ -130,15 +130,7 @@ fn portal_home_serves_the_fixed_script_free_landing_page() {
             "{path}"
         );
     }
-    let studio_page = request("GET", "/studio");
-    let studio_header = studio_page
-        .split_once("<header class=\"fg-header\">")
-        .unwrap()
-        .1
-        .split_once("</header>")
-        .unwrap()
-        .0;
-    assert!(studio_header.contains("class=\"fg-brand-link\" href=\"/home\""));
+    assert!(request("GET", "/studio").starts_with("HTTP/1.1 404"));
 }
 
 #[test]

@@ -57,7 +57,7 @@ fn fulfill(
     let (status, res, _) = send(host, dest, serde_json::to_value(req).unwrap(), auth);
     ensure(
         status == 200,
-        &format!("portal rejected {dest}: {status} {res}"),
+        format!("portal rejected {dest}: {status} {res}"),
     )?;
     let calls = worker.join().map_err(|_| "runner fixture failed")?;
     ensure(

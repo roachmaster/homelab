@@ -160,6 +160,12 @@ pub struct NodeChoice {
     pub node: String,
     pub incarnation: String,
     pub projects: Vec<ProjectChoice>,
+    #[serde(
+        default,
+        rename = "ide.managed_write@1",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub write_projects: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

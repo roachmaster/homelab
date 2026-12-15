@@ -22,6 +22,7 @@ fn catalog() -> Catalog {
         work_enabled: true,
         usage_enabled: true,
         nodes: vec![NodeChoice {
+            write_projects: vec![],
             key: "lab".into(),
             label: "Lab".into(),
             node: "node-a".into(),
