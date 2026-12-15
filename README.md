@@ -353,3 +353,5 @@ Examples: `Use $model-forge-module to explain the DSL and model a notifications 
 `Use $design-package-boundaries to review this feature and propose cohesive packages, dependency rules, and a safe migration plan.`
 
 The earlier Mail archive contract and migration0008 remain historical backend references. The current ABI13 portal has no Mail controls or mutation route, and legacy Mail links resolve to Agents. Reintroducing that UI requires an explicit request and fresh contract/rollout verification; an old archive flag does not enable it.
+
+Order-2 guardian probe: this PR exercises the verifier-to-guardian merge path end to end. It carries no functional change.
