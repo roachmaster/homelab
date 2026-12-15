@@ -239,8 +239,7 @@ ensure_disjoint_token "$secrets/jetstream-release-github-ingress.password" "$sec
 # 2. Edge ingress credentials (`Secret/forge-github-ingress-credentials` in `cicd`)
 #    matching `/etc/homelab-forge/agent-runner/{github-webhook.hmac,github-ingress.{token,hmac}}`,
 #    plus its JetStream release consumer credential (`Secret/forge-jetstream-release-github-ingress` in `cicd`).
-# 3. Four distinct per-agent GitHub writer Secrets (`Secret/forge-<agent>-git-writer` in `cicd`)
-#    from operator-supplied SSH ed25519 deploy keypairs (fails closed if any are missing or duplicated).
+# 3. Per-agent GitHub tokens (Secret/forge-<agent>-github-token in cicd) for workspace-control.
 # 4. Publisher dispatch credential (`Secret/forge-release-publish` in `cicd`) and
 #    service-stager dispatch credential (`Secret/forge-service-stager-dispatch` in `cicd`, `mission-control`, `database`).
 if command -v k3s >/dev/null 2>&1; then
@@ -375,10 +374,6 @@ printf '%s' "$recovery_password" |
 printf 'FORGE_RELEASE_RECOVERY_NATS_URL=nats://%s:4222\n' "$recovery_ip" |
     install -m 0600 -o root -g root /dev/stdin "$secrets/release-recovery.env"
 unset recovery_user recovery_password
-
-"$directory/provision-git-writer-secrets.sh" \
-    --source-dir "${FORGE_GIT_WRITERS_DIR:-/etc/homelab-forge/git-writers}" \
-    --namespace cicd
 
 runner_cfg_dir=/etc/homelab-forge/agent-runner-config
 install -d -m 0750 -o root -g forge_agent "$runner_cfg_dir"

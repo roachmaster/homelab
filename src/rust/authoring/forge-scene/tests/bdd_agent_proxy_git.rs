@@ -1,6 +1,8 @@
-//! Real Git remotes and competing writers. Only the protected verifier port is
-//! substituted. These branch tests do not publish to the project repository.
+//! Offline workspace-control credential and lease scenarios with a real bare Git remote.
 use forge_clients::git::{GitClient, GitOps};
+use forge_clients::process::{
+    EnvPolicy, ProcessError, ProcessRequest, ProcessResponse, StdinPolicy, SystemProcessClient,
+};
 use forge_core::io_client::IoClient;
 use forge_scene::bdd::{ensure, verify, Steps};
 use forge_work::worker::workspace_sync::{
@@ -57,6 +59,62 @@ fn save(g: &dyn GitOps, repo: &Path, name: &str, value: &str) {
     git(g, repo, &["add", "--", name]);
     git(g, repo, &["commit", "-qm", value]);
 }
+// The production checkout only admits absolute paths and pinned SSH. Model the
+// HTTPS transport at the process port so a verified push must authenticate
+// before the bare remote can see its refspec. No network or real token is used.
+struct TokenTransport<'a> {
+    fixture: &'a GitFixture,
+    token: PathBuf,
+    attempts: std::sync::atomic::AtomicUsize,
+}
+impl IoClient for TokenTransport<'_> {
+    type Request = ProcessRequest;
+    type Response = ProcessResponse;
+    type Error = ProcessError;
+
+    fn execute(&self, request: ProcessRequest) -> Result<ProcessResponse, ProcessError> {
+        if request.argv.iter().any(|arg| arg == "push") {
+            self.attempts
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            authenticate(self.fixture, &self.token).map_err(ProcessError::InvalidRequest)?;
+        }
+        SystemProcessClient::default().execute(request)
+    }
+}
+
+fn authenticate(f: &GitFixture, token: &Path) -> Result<(), String> {
+    let mut request = f.git.build_request(
+        &f.repo,
+        &[
+            "-c",
+            "credential.helper=",
+            "-c",
+            r#"credential.https://github.com.helper=!f() { echo username=x-access-token; printf 'password='; cat "$TOKEN_FILE"; echo; }; f"#,
+            "credential",
+            "fill",
+        ],
+        None,
+    );
+    let EnvPolicy::Cleared { set, .. } = &mut request.env else {
+        return Err("expected isolated Git credentials".into());
+    };
+    set.insert("TOKEN_FILE".into(), token.display().to_string());
+    request.stdin =
+        StdinPolicy::Bytes(b"url=https://github.com/roachmaster/homelab.git\n\n".to_vec());
+    let response = SystemProcessClient::default()
+        .execute(request)
+        .map_err(|_| "Git credential lookup failed")?;
+    let expected = format!("password=synthetic-{}", f.assignment.scope.agent);
+    ensure(
+        response.status.code() == Some(0)
+            && response
+                .stdout
+                .split(|b| *b == b'\n')
+                .any(|line| line == expected.as_bytes()),
+        "missing or cross-agent GitHub credential",
+    )
+}
+
 impl World {
     fn seed(&mut self) -> Result<(), String> {
         let root = std::env::temp_dir().join(format!("forge-git-edge-{}", Uuid::new_v4()));
@@ -128,16 +186,33 @@ impl World {
         });
         Ok(())
     }
+    fn writer<'a>(fixture: &'a GitFixture, root: &Path) -> GitClient<TokenTransport<'a>> {
+        GitClient::with_default_policy(TokenTransport {
+            fixture,
+            token: root.join("run/forge-github/token"),
+            attempts: Default::default(),
+        })
+    }
     fn run(&mut self, race: bool) -> Result<(), String> {
         let f = self.fixture.as_ref().unwrap();
         let files = forge_clients::fs::FsService::from_io(forge_clients::fs::SystemFsClient::new(
             forge_clients::fs::FsConfig::default(),
         ));
+        let writer = Self::writer(f, self.temp.as_ref().unwrap());
+        let token = &writer.client().token;
+        fs::create_dir_all(token.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::write(token, "synthetic-muse").map_err(|e| e.to_string())?;
+        let attempts = || {
+            writer
+                .client()
+                .attempts
+                .load(std::sync::atomic::Ordering::Relaxed)
+        };
         let checkout = WorkspaceCheckout::new(
-            f.git.as_ref(),
+            &writer,
             &files,
             f.repo.clone(),
-            f.remote.to_str().unwrap().into(),
+            f.remote.display().to_string(),
             f.assignment.clone(),
         )
         .unwrap();
@@ -182,13 +257,37 @@ impl World {
             ) == self.before,
             "rejected verification changed the remote",
         )?;
-        self.result = Some(checkout.publish_verified(
+        ensure(attempts() == 0, "unverified push reached the transport")?;
+        let verified = ReceiptReader(Some(proof.clone()), None);
+        ensure(
+            checkout.publish_verified(&proof, &verified).is_err(),
+            "published with another agent's token",
+        )?;
+        ensure(
+            git(
+                f.git.as_ref(),
+                &f.remote,
+                &["rev-parse", "refs/heads/feature/codex"],
+            ) == self.before,
+            "wrong-agent credential changed the remote",
+        )?;
+        ensure(
+            attempts() == 1,
+            "wrong-agent push did not reach authentication",
+        )?;
+        fs::write(token, "synthetic-codex").map_err(|e| e.to_string())?;
+        let result = checkout.publish_verified(
             &proof,
             &ReceiptReader(Some(proof.clone()), race.then_some(f)),
-        ));
+        );
+        ensure(
+            attempts() == 2,
+            "expected a second push with the owning agent token",
+        )?;
         if race {
             self.before = git(f.git.as_ref(), &f.other, &["rev-parse", "HEAD"]);
         }
+        self.result = Some(result);
         self.proof = Some(proof);
         self.main_refused = f
             .git
@@ -223,7 +322,7 @@ impl IoClient for ReceiptReader<'_> {
     }
 }
 #[test]
-fn verified_branch_publication_against_two_git_writers() {
+fn workspace_control_token_publication_preserves_feature_leases() {
     let steps=Steps::<World>::new()
         .given("an agent proxy can fetch remote refs and push only its assigned feature branch with lease checks",|w,_|w.seed())
         .given("the Git remote can compare the proxy's expected lease ref against the current remote branch head",|w,_|w.seed())
@@ -261,8 +360,9 @@ fn stale_feature_push_preserves_both_writers_and_requires_fresh_verification() {
     let files = forge_clients::fs::FsService::from_io(forge_clients::fs::SystemFsClient::new(
         forge_clients::fs::FsConfig::default(),
     ));
+    let writer = World::writer(f, world.temp.as_ref().unwrap());
     let checkout = WorkspaceCheckout::new(
-        f.git.as_ref(),
+        &writer,
         &files,
         f.repo.clone(),
         f.remote.to_str().unwrap().into(),

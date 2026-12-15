@@ -75,6 +75,7 @@ fn github_ingress_overlay_and_tunnel_example_enforce_edge_secret_boundary_static
 
     for forbidden in [
         "git-writer",
+        "-github-token",
         "github-observer-credentials",
         "drive-packet.token",
         "task-submit.token",

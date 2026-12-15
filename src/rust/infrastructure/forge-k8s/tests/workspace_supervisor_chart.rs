@@ -1,6 +1,5 @@
 //! Render the tracked installation through the Forge Helm client and verify:
-//! 1. Per-agent writer credentials (`forge-<agent>-git-writer`) confined strictly
-//!    to each agent's own writer `PodTemplate` and off LLM `implement` pods.
+//! 1. Writers carry no Git credentials. Only workspace-control receives the agent token.
 //! 2. Each agent's canonical writer Pod matches ONLY its own admission binding
 //!    and is admitted by construction, while cross-agent secret use is denied.
 //! 3. Admission guards cover direct Secret volumes, projected Secret volumes,
@@ -166,25 +165,21 @@ fn assert_all_four_secret_vectors_guarded(expr: &str, context: &str) {
 }
 
 #[test]
-fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm_implement_pods() {
+fn writer_and_llm_templates_stay_free_of_git_credentials() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../..")
         .canonicalize()
         .unwrap();
     let k8s_root = root.join("src/resources/deploy/k8s");
 
-    // 1. Writer template mounts per-agent forge-<agent>-git-writer read-only on /home/forge only
-    //    with the three SSH deploy-key items (id_ed25519 0400, known_hosts 0444, config 0444) and no netrc.
+    // 1. Workspace Jobs have no deploy key or proxy token.
     let writer_tpl =
         fs::read_to_string(k8s_root.join("charts/forge-runtime/templates/_workspace-writer.tpl"))
             .unwrap();
-    assert!(writer_tpl.contains("forge-%s-git-writer"));
-    assert!(writer_tpl.contains("name: git-writer, mountPath: /home/forge, readOnly: true"));
-    assert!(writer_tpl.contains("key: id_ed25519, path: .ssh/id_ed25519, mode: 0400"));
-    assert!(writer_tpl.contains("key: known_hosts, path: .ssh/known_hosts, mode: 0444"));
-    assert!(writer_tpl.contains("key: config, path: .ssh/config, mode: 0444"));
+    for forbidden in ["git-writer", ".ssh/", "github-token", "/run/forge-github"] {
+        assert!(!writer_tpl.contains(forbidden), "unexpected {forbidden}");
+    }
     assert!(!writer_tpl.contains("netrc"));
-    assert!(!writer_tpl.contains("forge-workspace-git-writer"));
     assert!(!writer_tpl.contains("forge-workspace-git-reader"));
 
     // 2. Mission Control workspace supervisor overlay declares bounded GitHub HTTPS CIDRs.
@@ -200,7 +195,7 @@ fn writer_credential_and_git_egress_stay_confined_to_writer_template_and_off_llm
     assert_eq!(cidrs[0].as_str(), Some("140.82.112.0/20"));
     assert_eq!(cidrs[1].as_str(), Some("192.30.252.0/22"));
 
-    // 3. Admission policies allow `publish`, use per-agent git-writer Secrets, and call secretRefCheck.
+    // 3. Admission policies allow `publish`, guard against references to still-live Secrets, and call secretRefCheck.
     let writer_adm = fs::read_to_string(
         k8s_root.join("charts/forge-runtime/templates/workspace-writer-admission.yaml"),
     )
@@ -311,7 +306,6 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
 
     for name in AGENTS {
         let param = format!("forge-{name}-writer");
-        let own_secret = format!("forge-{name}-git-writer");
         let spec = &bundle[name]["spec"]["template"]["spec"];
         let pod_tpl_spec = &get("PodTemplate", &param)["template"]["spec"];
         assert_eq!(spec, pod_tpl_spec);
@@ -353,44 +347,17 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             .any(|v| v["persistentVolumeClaim"]["claimName"]
                 == format!("forge-{name}-proxy-smoke-workspace")));
 
-        // Per-agent Secret confinement: ONLY forge-<name>-git-writer on the writer container.
-        let secret_refs = pod_spec_secret_refs(spec);
-        assert_eq!(
-            secret_refs,
-            vec![own_secret.clone()],
-            "{name} writer template must reference strictly its own per-agent Secret"
+        assert!(
+            pod_spec_secret_refs(spec).is_empty(),
+            "{name} writer must have no Secrets"
         );
-        let git_writer_vol = volumes
-            .iter()
-            .find(|v| v["name"] == "git-writer" && v["secret"]["secretName"] == own_secret)
-            .unwrap_or_else(|| panic!("{name} writer template missing git-writer secret volume"));
-        assert_eq!(git_writer_vol["secret"]["defaultMode"], 0o444);
-        assert_eq!(
-            git_writer_vol["secret"]["items"],
-            json!([
-                {"key": "id_ed25519", "path": ".ssh/id_ed25519", "mode": 0o400},
-                {"key": "known_hosts", "path": ".ssh/known_hosts", "mode": 0o444},
-                {"key": "config", "path": ".ssh/config", "mode": 0o444},
-            ]),
-            "{name} git-writer secret volume must mount the three SSH deploy-key items at exact modes"
-        );
-        assert!(spec["containers"][0]["volumeMounts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["name"] == "git-writer"
-                && m["mountPath"] == "/home/forge"
-                && m["readOnly"] == true));
-        for init in spec["initContainers"].as_array().unwrap() {
-            assert!(
-                !init["volumeMounts"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|m| m["name"] == "git-writer"),
-                "initContainer {} must not mount git-writer secret",
-                init["name"]
-            );
+        for list in ["containers", "initContainers"] {
+            for container in spec[list].as_array().unwrap() {
+                for mount in container["volumeMounts"].as_array().unwrap() {
+                    assert_ne!(mount["name"], "git-writer");
+                    assert_ne!(mount["name"], "github-token");
+                }
+            }
         }
         let grant = format!("forge-{name}-writer-grant");
         assert!(volumes.iter().any(|v| v["configMap"]["name"] == grant));
@@ -404,6 +371,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
         let match_expr = pod_policy["spec"]["matchConditions"][0]["expression"]
             .as_str()
             .unwrap();
+        let own_secret = format!("forge-{name}-git-writer");
         assert!(
             match_expr.contains(&format!("'{own_secret}'")),
             "forge-{name}-workspace-pods must match {own_secret}"
@@ -518,7 +486,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
 
         // Cross-agent Secret attacks across all 4 Kubernetes Secret reference vectors MUST be matched and DENIED.
         let victim = AGENTS.iter().copied().find(|a| *a != name).unwrap();
-        let victim_secret = format!("forge-{victim}-git-writer");
+        let victim_secret = format!("forge-{victim}-github-token");
         let victim_param =
             &get("PodTemplate", &format!("forge-{victim}-writer"))["template"]["spec"];
 
@@ -558,7 +526,7 @@ fn supervisor_renders_one_confined_job_and_grant_destination_per_agent() {
             "spec": {
                 "containers": [{
                     "name": "rogue",
-                    "env": [{"name": "SSH_KEY", "valueFrom": {"secretKeyRef": {"name": victim_secret, "key": "id_ed25519"}}}]
+                    "env": [{"name": "GITHUB_TOKEN", "valueFrom": {"secretKeyRef": {"name": victim_secret, "key": "token"}}}]
                 }]
             }
         });
@@ -1030,7 +998,8 @@ fn github_observer_renders_tracked_deployment_paired_credentials_and_egress_poli
     assert!(proxy_service.contains("127.0.0.1:18083"));
     let setup_runner = fs::read_to_string(runner_dir.join("setup-runner.sh")).unwrap();
     assert!(setup_runner.contains("forge-github-observer-credentials"));
-    assert!(setup_runner.contains("provision-git-writer-secrets.sh"));
+    assert!(!setup_runner.contains("git-writer"));
+    assert!(setup_runner.contains("forge-$proxy_agent-github-token"));
     assert!(setup_runner.contains("forge-agent-runner-dispatch-proxy.socket"));
     let firewall = fs::read_to_string(
         root.join("src/resources/deploy/k8s/environments/mission-control/forge-host-firewall.yaml"),
