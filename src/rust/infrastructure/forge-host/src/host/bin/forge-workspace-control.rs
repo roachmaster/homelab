@@ -4,13 +4,12 @@ use forge_core::task::Task;
 use forge_host::workspace_wake::{CoordinatorHealth, Request, SOCKET};
 use forge_postgres::{
     boot::{installed_workspace_proxy_with_verifier, installed_workspace_publish_handoff},
-    PgConfig, PgWorkQueueStore,
+    PgConfig, PgStage1EvidenceObserver, PgWorkQueueStore,
 };
 use forge_work::kernel::VisibilityBoundary;
 use forge_work::work_queue::WorkQueueService;
 use forge_work::worker::workspace_sync::{
-    Assignment, BundleVerificationCompletion, FsVerificationReceiptReader, PublishOrderObservation,
-    SyncScope,
+    Assignment, BundleVerificationCompletion, PublishOrderObservation, SyncScope,
 };
 use std::{
     env, fs,
@@ -18,7 +17,7 @@ use std::{
         fs::{FileTypeExt, PermissionsExt},
         net::UnixListener,
     },
-    path::{Path, PathBuf},
+    path::Path,
     process::ExitCode,
     sync::mpsc,
     time::Duration,
@@ -107,6 +106,22 @@ fn complete_verification(args: &[std::ffi::OsString]) -> Result<(), String> {
     Ok(())
 }
 
+fn build_workspace_proxy(
+    pg: PgConfig,
+    assignment: Assignment,
+) -> Result<
+    impl Task<
+        Input = (),
+        Output = forge_work::worker::workspace_sync::Turn,
+        Error = forge_work::worker::workspace_sync::SyncError,
+    >,
+    String,
+> {
+    let holder = assignment.coordinator_id()?;
+    let verifier = PgStage1EvidenceObserver::new(pg.clone())?;
+    installed_workspace_proxy_with_verifier(pg, assignment, holder, verifier)
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args == ["--check-writer-admission"] {
@@ -132,19 +147,14 @@ fn run() -> Result<(), String> {
     let (_, assignment) = configured_assignment()?;
     // A stable logical observer can resume an existing lease after replacement.
     // Every writer is a distinct immutable Job, fenced by its recorded lease and Pod UID.
-    // Passing verifier receipts mounted read-only at FORGE_VERIFICATION_RESULTS_DIR
-    // automatically trigger WorkspacePublishHandoffTask on the next coordinator turn.
-    let holder = assignment.coordinator_id()?;
-    let results_dir = env::var("FORGE_VERIFICATION_RESULTS_DIR")
-        .unwrap_or_else(|_| "/run/forge-verification-results".into());
-    let verifier = FsVerificationReceiptReader::new(PathBuf::from(results_dir))?;
+    // Correlated PostgreSQL Stage-1 attestations (unit + component) for the active workspace
+    // claim automatically trigger WorkspacePublishHandoffTask on the next coordinator turn.
     let pg = PgConfig {
         host: "/database-socket".into(),
         user: "forge_agent".into(),
         ..PgConfig::new("mission-control")
     };
-    let proxy =
-        installed_workspace_proxy_with_verifier(pg.clone(), assignment.clone(), holder, verifier)?;
+    let proxy = build_workspace_proxy(pg.clone(), assignment.clone())?;
     let queue = WorkQueueService::new(
         assignment.scope.owner.clone(),
         [assignment.scope.project.clone()].into_iter().collect(),
@@ -208,5 +218,40 @@ fn main() -> ExitCode {
             eprintln!("forge-workspace-control: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_assignment() -> Assignment {
+        Assignment {
+            scope: SyncScope {
+                owner: "mission-control".into(),
+                project: "homelab".into(),
+                agent: "agy".into(),
+            },
+            namespace: "cicd".into(),
+            claim: "forge-agy-proxy-smoke-workspace".into(),
+            branch: "feature/agy".into(),
+        }
+    }
+
+    #[test]
+    fn observer_slot_wires_pg_stage1_evidence_observer_and_rejects_wrong_role() {
+        let valid_pg = PgConfig {
+            host: "/database-socket".into(),
+            user: "forge_agent".into(),
+            ..PgConfig::new("mission-control")
+        };
+        assert!(build_workspace_proxy(valid_pg.clone(), sample_assignment()).is_ok());
+
+        let mut wrong_role = valid_pg;
+        wrong_role.user = "forge_coding_worker".into();
+        let err = build_workspace_proxy(wrong_role, sample_assignment())
+            .err()
+            .expect("non-forge_agent role must be rejected");
+        assert!(err.contains("forge_agent"), "unexpected error: {err}");
     }
 }

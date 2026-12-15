@@ -86,6 +86,7 @@ pub mod task_delivery;
 pub mod worker_composition;
 pub(crate) mod worker_contexts;
 
+pub use crate::dao::stage1_evidence_observer::PgStage1EvidenceObserver;
 pub use crate::dao::workspace_jobs::PublishOrders;
 pub use crate::dao::workspace_sync::PgWorkspaceStore;
 pub use forge_work::worker::workspace_sync::PublishOrderObservation;
