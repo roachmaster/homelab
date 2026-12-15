@@ -36,6 +36,13 @@ pub fn validate_catalog(c: &Catalog) -> Result<(), UiError> {
                 return Err(UiError::InvalidCatalog);
             }
         }
+        let mut writable = BTreeSet::new();
+        for alias in &n.write_projects {
+            if !aliases.contains(alias) || !writable.insert(alias) {
+                return Err(UiError::InvalidCatalog);
+            }
+            text(alias, &mut strings)?;
+        }
     }
     Ok(())
 }

@@ -33,6 +33,8 @@ impl HostFactory {
     pub(crate) fn new(config: HostConfig) -> Self {
         Self {
             assets: AssetFactory {
+                #[cfg(feature = "studio-mount")]
+                studio_enabled: config.studio.is_some(),
                 root: config.assets.clone(),
                 alternate_cooked: config.alternate_cooked_assets.clone(),
                 replay_archive: config.cooked_replay_archive.clone(),

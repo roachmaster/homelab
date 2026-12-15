@@ -113,6 +113,7 @@ fn config(f: &Files) -> HostConfig {
         nodes: vec![NodeConfig {
             key: "lab".into(),
             label: "Lab".into(),
+            write_projects: vec![],
             projects: vec!["workspace".into()],
             transport: ClientConfig::MutualTls {
                 address: "127.0.0.1:1".parse().unwrap(),
@@ -210,7 +211,10 @@ fn workspace_snapshot(draft: &str) -> Value {
 }
 
 fn paired(host: &Host) -> (String, String, String) {
-    let r = exchange(
+    session_values(host, &pair_response(host))
+}
+fn pair_response(host: &Host) -> String {
+    exchange(
         host,
         post(
             host,
@@ -218,8 +222,7 @@ fn paired(host: &Host) -> (String, String, String) {
             json!({"kind":"pair","request_id":"request-1","code":host.pairing_code().unwrap()}),
             "",
         ),
-    );
-    session_values(host, &r)
+    )
 }
 fn resumed(host: &Host, cookie: Option<&str>) -> (String, String, String) {
     let r = exchange(

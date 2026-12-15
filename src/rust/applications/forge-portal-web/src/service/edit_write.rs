@@ -271,7 +271,12 @@ impl State {
         deadline: Instant,
         expires: u64,
     ) -> Result<(Vec<String>, WriteIntent), EditWriteOutcome> {
-        if file.byte_start != 0
+        if !self
+            .config
+            .nodes
+            .iter()
+            .any(|node| node.key == file.node_key && node.write_projects.contains(&file.project))
+            || file.byte_start != 0
             || file.byte_end == 0
             || file.byte_end as usize > MAX_EDITOR_BYTES
             || text.len() > MAX_EDITOR_BYTES
@@ -349,7 +354,9 @@ impl State {
             .config
             .nodes
             .iter()
-            .find(|node| node.key == node_key && node.projects.iter().any(|alias| alias == project))
+            .find(|node| {
+                node.key == node_key && node.write_projects.iter().any(|alias| alias == project)
+            })
             .ok_or(RemoteError::Forbidden)?;
         let port = self.ports.get(node_key).ok_or(RemoteError::Unavailable)?;
         let header = Header::new(

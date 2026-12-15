@@ -17,6 +17,8 @@ forge_macros::render_template!(
 
 pub(crate) struct Assets {
     inner: CoreAssets,
+    #[cfg(feature = "studio-mount")]
+    studio_enabled: bool,
     #[cfg(feature = "playtest-mount")]
     replay_archive: Option<NativeAssetReader>,
 }
@@ -36,6 +38,8 @@ pub(super) fn verified_wasm(
 
 #[derive(Clone)]
 pub(crate) struct AssetFactory {
+    #[cfg(feature = "studio-mount")]
+    pub studio_enabled: bool,
     pub root: PathBuf,
     pub alternate_cooked: Option<PathBuf>,
     pub replay_archive: Option<PathBuf>,
@@ -45,8 +49,13 @@ impl Factory<Assets> for AssetFactory {
     type Error = HostError;
 
     fn create(&self) -> Result<Assets, HostError> {
-        Assets::load(&self.root, self.alternate_cooked.as_deref())?
-            .with_replay_archive(self.replay_archive.as_deref())
+        let assets = Assets::load(&self.root, self.alternate_cooked.as_deref())?;
+        #[cfg(feature = "studio-mount")]
+        let assets = Assets {
+            studio_enabled: self.studio_enabled,
+            ..assets
+        };
+        assets.with_replay_archive(self.replay_archive.as_deref())
     }
 }
 
@@ -74,6 +83,8 @@ impl Assets {
         let _ = alternate_cooked;
         Ok(Self {
             inner,
+            #[cfg(feature = "studio-mount")]
+            studio_enabled: false,
             #[cfg(feature = "playtest-mount")]
             replay_archive: None,
         })
@@ -85,6 +96,12 @@ impl Assets {
     }
 
     pub fn serve_request(&self, request: &Request) -> Response {
+        let path = request.path.split('?').next().unwrap_or_default();
+        let studio = path == "/studio" || path.starts_with("/studio/");
+        #[cfg(feature = "studio-mount")]
+        if studio && !self.studio_enabled {
+            return Response::error(404, "not_found");
+        }
         let response = self.inner.serve_request_with(request, |path| {
             let embedded = embedded_asset(path).map(|(mime, body)| (mime, body.to_vec()));
             #[cfg(feature = "playtest-mount")]
@@ -96,12 +113,8 @@ impl Assets {
         });
         // A missing optional mount is an unavailable resource, including for
         // browser navigations which normally redirect unknown paths to '/'.
-        let path = request.path.split('?').next().unwrap_or_default();
         if response.location.is_some()
-            && (path == "/playtest"
-                || path.starts_with("/playtest/")
-                || path == "/studio"
-                || path.starts_with("/studio/"))
+            && (path == "/playtest" || path.starts_with("/playtest/") || studio)
         {
             return Response::error(404, "not_found");
         }

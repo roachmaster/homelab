@@ -189,7 +189,6 @@ impl Host {
     }
 
     #[cfg(feature = "studio-mount")]
-
     pub(crate) fn studio_dispatch(
         &self,
         header: &Header,

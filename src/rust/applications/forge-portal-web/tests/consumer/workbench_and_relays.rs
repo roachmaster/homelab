@@ -1,5 +1,110 @@
 #[test]
-fn direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply() {
+fn write_grants_require_distinct_readable_aliases() {
+    let files = Files::new();
+    let mut settings = config(&files);
+    for grants in [
+        vec!["unknown".into()],
+        vec!["workspace".into(), "workspace".into()],
+    ] {
+        settings.nodes[0].write_projects = grants;
+        assert!(settings.validate().is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn portal_authoring_opt_ins() {
+    use forge_scene::bdd::{ensure, verify, Steps};
+    #[derive(Default)]
+    struct World {
+        enabled: bool,
+        advertised: Option<Value>,
+        writes: usize,
+        status: Vec<u16>,
+    }
+    let steps = Steps::new()
+        .given("the session can edit the workspace", |w: &mut World, _| {
+            w.enabled = true;
+            Ok(())
+        })
+        .given("the session can only inspect the workspace", |_, _| Ok(()))
+        .when("the author saves a verified document", |w, _| {
+            (w.advertised, w.writes) = exercise_document_write(w.enabled);
+            Ok(())
+        })
+        .then(
+            "the catalog advertises managed writes and the change can be undone",
+            |w, _| {
+                ensure(
+                    w.advertised == Some(json!(["workspace"])) && w.writes == 2,
+                    "expected grant, save and undo",
+                )
+            },
+        )
+        .then(
+            "the capability is absent and no remote write occurs",
+            |w, _| {
+                ensure(
+                    w.advertised.is_none() && w.writes == 0,
+                    "read-only session has write access",
+                )
+            },
+        )
+        .given("the host can relay Studio requests", |w, _| {
+            w.enabled = true;
+            Ok(())
+        })
+        .given("the host can only serve the IDE", |_, _| Ok(()))
+        .when("the author visits Studio", |w, _| {
+            use std::os::unix::fs::PermissionsExt;
+            let files = Files::new();
+            let mut settings = config(&files);
+            if w.enabled {
+                let token_file = files.0.join("studio.token");
+                fs::write(&token_file, "0123456789abcdef".repeat(4)).unwrap();
+                fs::set_permissions(&token_file, fs::Permissions::from_mode(0o600)).unwrap();
+                settings.studio = Some(forge_portal_web::StudioConfig {
+                    endpoint: "127.0.0.1:1".parse().unwrap(),
+                    token_file,
+                    preview_origin: "https://preview.example.invalid".into(),
+                });
+            }
+            let (host, _) = host_with_config(settings);
+            for path in [
+                "/studio",
+                "/studio/",
+                "/studio/worker.js",
+                "/studio/main.js",
+                "/studio/style.css",
+            ] {
+                let response = exchange(
+                    &host,
+                    format!(
+                        "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
+                        host.local_addr().unwrap()
+                    ),
+                );
+                w.status
+                    .push(response.split_whitespace().nth(1).unwrap().parse().unwrap());
+                if w.enabled && path == "/studio" {
+                    ensure(
+                        response.contains("class=\"fg-brand-link\" href=\"/home\""),
+                        "missing Studio header",
+                    )?;
+                }
+            }
+            Ok(())
+        })
+        .then("the Studio page and worker are available", |w, _| {
+            ensure(w.status == [200; 5], "missing Studio assets")
+        })
+        .then("the Studio mount returns not found", |w, _| {
+            ensure(w.status == [404; 5], "Studio exposed")
+        });
+    verify(include_str!("authoring.feature"), &steps).unwrap();
+}
+
+fn exercise_document_write(enabled: bool) -> (Option<Value>, usize) {
     use forge_ide::managed_edit::{
         ManagedCommand, ManagedResponse, ManagedRevision, WriteIntent, WriteOutcome, WriteReceipt,
     };
@@ -30,6 +135,11 @@ fn direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply() {
             &self,
             input: forge_remote_https::managed_write::ManagedCall,
         ) -> Result<forge_remote_https::managed_write::ManagedReply, RemoteError> {
+            assert_eq!(
+                input.request.header.route().destination(),
+                "ide.managed_write"
+            );
+            assert_eq!(input.request.header.route().version(), 1);
             let header = (&input.request.header).into();
             let payload = match input.request.payload.command {
                 ManagedCommand::BaseRevision { digest, .. } => {
@@ -71,8 +181,12 @@ fn direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply() {
     let files = Files::new();
     let reads = Rc::new(Cell::new(0));
     let writes = Rc::new(Cell::new(0));
+    let mut settings = config(&files);
+    if enabled {
+        settings.nodes[0].write_projects.push("workspace".into());
+    }
     let ((), factory) = Registry::new()
-        .register(register_host("write-host", config(&files)).unwrap())
+        .register(register_host("write-host", settings).unwrap())
         .unwrap()
         .freeze()
         .unwrap()
@@ -86,7 +200,12 @@ fn direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply() {
             }) as Box<dyn InspectionPort>,
         )]))
         .unwrap();
-    let (cookie, csrf, epoch) = paired(&host);
+    let response = pair_response(&host);
+    let pairing: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let advertised = pairing["event"]["catalog"]["nodes"][0]
+        .get("ide.managed_write@1")
+        .cloned();
+    let (cookie, csrf, epoch) = session_values(&host, &response);
     let auth = format!("Cookie: {cookie}\r\nForge-CSRF: {csrf}\r\n");
     assert!(
         exchange(&host, inspect(&host, &cookie, &csrf, &epoch, "workspace"))
@@ -136,6 +255,11 @@ fn direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply() {
     assert!(save_resp.starts_with("HTTP/1.1 200"), "{save_resp}");
     let save_json: Value =
         serde_json::from_str(save_resp.split_once("\r\n\r\n").unwrap().1).unwrap();
+    if !enabled {
+        assert_eq!(save_json["event"]["outcome"]["kind"], "rejected");
+        assert_eq!(reads.get(), 0);
+        return (advertised, writes.get());
+    }
     assert_eq!(save_json["event"]["outcome"]["kind"], "applied");
     assert_eq!(writes.get(), 1);
 
@@ -153,6 +277,7 @@ fn direct_workbench_edit_write_routes_save_and_undo_and_rejects_apply() {
         serde_json::from_str(undo_resp.split_once("\r\n\r\n").unwrap().1).unwrap();
     assert_eq!(undo_json["event"]["outcome"]["kind"], "reverted");
     assert_eq!(writes.get(), 2);
+    (advertised, writes.get())
 }
 
 #[cfg(unix)]

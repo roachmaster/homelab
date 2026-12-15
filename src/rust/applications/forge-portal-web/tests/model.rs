@@ -19,6 +19,7 @@ fn catalog() -> Catalog {
         work_enabled: false,
         usage_enabled: false,
         nodes: vec![NodeChoice {
+            write_projects: vec![],
             key: "lab".into(),
             label: "Lab".into(),
             node: "node-a".into(),
@@ -44,6 +45,8 @@ fn event(m: &mut UiModel, e: UiEvent) -> Output {
     .unwrap()
 }
 fn connected_portal() -> UiModel {
+    let mut catalog = catalog();
+    catalog.nodes[0].write_projects.push("workspace".into());
     let mut m = UiModel::default();
     let o = event(&mut m, UiEvent::Resume {});
     let UiEffect::Resume { request_id } = &o.effects[0] else {
@@ -53,7 +56,7 @@ fn connected_portal() -> UiModel {
         &mut m,
         UiEvent::Paired {
             request_id: request_id.clone(),
-            catalog: catalog(),
+            catalog,
         },
     );
     m

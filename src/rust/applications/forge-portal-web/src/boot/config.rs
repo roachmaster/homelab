@@ -38,6 +38,8 @@ pub struct NodeConfig {
     pub key: String,
     pub label: String,
     pub projects: Vec<String>,
+    /// Subset of readable aliases granted managed writes by the Portal.
+    pub write_projects: Vec<String>,
     pub transport: ClientConfig,
 }
 impl NodeConfig {
@@ -191,6 +193,15 @@ impl HostConfig {
                     return Err(HostError::Configuration("project alias"));
                 }
             }
+            let mut writable = BTreeSet::new();
+            if n.write_projects
+                .iter()
+                .any(|p| !aliases.contains(p) || !writable.insert(p))
+            {
+                return Err(HostError::Configuration(
+                    "write_projects must be unique readable aliases",
+                ));
+            }
             register_ide_client(
                 "ui.client",
                 IdeClientConfig {
@@ -260,6 +271,8 @@ struct NodeFile {
     key: String,
     label: String,
     projects: Vec<String>,
+    #[serde(default)]
+    write_projects: Vec<String>,
     address: SocketAddr,
     server_name: String,
     node: String,
@@ -371,6 +384,7 @@ pub fn load_config(path: &Path) -> Result<HostConfig, HostError> {
             key: n.key,
             label: n.label,
             projects: n.projects,
+            write_projects: n.write_projects,
             transport: ClientConfig::MutualTls {
                 address: n.address,
                 server_name: n.server_name,

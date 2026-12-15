@@ -68,7 +68,6 @@ impl From<forge_web_host::dispatch::DispatchBuildError> for HostError {
 }
 
 #[cfg(feature = "studio-mount")]
-
 impl From<forge_studio::relay::RelayConfigError> for HostError {
     fn from(e: forge_studio::relay::RelayConfigError) -> Self {
         match e {

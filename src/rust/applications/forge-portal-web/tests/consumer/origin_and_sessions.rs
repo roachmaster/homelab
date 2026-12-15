@@ -366,12 +366,15 @@ fn startup_file_loads_explicit_https_origin_and_old_config_remains_local() {
     assert!(old_config.public_origin.is_none());
     assert!(old_config.alternate_cooked_assets.is_none());
     assert!(old_config.work.is_none());
+    assert!(old_config.nodes[0].write_projects.is_empty());
+    value["nodes"][0]["write_projects"] = json!(["workspace"]);
     value["public_origin"] = json!("https://portal.example.com");
     value["work"] = json!({"endpoint":"127.0.0.1:18081","token_file":"work.token",
         "allowed_projects":["coding-only"],"allowed_profiles":["agy-plan-v1"],"allowed_modes":["plan"]});
     value["alternate_cooked_assets"] = json!("pinned-cooked-assets");
     fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
     let configured = forge_portal_web::load_config(&path).unwrap();
+    assert_eq!(configured.nodes[0].write_projects, ["workspace"]);
     assert_eq!(configured.work.unwrap().token_file, f.0.join("work.token"));
     assert_eq!(
         configured.alternate_cooked_assets,
