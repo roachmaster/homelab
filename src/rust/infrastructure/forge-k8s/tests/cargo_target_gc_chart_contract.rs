@@ -117,12 +117,27 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
 
     let cron = docs.iter().find(|d| d["kind"] == "CronJob").unwrap();
     assert_eq!(cron["spec"]["concurrencyPolicy"], "Forbid");
+    assert_eq!(
+        cron["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"],
+        900
+    );
+    assert_eq!(
+        cron["spec"]["jobTemplate"]["spec"]["ttlSecondsAfterFinished"],
+        3600
+    );
     let pod = &cron["spec"]["jobTemplate"]["spec"]["template"]["spec"];
     assert_eq!(pod["automountServiceAccountToken"], false);
     assert_eq!(
         pod["nodeSelector"]["kubernetes.io/hostname"],
         "mission-control"
     );
+    let reaper_vol = pod["volumes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "reaper-bin")
+        .unwrap();
+    assert_eq!(reaper_vol["emptyDir"]["sizeLimit"], "128Mi");
 
     let init = pod["initContainers"].as_array().unwrap();
     assert_eq!(init[0]["name"], "stage-reaper");
@@ -137,12 +152,20 @@ fn forge_cargo_target_gc_renders_isolated_per_agent_reaper_cronjob_and_rejects_b
             homelab_step["securityContext"]["readOnlyRootFilesystem"],
             true
         );
+        assert_eq!(homelab_step["resources"]["limits"]["memory"], "512Mi");
+        assert_eq!(homelab_step["resources"]["limits"]["cpu"], "1000m");
         if agent == "muse" {
             assert_eq!(homelab_step["securityContext"]["runAsUser"], 0);
         } else {
             assert_eq!(homelab_step["securityContext"]["runAsUser"], 1000);
             assert_eq!(homelab_step["securityContext"]["runAsNonRoot"], true);
         }
+        let coverage_step = init
+            .iter()
+            .find(|c| c["name"] == format!("reap-{agent}-coverage"))
+            .unwrap();
+        assert_eq!(coverage_step["resources"]["limits"]["memory"], "512Mi");
+        assert_eq!(coverage_step["resources"]["limits"]["cpu"], "1000m");
     }
 
     let netpol = docs.iter().find(|d| d["kind"] == "NetworkPolicy").unwrap();

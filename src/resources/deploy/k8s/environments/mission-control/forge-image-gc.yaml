@@ -2,6 +2,15 @@
 # locally-created images nightly; the declared base image is kept.
 image: localhost/forge-base:latest
 schedule: "30 3 * * *"
+activeDeadlineSeconds: 600
+ttlSecondsAfterFinished: 3600
 keepImages:
   - localhost/forge-base:latest
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
 dryRun: false

@@ -1,13 +1,15 @@
 //! Production `ureq = "=3.5.2"` (`rustls`) HTTPS `IoClient` adapter for `forge-pod-gc`.
 
 use super::reaper::{
-    parse_namespace_pods_value, validate_pod_name, PodGcConfig, PodGcKubeRequest, PodGcKubeResponse,
+    extract_list_continue_token, parse_namespace_pods_value, validate_pod_name, PodGcConfig,
+    PodGcKubeRequest, PodGcKubeResponse,
 };
 use crate::error::K8sError;
 use crate::validation::validate_dns_label;
 use forge_clients::fs::FsOps;
 use forge_core::io_client::IoClient;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +17,39 @@ use std::time::Duration;
 const MAX_CA_PEM_BYTES: usize = 128 * 1024;
 const MAX_BEARER_TOKEN_BYTES: usize = 16 * 1024;
 const MAX_API_BODY_BYTES: u64 = 4 * 1024 * 1024;
+const TERMINAL_POD_FIELD_SELECTOR: &str = "status.phase!=Running,status.phase!=Pending";
+const MAX_LIST_PAGES: usize = 200;
+
+pub(crate) fn percent_encode_query_value(raw: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+pub(crate) fn build_list_pods_path(
+    namespace: &str,
+    limit: usize,
+    continue_token: Option<&str>,
+) -> String {
+    let mut path = format!(
+        "/api/v1/namespaces/{namespace}/pods?fieldSelector={}&limit={limit}",
+        percent_encode_query_value(TERMINAL_POD_FIELD_SELECTOR)
+    );
+    if let Some(token) = continue_token.filter(|t| !t.is_empty()) {
+        path.push_str("&continue=");
+        path.push_str(&percent_encode_query_value(token));
+    }
+    path
+}
 
 /// Production HTTPS Kubernetes REST `IoClient` authenticated with a projected ServiceAccount token.
 #[derive(Clone)]
@@ -172,10 +207,49 @@ impl IoClient for TlsPodGcKubeClient {
             PodGcKubeRequest::ListNamespacePods { namespace } => {
                 self.enforce_namespace_scope(&namespace)?;
                 let auth = self.read_bearer_header()?;
-                let list_path = format!("/api/v1/namespaces/{namespace}/pods");
-                let (code, body) = self.get_json(&auth, &list_path)?;
-                ensure_2xx(code, "LIST Pods")?;
-                let pods = parse_namespace_pods_value(&body, &namespace)?;
+                let mut pods = Vec::new();
+                let mut seen_names = BTreeSet::new();
+                let mut seen_tokens = BTreeSet::new();
+                let mut continue_token: Option<String> = None;
+                let mut pages = 0usize;
+                let mut retried_expired = false;
+
+                loop {
+                    let list_path = build_list_pods_path(
+                        &namespace,
+                        self.config.list_page_limit,
+                        continue_token.as_deref(),
+                    );
+                    let (code, body) = self.get_json(&auth, &list_path)?;
+                    if code == 410 && continue_token.is_some() && !retried_expired {
+                        pods.clear();
+                        seen_names.clear();
+                        seen_tokens.clear();
+                        continue_token = None;
+                        pages = 0;
+                        retried_expired = true;
+                        continue;
+                    }
+                    ensure_2xx(code, "LIST Pods")?;
+                    for pod in parse_namespace_pods_value(&body, &namespace)? {
+                        if seen_names.insert(pod.name.clone()) {
+                            pods.push(pod);
+                        }
+                    }
+                    let Some(next_token) = extract_list_continue_token(&body) else {
+                        break;
+                    };
+                    if !seen_tokens.insert(next_token.clone()) {
+                        return Err(K8sError::Parse(format!(
+                            "K3s API returned duplicate pagination continue token on namespace `{namespace}`"
+                        )));
+                    }
+                    pages += 1;
+                    if pages >= MAX_LIST_PAGES {
+                        break;
+                    }
+                    continue_token = Some(next_token);
+                }
                 Ok(PodGcKubeResponse::NamespacePods(pods))
             }
             PodGcKubeRequest::DeletePod {

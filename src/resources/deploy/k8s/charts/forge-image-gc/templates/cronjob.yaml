@@ -1,26 +1,58 @@
+{{- if ne .Release.Namespace "cicd" -}}
+{{- fail "Forge Image GC belongs in cicd" -}}
+{{- end -}}
+{{- $image := required "specify the shared Forge base image" .Values.image -}}
+{{- if or (and (hasSuffix ":latest" $image) (ne $image "localhost/forge-base:latest")) (contains "@sha256:" $image) (not (regexMatch "^localhost/forge-base:[A-Za-z0-9][A-Za-z0-9._-]*$" $image)) -}}
+{{- fail "image must be localhost/forge-base:latest or another localhost/forge-base tag without a digest" -}}
+{{- end -}}
+{{- $keepImages := .Values.keepImages | default list -}}
+{{- if or (eq (len $keepImages) 0) (not (has "localhost/forge-base:latest" $keepImages)) (not (has $image $keepImages)) -}}
+{{- fail "keepImages must include localhost/forge-base:latest and the configured image" -}}
+{{- end -}}
+{{- $resources := .Values.resources | default dict -}}
+{{- $requests := $resources.requests | default dict -}}
+{{- $limits := $resources.limits | default dict -}}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: forge-image-gc
 spec:
-  schedule: {{ .Values.schedule | quote }}
+  schedule: {{ required "set the image GC schedule" .Values.schedule | quote }}
   concurrencyPolicy: Forbid
-  successfulJobsHistoryLimit: 3
-  failedJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
   jobTemplate:
     spec:
+      activeDeadlineSeconds: {{ int (default 600 .Values.activeDeadlineSeconds) }}
       backoffLimit: 0
+      ttlSecondsAfterFinished: {{ int (default 3600 .Values.ttlSecondsAfterFinished) }}
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: forge-image-gc
+            forge.thedevex.com/maintenance-role: image-gc
         spec:
+          nodeSelector: {kubernetes.io/hostname: mission-control}
+          automountServiceAccountToken: false
+          enableServiceLinks: false
           restartPolicy: Never
           containers:
             - name: gc
-              image: {{ .Values.image | quote }}
+              image: {{ $image | quote }}
               imagePullPolicy: Never
               command: ["/bin/sh", "/etc/forge-image-gc/prune.sh"]
               env:
                 - name: DRY_RUN
                   value: {{ .Values.dryRun | quote }}
+                - name: FORGE_ROLE
+                  value: image-gc
+              resources:
+                requests:
+                  cpu: {{ default "50m" $requests.cpu | quote }}
+                  memory: {{ default "128Mi" $requests.memory | quote }}
+                limits:
+                  cpu: {{ default "500m" $limits.cpu | quote }}
+                  memory: {{ default "512Mi" $limits.memory | quote }}
               securityContext:
                 runAsUser: 0
               volumeMounts:
@@ -32,6 +64,8 @@ spec:
                 - name: ctr-bin
                   mountPath: /host-bin/ctr
                   readOnly: true
+                - name: tmp
+                  mountPath: /tmp
           volumes:
             - name: config
               configMap:
@@ -45,3 +79,6 @@ spec:
               hostPath:
                 path: /usr/local/bin/ctr
                 type: File
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi

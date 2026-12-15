@@ -1,7 +1,8 @@
 # Canonical Forge base image. Upstream images stay version-tagged.
 image: localhost/forge-base:latest
 schedule: "15 * * * *"
-activeDeadlineSeconds: 600
+activeDeadlineSeconds: 900
+ttlSecondsAfterFinished: 3600
 automountServiceAccountToken: false
 readOnlyRootFilesystem: true
 

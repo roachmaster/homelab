@@ -49,8 +49,9 @@ spec:
   successfulJobsHistoryLimit: 2
   jobTemplate:
     spec:
-      activeDeadlineSeconds: {{ int (default 600 .Values.activeDeadlineSeconds) }}
+      activeDeadlineSeconds: {{ int (default 900 .Values.activeDeadlineSeconds) }}
       backoffLimit: 0
+      ttlSecondsAfterFinished: {{ int (default 3600 .Values.ttlSecondsAfterFinished) }}
       template:
         metadata:
           labels:
@@ -124,7 +125,7 @@ spec:
                 - {name: FORGE_AGENT, value: {{ $agent | quote }}}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
-                limits: {cpu: 500m, memory: 256Mi}
+                limits: {cpu: 1000m, memory: 512Mi}
               {{- if eq $agent "muse" }}
               securityContext:
                 runAsNonRoot: false
@@ -169,7 +170,7 @@ spec:
                 - {name: FORGE_AGENT, value: {{ $agent | quote }}}
               resources:
                 requests: {cpu: 25m, memory: 32Mi}
-                limits: {cpu: 500m, memory: 256Mi}
+                limits: {cpu: 1000m, memory: 512Mi}
               {{- if eq $agent "muse" }}
               securityContext:
                 runAsNonRoot: false
@@ -237,7 +238,7 @@ spec:
             - name: distribution
               persistentVolumeClaim: {claimName: {{ $claim | quote }}, readOnly: true}
             - name: reaper-bin
-              emptyDir: {sizeLimit: 64Mi}
+              emptyDir: {sizeLimit: 128Mi}
             {{- range $agent := $agents }}
             - name: {{ printf "workspace-%s" $agent }}
               persistentVolumeClaim: {claimName: {{ printf "forge-%s-proxy-smoke-workspace" $agent | quote }}}

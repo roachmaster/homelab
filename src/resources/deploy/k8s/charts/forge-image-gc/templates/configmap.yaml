@@ -13,42 +13,63 @@ data:
     # container uses and that do not resolve to a protected digest.
     # Protected: the keep-list refs and every image used by any container.
     set -eu
-    CTR="/host-bin/ctr --address /run/k3s/containerd/containerd.sock -n k8s.io"
-    KEEP_FILE=/etc/forge-image-gc/keep.txt
+    CTR_BIN=${CTR_BIN:-/host-bin/ctr}
+    CONTAINERD_SOCK=${CONTAINERD_SOCK:-/run/k3s/containerd/containerd.sock}
+    KEEP_FILE=${KEEP_FILE:-/etc/forge-image-gc/keep.txt}
     DRY_RUN=${DRY_RUN:-false}
 
-    DIGEST_OF() {
-      $CTR images list 2>/dev/null | awk -v n="$1" '$1 == n {print $3}'
+    if [ ! -s "$KEEP_FILE" ]; then
+      echo "ERROR: keep-list $KEEP_FILE is missing or empty; refusing to prune" >&2
+      exit 1
+    fi
+
+    WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/forge-image-gc.XXXXXX")
+    trap 'rm -rf "$WORK_DIR"' EXIT HUP INT TERM
+
+    IMAGES_RAW="$WORK_DIR/images.raw"
+    CONTAINERS_RAW="$WORK_DIR/containers.raw"
+    IMAGES_TABLE="$WORK_DIR/images.tsv"
+    USED_REFS_FILE="$WORK_DIR/used_refs.txt"
+    PROTECTED_DIGESTS_FILE="$WORK_DIR/protected_digests.txt"
+
+    "$CTR_BIN" --address "$CONTAINERD_SOCK" -n k8s.io images list > "$IMAGES_RAW"
+    "$CTR_BIN" --address "$CONTAINERD_SOCK" -n k8s.io containers list > "$CONTAINERS_RAW"
+
+    awk 'NR > 1 && NF >= 3 { print $1 "\t" $3 }' "$IMAGES_RAW" > "$IMAGES_TABLE"
+    awk 'NR > 1 && NF >= 2 { print $2 }' "$CONTAINERS_RAW" | sort -u > "$USED_REFS_FILE"
+
+    digest_of() {
+      awk -v n="$1" 'BEGIN { FS="\t" } $1 == n { print $2 }' "$IMAGES_TABLE"
     }
 
-    PROTECTED_DIGESTS=""
-    for ref in $($CTR containers list 2>/dev/null | tail -n +2 | awk '{print $2}' | sort -u); do
-      d=$(DIGEST_OF "$ref")
-      [ -n "$d" ] && PROTECTED_DIGESTS="$PROTECTED_DIGESTS $d"
-    done
-    while read -r ref; do
+    : > "$PROTECTED_DIGESTS_FILE"
+    while IFS= read -r ref || [ -n "$ref" ]; do
       [ -z "$ref" ] && continue
-      d=$(DIGEST_OF "$ref")
-      [ -n "$d" ] && PROTECTED_DIGESTS="$PROTECTED_DIGESTS $d"
+      digest_of "$ref" >> "$PROTECTED_DIGESTS_FILE"
+    done < "$USED_REFS_FILE"
+
+    while IFS= read -r ref || [ -n "$ref" ]; do
+      [ -z "$ref" ] && continue
+      digest_of "$ref" >> "$PROTECTED_DIGESTS_FILE"
     done < "$KEEP_FILE"
 
-    USED_REFS=$($CTR containers list 2>/dev/null | tail -n +2 | awk '{print $2}' | sort -u)
+    sort -u "$PROTECTED_DIGESTS_FILE" -o "$PROTECTED_DIGESTS_FILE"
 
-    $CTR images list -q 2>/dev/null | while read -r ref; do
+    TAB=$(printf '\t')
+    while IFS="$TAB" read -r ref d || [ -n "$ref" ]; do
       case "$ref" in
         localhost/*|import-*) ;;
         *) continue ;;
       esac
-      if grep -qx "$ref" "$KEEP_FILE"; then
+      if grep -Fqx -- "$ref" "$KEEP_FILE"; then
         echo "keep (declared): $ref"
         continue
       fi
-      if echo "$USED_REFS" | grep -qx "$ref"; then
+      if grep -Fqx -- "$ref" "$USED_REFS_FILE"; then
         echo "keep (in use): $ref"
         continue
       fi
-      d=$(DIGEST_OF "$ref")
-      if [ -n "$d" ] && echo "$PROTECTED_DIGESTS" | grep -qw "$d"; then
+      if [ -n "$d" ] && grep -Fqx -- "$d" "$PROTECTED_DIGESTS_FILE"; then
         echo "keep (protected digest $d): $ref"
         continue
       fi
@@ -56,7 +77,7 @@ data:
         echo "would delete orphan: $ref"
       else
         echo "deleting orphan: $ref"
-        $CTR images rm "$ref" || echo "WARN: failed to delete $ref"
+        "$CTR_BIN" --address "$CONTAINERD_SOCK" -n k8s.io images rm "$ref" || echo "WARN: failed to delete $ref"
       fi
-    done
+    done < "$IMAGES_TABLE"
     echo "image GC run complete (dry_run=$DRY_RUN)"
