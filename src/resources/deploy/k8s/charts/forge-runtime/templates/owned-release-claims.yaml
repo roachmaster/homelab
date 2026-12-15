@@ -175,3 +175,88 @@ spec:
   validationActions: [Deny]
 {{- end }}
 {{- end }}
+{{- $seenProjectionPv := dict -}}
+{{- $seenProjectionClaim := dict -}}
+{{- if $dbProj.enabled -}}
+{{- $_ := set $seenProjectionPv $dbProj.pvName true -}}
+{{- $_ := set $seenProjectionClaim (printf "%s/%s" $dbProj.namespace $dbProj.pvcName) true -}}
+{{- end -}}
+{{- range $proj := ($owned.projections | default list) }}
+{{- if and (kindIs "map" $proj) $proj.enabled }}
+{{- $projNs := required "ownedRelease.projections[].namespace is required" $proj.namespace }}
+{{- if eq $projNs "cicd" }}
+{{- fail "ownedRelease.projections[].namespace must not be cicd (cicd owns the primary global release claims)" }}
+{{- end }}
+{{- $projPv := required "ownedRelease.projections[].pvName is required" $proj.pvName }}
+{{- $projPvc := required "ownedRelease.projections[].pvcName is required" $proj.pvcName }}
+{{- $projClass := required "ownedRelease.projections[].storageClass is required" $proj.storageClass }}
+{{- $projNode := required "ownedRelease.projections[].nodeName is required" $proj.nodeName }}
+{{- $projSize := required "ownedRelease.projections[].storageSize is required" $proj.storageSize }}
+{{- $projPath := default "" $proj.hostPath }}
+{{- if or (not (hasPrefix "/" $projPath)) (contains ".." $projPath) (contains "/mnt/data" $projPath) }}
+{{- fail (printf "ownedRelease.projections[%s/%s].hostPath must be a clean absolute release path outside /mnt/data" $projNs $projPvc) }}
+{{- end }}
+{{- if hasKey $seenProjectionPv $projPv }}
+{{- fail (printf "duplicate projection PersistentVolume name %q" $projPv) }}
+{{- end }}
+{{- $claimKey := printf "%s/%s" $projNs $projPvc }}
+{{- if hasKey $seenProjectionClaim $claimKey }}
+{{- fail (printf "duplicate projection PersistentVolumeClaim %q" $claimKey) }}
+{{- end }}
+{{- $_ := set $seenProjectionPv $projPv true }}
+{{- $_ := set $seenProjectionClaim $claimKey true }}
+{{- $topologyLabel := default (printf "%s-ro-projection" $projNs) $proj.topologyLabel }}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $projPv | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/release-topology: {{ $topologyLabel }}
+    {{- if $proj.roleLabel }}
+    forge.thedevex.com/role: {{ $proj.roleLabel }}
+    {{- end }}
+{{ include "forge-runtime.localProjectionSpec" (dict
+  "storageSize" $projSize
+  "accessMode" "ReadOnlyMany"
+  "storageClass" $projClass
+  "path" $projPath
+  "namespace" $projNs
+  "pvcName" $projPvc
+  "nodeName" $projNode) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $projPvc | quote }}
+  namespace: {{ $projNs | quote }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    forge.thedevex.com/release-topology: {{ $topologyLabel }}
+    {{- if $proj.roleLabel }}
+    forge.thedevex.com/role: {{ $proj.roleLabel }}
+    {{- end }}
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: {{ $projClass | quote }}
+  volumeName: {{ $projPv | quote }}
+  resources:
+    requests:
+      storage: {{ $projSize | quote }}
+{{- end }}
+{{- end }}
+{{- if and $owned.manageOwnedClaims (eq (default "" .Values.role) "owned-release-claims") }}
+{{- $services := $owned.services | default dict }}
+{{- range $role := list "portal" "mcp" "source-agent" "ci" "pg-proxy" "event-relay" "branch-guardian" "github-observer" "github-ingress" }}
+{{- $svc := get $services $role }}
+{{- $ns := required (printf "ownedRelease.services.%s.namespace is required" $role) $svc.namespace }}
+{{- $claim := default $owned.globalBinariesClaim $svc.globalBinariesClaim }}
+{{- include "forge-runtime.validateGlobalReleaseClaim" (dict "root" $ "role" $role "namespace" $ns "claim" $claim "field" "globalBinariesClaim" "requireEnabled" true) }}
+{{- if $svc.mountsWeb }}
+{{- include "forge-runtime.validateGlobalReleaseClaim" (dict "root" $ "role" $role "namespace" $ns "claim" $owned.globalWebClaim "field" "globalWebClaim" "requireEnabled" true) }}
+{{- end }}
+{{- end }}
+{{- end }}

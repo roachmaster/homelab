@@ -1,8 +1,12 @@
 {{- if not (has .Values.role (list "agent-proxy" "workspace-supervisor" "owned-release-claims" "release-orchestrator")) -}}
 {{- include "forge-runtime.validate" . -}}
 {{- $owned := .Values.ownedRelease | default dict -}}
+{{- $services := $owned.services | default dict -}}
+{{- $svc := get $services .Values.role | default dict -}}
+{{- $roleGlobalClaim := default (ternary "forge-release-binaries-ro" $owned.globalBinariesClaim (eq .Values.role "pg-proxy")) $svc.globalBinariesClaim -}}
 {{- $stager := $owned.stager | default dict -}}
 {{- $stagerEnabled := default false $stager.enabled -}}
+{{- $stagerDistClaim := default $roleGlobalClaim $stager.distributionClaim -}}
 {{- if $stagerEnabled -}}
 {{- include "forge-runtime.validateBaseImage" (default "" $stager.image) -}}
 {{- if not (regexMatch "^https?://[A-Za-z0-9._:-]+$" (default "" $stager.dispatchOrigin)) -}}
@@ -18,6 +22,14 @@
 {{- $stagerSha := default "" $stager.binarySha256 -}}
 {{- if and (ne $stagerSha "") (not (regexMatch "^[0-9a-f]{64}$" $stagerSha)) -}}
 {{- fail "ownedRelease.stager.binarySha256 must be a 64-character lowercase hex SHA-256 digest" -}}
+{{- end -}}
+{{- $requireEnabledProj := default false $owned.manageOwnedClaims -}}
+{{- include "forge-runtime.validateGlobalReleaseClaim" (dict "root" . "role" .Values.role "namespace" .Release.Namespace "claim" $stagerDistClaim "field" "stager.distributionClaim" "requireEnabled" $requireEnabledProj) -}}
+{{- if ne (default "local-pvc" $stager.sourceMode) "remote-fetch" -}}
+{{- include "forge-runtime.validateGlobalReleaseClaim" (dict "root" . "role" .Values.role "namespace" .Release.Namespace "claim" $roleGlobalClaim "field" "globalBinariesClaim" "requireEnabled" $requireEnabledProj) -}}
+{{- if or (eq .Values.role "portal") (default false $svc.mountsWeb) -}}
+{{- include "forge-runtime.validateGlobalReleaseClaim" (dict "root" . "role" .Values.role "namespace" .Release.Namespace "claim" $owned.globalWebClaim "field" "globalWebClaim" "requireEnabled" $requireEnabledProj) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $portal := eq .Values.role "portal" -}}
@@ -167,7 +179,11 @@ spec:
         {{- with $artifact.buildUid }}
         forge.thedevex.com/release-build-uid: {{ . | quote }}
         {{- end }}
-        checksum/config: {{ (.Values | toJson | sha256sum) | quote }}
+        {{- $checksumValues := deepCopy .Values }}
+        {{- if kindIs "map" $checksumValues.ownedRelease }}
+        {{- $_ := unset $checksumValues.ownedRelease "projections" }}
+        {{- end }}
+        checksum/config: {{ ($checksumValues | toJson | sha256sum) | quote }}
     spec:
       automountServiceAccountToken: false
       {{- if or $endpoint $relay $guardian $observer }}
@@ -809,7 +825,7 @@ spec:
         {{- if $stagerEnabled }}
         - name: stager-distribution
           persistentVolumeClaim:
-            claimName: {{ default (ternary "forge-release-binaries-ro" $owned.globalBinariesClaim (eq .Values.role "pg-proxy")) $stager.distributionClaim | quote }}
+            claimName: {{ $stagerDistClaim | quote }}
             readOnly: true
         - name: stager-bin
           emptyDir: {}
@@ -823,7 +839,7 @@ spec:
         {{- if ne (default "local-pvc" $stager.sourceMode) "remote-fetch" }}
         - name: global-release
           persistentVolumeClaim:
-            claimName: {{ ternary "forge-release-binaries-ro" $owned.globalBinariesClaim (eq .Values.role "pg-proxy") | quote }}
+            claimName: {{ $roleGlobalClaim | quote }}
             readOnly: true
         {{- if $portal }}
         - name: global-release-web

@@ -224,6 +224,49 @@
 {{- $claim -}}
 {{- end -}}
 
+{{/* Verify that a role's global release claim exists in its namespace:
+     cicd owns the primary global release claims; non-cicd namespaces must have
+     a matching read-only projection declared in ownedRelease.databaseProjection
+     or ownedRelease.projections. */}}
+{{- define "forge-runtime.validateGlobalReleaseClaim" -}}
+{{- $root := .root -}}
+{{- $ns := .namespace -}}
+{{- $role := .role -}}
+{{- $field := .field -}}
+{{- $requireEnabled := default false .requireEnabled -}}
+{{- $claim := required (printf "%s must name a global release claim" $field) .claim -}}
+{{- $owned := $root.Values.ownedRelease | default dict -}}
+{{- if eq $ns "cicd" -}}
+{{- $allowed := list -}}
+{{- if $owned.globalBinariesClaim -}}
+{{- $allowed = append $allowed $owned.globalBinariesClaim -}}
+{{- end -}}
+{{- if $owned.globalWebClaim -}}
+{{- $allowed = append $allowed $owned.globalWebClaim -}}
+{{- end -}}
+{{- range $v := values (($root.Values.proxyInfrastructure | default dict).distributionClaims | default dict) -}}
+{{- $allowed = append $allowed $v -}}
+{{- end -}}
+{{- if not (has $claim $allowed) -}}
+{{- fail (printf "role %q in namespace %q references undeclared %s %q (no matching claim in cicd)" $role $ns $field $claim) -}}
+{{- end -}}
+{{- else -}}
+{{- $matched := false -}}
+{{- $dbProj := $owned.databaseProjection | default dict -}}
+{{- if and (eq (default "" $dbProj.namespace) $ns) (eq (default "" $dbProj.pvcName) $claim) (or (not $requireEnabled) (default false $dbProj.enabled)) -}}
+{{- $matched = true -}}
+{{- end -}}
+{{- range $proj := ($owned.projections | default list) -}}
+{{- if and (kindIs "map" $proj) (eq (default "" $proj.namespace) $ns) (eq (default "" $proj.pvcName) $claim) (or (not $requireEnabled) (default false $proj.enabled)) -}}
+{{- $matched = true -}}
+{{- end -}}
+{{- end -}}
+{{- if not $matched -}}
+{{- fail (printf "role %q in namespace %q references undeclared %s %q (no matching projection declared in ownedRelease.databaseProjection or ownedRelease.projections for namespace %q)" $role $ns $field $claim $ns) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "forge-runtime.proxyBootstrapSubPath" -}}
 {{- $subPath := required "configure proxyInfrastructure.proxyBootstrapSubPath" .Values.proxyInfrastructure.proxyBootstrapSubPath -}}
 {{- if or (hasPrefix "/" $subPath) (contains ".." $subPath) (ne (base $subPath) "forge-proxy-bootstrap") -}}
