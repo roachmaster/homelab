@@ -17,11 +17,13 @@ pub const DEFAULT_FAILED_MIN_AGE_SECS: u64 = 1800;
 pub const DEFAULT_SUCCEEDED_MIN_AGE_SECS: u64 = 3600;
 pub const DEFAULT_WORKSPACE_WRITER_MIN_AGE_SECS: u64 = 7200;
 pub const DEFAULT_MAX_DELETES_PER_RUN: usize = 200;
+pub const DEFAULT_LIST_PAGE_LIMIT: usize = 50;
 pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 10;
 pub const LABEL_WORKSPACE_LEASE: &str = "forge.thedevex.com/workspace-lease";
 
 const MIN_RETENTION_SECS: u64 = 60;
 const MAX_DELETES_UPPER_BOUND: usize = 1000;
+const MAX_LIST_PAGE_LIMIT: usize = 500;
 const MAX_TIMEOUT_SECS: u64 = 120;
 
 fn default_namespaces() -> Vec<String> {
@@ -81,6 +83,7 @@ pub struct PodGcConfig {
     pub succeeded_min_age_secs: u64,
     pub workspace_writer_min_age_secs: u64,
     pub max_deletes_per_run: usize,
+    pub list_page_limit: usize,
     pub request_timeout_secs: u64,
     pub dry_run: bool,
 }
@@ -96,6 +99,7 @@ impl Default for PodGcConfig {
             succeeded_min_age_secs: DEFAULT_SUCCEEDED_MIN_AGE_SECS,
             workspace_writer_min_age_secs: DEFAULT_WORKSPACE_WRITER_MIN_AGE_SECS,
             max_deletes_per_run: DEFAULT_MAX_DELETES_PER_RUN,
+            list_page_limit: DEFAULT_LIST_PAGE_LIMIT,
             request_timeout_secs: DEFAULT_REQUEST_TIMEOUT_SECS,
             dry_run: false,
         }
@@ -151,6 +155,11 @@ impl PodGcConfig {
         if !(1..=MAX_DELETES_UPPER_BOUND).contains(&self.max_deletes_per_run) {
             return Err(K8sError::Validation(format!(
                 "max_deletes_per_run must be in 1..={MAX_DELETES_UPPER_BOUND}"
+            )));
+        }
+        if !(1..=MAX_LIST_PAGE_LIMIT).contains(&self.list_page_limit) {
+            return Err(K8sError::Validation(format!(
+                "list_page_limit must be in 1..={MAX_LIST_PAGE_LIMIT}"
             )));
         }
         if !(1..=MAX_TIMEOUT_SECS).contains(&self.request_timeout_secs) {
@@ -466,6 +475,14 @@ pub fn parse_namespace_pods_json(
     let body: Value =
         serde_json::from_str(raw).map_err(|e| K8sError::Parse(format!("parse PodList: {e}")))?;
     parse_namespace_pods_value(&body, expected_namespace)
+}
+
+pub(crate) fn extract_list_continue_token(body: &Value) -> Option<String> {
+    body["metadata"]["continue"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 pub(crate) fn parse_namespace_pods_value(

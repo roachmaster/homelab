@@ -2,7 +2,9 @@
 //! `revisionHistoryLimit: 2` across all Forge `Deployment` templates, and
 //! `ttlSecondsAfterFinished: 3600` across all standalone one-shot Forge `Job` templates.
 
-use forge_clients::process::{boot::Config as ProcessConfig, ProcessService, SystemProcessClient};
+use forge_clients::process::{
+    boot::Config as ProcessConfig, EnvPolicy, ProcessService, SystemProcessClient,
+};
 use forge_core::command::{validate_descriptors, DescribeCommand};
 use forge_core::task::Task;
 use forge_k8s::{
@@ -16,7 +18,7 @@ use forge_k8s::{
     port::CliHelmClient,
 };
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc};
 
 fn repo_root() -> PathBuf {
     let raw = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../..");
@@ -179,7 +181,7 @@ fn helm_renders_forge_pod_gc_and_verifies_deployment_and_job_hygiene_limits() {
     let process = Arc::new(ProcessService::from_io(SystemProcessClient::new(
         ProcessConfig::default(),
     )));
-    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process));
+    let render = HelmTemplateTask::new(helm.clone(), CliHelmClient::new(helm, process.clone()));
 
     let base_pod_gc = HelmTemplateInput {
         release: "forge-pod-gc".into(),
@@ -381,4 +383,200 @@ fn helm_renders_forge_pod_gc_and_verifies_deployment_and_job_hygiene_limits() {
         .collect();
     let build_job = build_docs.iter().find(|d| d["kind"] == "Job").unwrap();
     assert_eq!(build_job["spec"]["ttlSecondsAfterFinished"], 3600);
+
+    // Verify forge-image-gc Helm render, memory limits, keep-list guards, and prune.sh behavior.
+    let base_image_gc = HelmTemplateInput {
+        release: "forge-image-gc".into(),
+        namespace: "cicd".into(),
+        chart_dir: "forge-image-gc".into(),
+        values_files: vec![env_dir.join("forge-image-gc.yaml")],
+        set_values: BTreeMap::new(),
+        set_string_values: BTreeMap::new(),
+    };
+    let img_out = render.run(base_image_gc.clone()).unwrap();
+    let img_docs: Vec<Value> = parse_rendered_documents(&img_out.manifest_yaml)
+        .unwrap()
+        .into_iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect();
+    assert_eq!(img_docs.len(), 2);
+
+    let img_cron = img_docs.iter().find(|d| d["kind"] == "CronJob").unwrap();
+    assert_eq!(img_cron["spec"]["concurrencyPolicy"], "Forbid");
+    assert_eq!(
+        img_cron["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"],
+        600
+    );
+    assert_eq!(
+        img_cron["spec"]["jobTemplate"]["spec"]["ttlSecondsAfterFinished"],
+        3600
+    );
+    let img_pod = &img_cron["spec"]["jobTemplate"]["spec"]["template"]["spec"];
+    assert_eq!(
+        img_pod["nodeSelector"]["kubernetes.io/hostname"],
+        "mission-control"
+    );
+    assert_eq!(img_pod["automountServiceAccountToken"], false);
+    assert_eq!(img_pod["enableServiceLinks"], false);
+    let gc_container = &img_pod["containers"][0];
+    assert_eq!(gc_container["image"], "localhost/forge-base:latest");
+    assert_eq!(gc_container["imagePullPolicy"], "Never");
+    assert_eq!(gc_container["resources"]["requests"]["memory"], "128Mi");
+    assert_eq!(gc_container["resources"]["limits"]["memory"], "512Mi");
+
+    // Negative guards on forge-image-gc.
+    assert!(render
+        .run(HelmTemplateInput {
+            namespace: "default".into(),
+            ..base_image_gc.clone()
+        })
+        .is_err());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_string_values: [("image".into(), "docker.io/library/rust:latest".into())].into(),
+            ..base_image_gc.clone()
+        })
+        .is_err());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_values: [("keepImages".into(), "[]".into())].into(),
+            ..base_image_gc.clone()
+        })
+        .is_err());
+    assert!(render
+        .run(HelmTemplateInput {
+            set_values: [(
+                "keepImages".into(),
+                "{localhost/forge-base:rust-1.97.1-bookworm-v1}".into(),
+            )]
+            .into(),
+            ..base_image_gc
+        })
+        .is_err());
+
+    // Execute rendered prune.sh against a fake ctr binary to prove keep-list, digest protection,
+    // O(1) listing calls, and fail-closed behavior on containerd errors.
+    let img_cm = img_docs.iter().find(|d| d["kind"] == "ConfigMap").unwrap();
+    let keep_txt = img_cm["data"]["keep.txt"].as_str().unwrap();
+    assert!(keep_txt.lines().any(|l| l == "localhost/forge-base:latest"));
+    let prune_sh = img_cm["data"]["prune.sh"].as_str().unwrap();
+
+    let tmp_root =
+        std::env::temp_dir().join(format!("forge-image-gc-prune-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp_root);
+    fs::create_dir_all(&tmp_root).unwrap();
+    let keep_path = tmp_root.join("keep.txt");
+    let script_path = tmp_root.join("prune.sh");
+    let fake_ctr = tmp_root.join("fake-ctr");
+    let calls_log = tmp_root.join("ctr-calls.log");
+    let removed_log = tmp_root.join("ctr-removed.log");
+
+    fs::write(&keep_path, keep_txt).unwrap();
+    fs::write(&script_path, prune_sh).unwrap();
+    fs::write(
+        &fake_ctr,
+        r#"#!/bin/sh
+set -eu
+echo "$*" >> "$CTR_CALLS_LOG"
+# Strip --address <sock> -n <ns>
+shift 4
+case "$1 $2" in
+  "images list")
+    if [ "${FAIL_IMAGES:-0}" = "1" ]; then exit 1; fi
+    cat <<'EOF'
+REF TYPE DIGEST SIZE PLATFORMS LABELS
+localhost/forge-base:latest application/vnd.oci.image.manifest.v1+json sha256:base1111 1.2GiB linux/amd64 -
+import-2026-base-alias application/vnd.oci.image.manifest.v1+json sha256:base1111 1.2GiB linux/amd64 -
+localhost/forge-base:rust-1.97.1-bookworm-v1 application/vnd.oci.image.manifest.v1+json sha256:oldv1111 1.2GiB linux/amd64 -
+localhost/app:in-use application/vnd.oci.image.manifest.v1+json sha256:used2222 100MiB linux/amd64 -
+import-orphan-999 application/vnd.oci.image.manifest.v1+json sha256:orph9999 50MiB linux/amd64 -
+docker.io/library/postgres:16 application/vnd.oci.image.manifest.v1+json sha256:pg161616 400MiB linux/amd64 -
+EOF
+    ;;
+  "containers list")
+    if [ "${FAIL_CONTAINERS:-0}" = "1" ]; then exit 1; fi
+    cat <<'EOF'
+CONTAINER IMAGE RUNTIME
+c1 localhost/app:in-use io.containerd.runc.v2
+c2 docker.io/library/postgres:16 io.containerd.runc.v2
+EOF
+    ;;
+  "images rm")
+    echo "$3" >> "$CTR_REMOVED_LOG"
+    ;;
+  *)
+    echo "unexpected fake-ctr args: $*" >&2
+    exit 2
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake_ctr, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let run_prune = |extra_env: &[(&str, &str)]| {
+        let mut env = BTreeMap::from([
+            ("CTR_BIN".to_string(), fake_ctr.display().to_string()),
+            ("CONTAINERD_SOCK".to_string(), "/tmp/fake.sock".to_string()),
+            ("KEEP_FILE".to_string(), keep_path.display().to_string()),
+            ("DRY_RUN".to_string(), "false".to_string()),
+            ("CTR_CALLS_LOG".to_string(), calls_log.display().to_string()),
+            (
+                "CTR_REMOVED_LOG".to_string(),
+                removed_log.display().to_string(),
+            ),
+        ]);
+        for (k, v) in extra_env {
+            env.insert((*k).to_string(), (*v).to_string());
+        }
+        process
+            .call("/bin/sh")
+            .args([script_path.to_str().unwrap()])
+            .env(EnvPolicy::InheritWith(env))
+            .execute()
+            .expect("run rendered prune.sh")
+    };
+
+    let res = run_prune(&[]);
+    assert_eq!(
+        res.status.code_or_neg_signal(),
+        0,
+        "prune.sh stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    assert!(stdout.contains("keep (declared): localhost/forge-base:latest"));
+    assert!(stdout.contains("keep (protected digest sha256:base1111): import-2026-base-alias"));
+    assert!(stdout.contains("keep (in use): localhost/app:in-use"));
+    let removed = fs::read_to_string(&removed_log).unwrap();
+    let removed_lines: Vec<&str> = removed.lines().collect();
+    assert_eq!(
+        removed_lines,
+        vec![
+            "localhost/forge-base:rust-1.97.1-bookworm-v1",
+            "import-orphan-999"
+        ]
+    );
+    let calls = fs::read_to_string(&calls_log).unwrap();
+    assert_eq!(
+        calls.lines().filter(|l| l.contains("images list")).count(),
+        1,
+        "prune.sh must invoke `ctr images list` exactly once"
+    );
+    assert_eq!(
+        calls
+            .lines()
+            .filter(|l| l.contains("containers list"))
+            .count(),
+        1,
+        "prune.sh must invoke `ctr containers list` exactly once"
+    );
+
+    // Fail-closed: if `ctr containers list` fails, exit non-zero and remove zero images.
+    let _ = fs::remove_file(&removed_log);
+    let fail_res = run_prune(&[("FAIL_CONTAINERS", "1")]);
+    assert_ne!(fail_res.status.code_or_neg_signal(), 0);
+    assert!(!removed_log.exists());
+
+    let _ = fs::remove_dir_all(&tmp_root);
 }

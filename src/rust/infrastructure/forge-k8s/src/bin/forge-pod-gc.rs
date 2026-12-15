@@ -16,7 +16,8 @@ fn usage() -> &'static str {
   forge-pod-gc validate-config <pod-gc.yaml>
   forge-pod-gc reap [--config <pod-gc.yaml>] [--namespaces <ns1,ns2,...>] \
 [--failed-min-age-secs <secs>] [--succeeded-min-age-secs <secs>] \
-[--workspace-writer-min-age-secs <secs>] [--max-deletes <count>] [--dry-run|--enforce]"
+[--workspace-writer-min-age-secs <secs>] [--max-deletes <count>] \
+[--list-page-limit <count>] [--dry-run|--enforce]"
 }
 
 fn parse_u64_flag(flag: &str, raw: &str) -> Result<u64, String> {
@@ -102,6 +103,15 @@ fn parse_reap_config(host_fs: &dyn FsOps, args: &[String]) -> Result<PodGcConfig
                 cfg.max_deletes_per_run = val
                     .parse::<usize>()
                     .map_err(|_| format!("invalid integer `{val}` for --max-deletes"))?;
+                i += 2;
+            }
+            "--list-page-limit" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or("missing value for --list-page-limit")?;
+                cfg.list_page_limit = val
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid integer `{val}` for --list-page-limit"))?;
                 i += 2;
             }
             "--dry-run" => {

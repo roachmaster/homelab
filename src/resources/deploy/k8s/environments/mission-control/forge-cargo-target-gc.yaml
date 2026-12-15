@@ -3,6 +3,8 @@
 # checkout + coverage PVC bounded well below the 120G Mission Control disk watch.
 image: localhost/forge-base:latest
 schedule: "15 * * * *"
+activeDeadlineSeconds: 900
+ttlSecondsAfterFinished: 3600
 distributionClaim: forge-main-binaries
 binarySubPath: current/bin/forge-repo
 agents:

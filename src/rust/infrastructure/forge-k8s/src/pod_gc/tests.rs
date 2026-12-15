@@ -1,9 +1,11 @@
 //! Offline unit and component tests for `forge_k8s::pod_gc`.
 
+use super::api::{build_list_pods_path, percent_encode_query_value};
+use super::reaper::extract_list_continue_token;
 use super::{
     parse_namespace_pods_json, parse_rfc3339_unix_secs, validate_pod_name, MemoryPodGcKubeClient,
     ObservedPod, PodGcConfig, PodGcInput, PodGcKubeRequest, PodGcPhase, PodGcTask,
-    LABEL_WORKSPACE_LEASE,
+    DEFAULT_LIST_PAGE_LIMIT, LABEL_WORKSPACE_LEASE,
 };
 use crate::error::K8sError;
 use forge_core::task::Task;
@@ -307,4 +309,62 @@ fn dry_run_identifies_candidates_without_issuing_delete_requests() {
         .recorded_requests()
         .iter()
         .all(|r| !matches!(r, PodGcKubeRequest::DeletePod { .. })));
+}
+
+#[test]
+fn list_pagination_config_query_encoding_and_continue_token_extraction() {
+    let default_cfg = PodGcConfig::default();
+    assert_eq!(default_cfg.list_page_limit, DEFAULT_LIST_PAGE_LIMIT);
+    assert_eq!(default_cfg.list_page_limit, 50);
+
+    let mut zero_limit = default_cfg.clone();
+    zero_limit.list_page_limit = 0;
+    assert!(matches!(
+        zero_limit.validate(),
+        Err(K8sError::Validation(_))
+    ));
+
+    let mut huge_limit = default_cfg.clone();
+    huge_limit.list_page_limit = 501;
+    assert!(matches!(
+        huge_limit.validate(),
+        Err(K8sError::Validation(_))
+    ));
+
+    let mut max_limit = default_cfg.clone();
+    max_limit.list_page_limit = 500;
+    assert!(max_limit.validate().is_ok());
+
+    assert_eq!(
+        percent_encode_query_value("abc-123_4.5~+/="),
+        "abc-123_4.5~%2B%2F%3D"
+    );
+    assert_eq!(
+        build_list_pods_path("mission-control", 50, None),
+        "/api/v1/namespaces/mission-control/pods?fieldSelector=status.phase%21%3DRunning%2Cstatus.phase%21%3DPending&limit=50"
+    );
+    assert_eq!(
+        build_list_pods_path("mission-control", 50, Some("tok+a/b=")),
+        "/api/v1/namespaces/mission-control/pods?fieldSelector=status.phase%21%3DRunning%2Cstatus.phase%21%3DPending&limit=50&continue=tok%2Ba%2Fb%3D"
+    );
+    assert_eq!(
+        build_list_pods_path("mission-control", 50, Some("")),
+        build_list_pods_path("mission-control", 50, None)
+    );
+
+    assert_eq!(extract_list_continue_token(&json!({"items": []})), None);
+    assert_eq!(
+        extract_list_continue_token(&json!({"metadata": {"continue": ""}, "items": []})),
+        None
+    );
+    assert_eq!(
+        extract_list_continue_token(&json!({"metadata": {"continue": "   "}, "items": []})),
+        None
+    );
+    assert_eq!(
+        extract_list_continue_token(
+            &json!({"metadata": {"continue": "eyJydiI6MX0="}, "items": []})
+        ),
+        Some("eyJydiI6MX0=".to_string())
+    );
 }
