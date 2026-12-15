@@ -25,6 +25,11 @@ observer:
   # Sole owner is setup-runner.sh, which provisions github-observer.token and
   # github-observer.hmac into this Secret; the chart consumes the existing Secret.
   credentialsSecret: forge-github-observer-credentials
+  # GitHub API token for authenticated ref polling (5,000 req/h instead of the
+  # unauthenticated 60 req/h that starved the poller into HTTP 403). Secret is
+  # operator-provisioned in cicd from the Mission Control gh credential, the
+  # same single GitHub credential the branch-guardian token Secret uses.
+  githubTokenSecret: "forge-github-observer-github-token"
   # Official GitHub API HTTPS IPv4 ranges (https://api.github.com/meta).
   githubCidrs:
     - 140.82.112.0/20
